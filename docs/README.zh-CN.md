@@ -111,6 +111,13 @@ followUp 消息。
 timeout 的 MCP server 开屏提醒——配了 timeout，挂死调用会自动返回错误
 结果，模型可自行继续。
 
+**让位模式（`PI_AUTOBG_BASH=off`）。** 沙箱类扩展（如 gondolin）同样以同名
+注册接管 bash 时，二者无法共存（pi 对同名工具冲突直接拒启）。设为 `off`
+时 §1 整体跳过（bash 归沙箱或内建），§2 **收编** bash 进入静默看护
+（提醒 + steer + 自动中止——中止杀整个 run，连带沙箱内进程；无降级，
+见 docs/defer-mode.md），§3 不变；会话启动公告一次。任意其他值视为无效：
+接管照旧并进 env 报告。
+
 ## Wake（v0.5.0）— 一次性闹钟，由你设定
 
 看门狗家族都在**条件**触发（任务停滞、工具挂死、后台命令退出），`/wake`
@@ -140,7 +147,9 @@ timeout 的 MCP server 开屏提醒——配了 timeout，挂死调用会自动�
 `PI_TASK_STATUS_DIR` · `PI_TASK_MAX` · `PI_TASK_REFRESH_MS`（下限 500ms）·
 `PI_TASK_HIDE_MIN` · `PI_TASK_STALE_SEC` · `PI_TASK_WAKE`（"0" 关闭看门狗）·
 `PI_TASK_WAKE_MIN` · `PI_TASK_MAX_FILE_KB` · `PI_TASK_MAX_FILES` · `PI_TASK_ISOLATION` · autobg: `PI_AUTOBG_DEMOTE_MS` · `PI_AUTOBG_STALL_S` · `PI_AUTOBG_ABORT_S`(0 关闭) · `PI_AUTOBG_MAX_AUTO_ABORTS` · `PI_AUTOBG_NEVER_ABORT`(逗号列表) · `PI_AUTOBG_MAX_STALL_NOTES`(每工具静默
-提示预算，默认 2) · `PI_AUTOBG_BG_STUCK_S`(0 关闭) · `PI_AUTOBG_DIR` · wake: `PI_WAKE_MAX`(5) · `PI_WAKE_MIN_S`(60)
+提示预算，默认 2) · `PI_AUTOBG_BG_STUCK_S`(0 关闭) · `PI_AUTOBG_BASH`("off" —
+让位模式：跳过 §1 的 bash 接管，§2 收编 bash 做静默看护；见
+docs/defer-mode.md) · `PI_AUTOBG_DIR` · wake: `PI_WAKE_MAX`(5) · `PI_WAKE_MIN_S`(60)
 
 所有值都经消毒：垃圾值/零/负数回退到默认值，并在会话启动时报告被忽略的值。
 

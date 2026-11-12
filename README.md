@@ -165,7 +165,9 @@ watchdog) · `PI_TASK_WAKE_MIN` · `PI_TASK_MAX_FILE_KB` · `PI_TASK_MAX_FILES` 
 `PI_AUTOBG_ABORT_S` (0 disables) · `PI_AUTOBG_MAX_AUTO_ABORTS` ·
 `PI_AUTOBG_NEVER_ABORT` (comma list) · `PI_AUTOBG_MAX_STALL_NOTES` (per-tool
 stall-note budget, default 2) · `PI_AUTOBG_BG_STUCK_S` (bg stuck watch, 0
-disables) · `PI_AUTOBG_DIR` · wake: `PI_WAKE_MAX` (5) · `PI_WAKE_MIN_S` (60)
+disables) · `PI_AUTOBG_BASH` ("off" — defer mode: skip the §1 bash takeover,
+§2 adopts bash for stall watch; see docs/defer-mode.md) · `PI_AUTOBG_DIR` ·
+wake: `PI_WAKE_MAX` (5) · `PI_WAKE_MIN_S` (60)
 
 All values are sanitized: garbage/zero/negative fall back to the default
 and the ignored value is reported at session start.

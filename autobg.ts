@@ -19,6 +19,14 @@
  *    (bash-spawn-hook.ts pattern). cwd/env/PI_* exposure, truncation and
  *    exit-code conventions are the built-in tool's.
  *
+ *    Defer mode — PI_AUTOBG_BASH=off skips the §1 takeover entirely (a
+ *    same-name owner, e.g. the gondolin sandbox, takes bash instead). §2
+ *    then ADOPTS bash for stall watch (bash leaves SKIP_WATCH); §3 is
+ *    unchanged. There is no demote in defer mode: a silent bash call is
+ *    stalled-noted and auto-aborted at ABORT_S, which kills the whole run
+ *    (and, via the owner's abort chain, the sandboxed process). Design:
+ *    docs/defer-mode.md.
+ *
  * ─────────────────────────────────────────────────────────────
  * §2 generic tool stall watch (MCP / other extensions)
  *
@@ -95,6 +103,21 @@ function envNum(name: string, def: number, min: number, max: number): number {
 }
 
 const DEMOTE_MS = envNum("PI_AUTOBG_DEMOTE_MS", 120_000, 10_000, 36_000_000);
+// Defer mode (docs/defer-mode.md): "off" skips the §1 bash takeover entirely
+// (another extension, e.g. a sandbox, owns the tool name); §2 adopts bash for
+// stall watch, §3 unchanged. Any other value keeps the takeover and reports.
+const BASH_TAKEOVER_OFF = (() => {
+	const raw = process.env.PI_AUTOBG_BASH;
+	if (raw === undefined) return false;
+	if (raw === "off") return true;
+	envIssues.push(
+		raw === ""
+			? `PI_AUTOBG_BASH="" → bash takeover kept`
+			: `PI_AUTOBG_BASH="${raw}" invalid → bash takeover kept (only "off" is recognized)`,
+	);
+	return false;
+})();
+let deferAnnounced = false; // §1-defer notice fires exactly once per process
 const STALL_S = envNum("PI_AUTOBG_STALL_S", 180, 30, 86_400);
 const ABORT_S = envNum("PI_AUTOBG_ABORT_S", 600, 60, 86_400); // 0 → disabled below
 const MAX_AUTO_ABORTS = envNum("PI_AUTOBG_MAX_AUTO_ABORTS", 2, 1, 100);
@@ -116,6 +139,9 @@ const NEVER_ABORT = new Set(
 		.filter(Boolean),
 );
 const SKIP_WATCH = new Set(["bash", "powershell", "read", "write", "edit", "grep", "find", "ls"]);
+// Defer mode: with §1 skipped nobody owns bash progress — §2 watches it
+// (stall note + steer + ABORT_S auto-abort). powershell stays out of scope.
+if (BASH_TAKEOVER_OFF) SKIP_WATCH.delete("bash");
 const BG_DIR = process.env.PI_AUTOBG_DIR
 	? process.env.PI_AUTOBG_DIR.replace(/^~/, os.homedir())
 	: path.join(os.homedir(), ".pi", "agent", "bg");
@@ -651,18 +677,23 @@ export async function scanBgArtifacts(nowMs = Date.now()): Promise<{ status: num
 
 export default function (pi: ExtensionAPI) {
 	const cwd = process.cwd();
-	const bashTool = createBashTool(cwd, { operations: createDemotableOps(pi) });
+	// Defer mode: skip the §1 takeover — bash belongs to another extension
+	// (e.g. gondolin sandbox) or the built-in tool. §2/§3 below still load.
+	// See docs/defer-mode.md.
+	if (!BASH_TAKEOVER_OFF) {
+		const bashTool = createBashTool(cwd, { operations: createDemotableOps(pi) });
 
-	// Same-name registration replaces the built-in bash (bash-spawn-hook
-	// pattern). The guideline prevents the model from re-running a detached
-	// command after seeing the detach notice.
-	pi.registerTool({
-		...bashTool,
-		promptGuidelines: [
-			...(bashTool.promptGuidelines ?? []),
-			`Commands running longer than ${Math.round(DEMOTE_MS / 1000)}s are automatically detached to the background: the result you receive says so and the command keeps running (NOT killed, NOT failed). Do not re-run it. You will be notified with its exit code and output tail when it finishes; meanwhile proceed with other work or read the log file given in the result.`,
-		],
-	});
+		// Same-name registration replaces the built-in bash (bash-spawn-hook
+		// pattern). The guideline prevents the model from re-running a detached
+		// command after seeing the detach notice.
+		pi.registerTool({
+			...bashTool,
+			promptGuidelines: [
+				...(bashTool.promptGuidelines ?? []),
+				`Commands running longer than ${Math.round(DEMOTE_MS / 1000)}s are automatically detached to the background: the result you receive says so and the command keeps running (NOT killed, NOT failed). Do not re-run it. You will be notified with its exit code and output tail when it finishes; meanwhile proceed with other work or read the log file given in the result.`,
+			],
+		});
+	}
 
 	// ── §2 watch every non-builtin tool ──
 	pi.on("tool_execution_start", async (event, ctx) => {
@@ -761,6 +792,13 @@ export default function (pi: ExtensionAPI) {
 		adviseMcp(ctx);
 		if (envIssues.length > 0) {
 			safeNotify(`[autobg] ignored invalid env: ${envIssues.join("; ")}`, "error");
+		}
+		if (BASH_TAKEOVER_OFF && !deferAnnounced) {
+			deferAnnounced = true; // exactly once per process (session_start re-entries included)
+			safeNotify(
+				`[autobg] PI_AUTOBG_BASH=off — bash takeover skipped (owner: sandbox or builtin); stall watch + MCP guard active`,
+				"info",
+			);
 		}
 	});
 	pi.on("mcp_servers_change", async (_event, ctx) => {
