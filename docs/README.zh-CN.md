@@ -111,9 +111,10 @@ followUp 消息。
 timeout 的 MCP server 开屏提醒——配了 timeout，挂死调用会自动返回错误
 结果，模型可自行继续。
 
-**让位模式（`PI_AUTOBG_BASH=off`）。** 沙箱类扩展（如 gondolin）同样以同名
+**让位模式（`PI_AUTOBG_BASH=off` 或 `pi --gondolin`）。** 沙箱类扩展（如 gondolin）同样以同名
 注册接管 bash 时，二者无法共存（pi 对同名工具冲突直接拒启）。设为 `off`
-时 §1 整体跳过（bash 归沙箱或内建），§2 **收编** bash 进入静默看护
+或以 `pi --gondolin` 启动（gondolin-launcher 扩展，argv 信号隐含让位）时
+§1 整体跳过（bash 归沙箱或内建），§2 **收编** bash 进入静默看护
 （提醒 + steer + 自动中止——中止杀整个 run，连带沙箱内进程；无降级，
 见 docs/defer-mode.md），§3 不变；会话启动公告一次。任意其他值视为无效：
 接管照旧并进 env 报告。

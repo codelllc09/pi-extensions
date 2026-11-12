@@ -4,6 +4,7 @@
  *
  * Cases (each in a spawned child so module-level env state stays isolated):
  *   off        — §1 skipped (no bash registration), notice exactly once
+ *   argv-flag  — pi --gondolin implies defer: same §1 skip, notice credits the flag
  *   unset      — default behavior unchanged (bash registered, no notices)
  *   garbage    — invalid value → takeover kept + envIssues announcement
  *   slow-off   — end-to-end: adopted bash gets the stall note at STALL_S (30 s)
@@ -62,21 +63,24 @@ if (process.argv[2] === "--child") {
 	await handlers.session_start({}, uiCtx);
 	const bashRegistered = hasBash();
 
-	if (theCase === "off" || theCase === "garbage" || theCase === "unset") {
+	const isDefer = theCase === "off" || theCase === "argv-flag";
+	const deferNeedle = theCase === "argv-flag" ? "--gondolin —" : "PI_AUTOBG_BASH=off";
+
+	if (theCase === "off" || theCase === "argv-flag" || theCase === "garbage" || theCase === "unset") {
 		console.log(`${theCase}: registration`);
-		if (theCase === "off") {
-			ok(!bashRegistered, "off: no bash tool registered (§1 skipped)");
-			ok(handlers.tool_execution_start !== undefined, "off: §2 tool_execution_start handler present");
+		if (isDefer) {
+			ok(!bashRegistered, `${theCase}: no bash tool registered (§1 skipped)`);
+			ok(handlers.tool_execution_start !== undefined, `${theCase}: §2 tool_execution_start handler present`);
 		} else {
 			ok(bashRegistered, `${theCase}: bash tool registered (takeover kept)`);
 		}
 
 		console.log(`${theCase}: notices (never silent)`);
-		if (theCase === "off") {
-			ok(noticeCount("PI_AUTOBG_BASH=off") === 1, "off: defer notice exactly once after first session_start");
+		if (isDefer) {
+			ok(noticeCount(deferNeedle) === 1, `${theCase}: defer notice exactly once after first session_start`);
 			await handlers.session_start({}, uiCtx); // re-entry
-			ok(noticeCount("PI_AUTOBG_BASH=off") === 1, "off: defer notice still exactly once after re-entry");
-			ok(noticeCount("ignored invalid env") === 0, "off: no invalid-env notice");
+			ok(noticeCount(deferNeedle) === 1, `${theCase}: defer notice still exactly once after re-entry`);
+			ok(noticeCount("ignored invalid env") === 0, `${theCase}: no invalid-env notice`);
 			// §2 smoke: event kinds the adoption path must tolerate (real proof
 			// is the slow pair — unref timers defeat cheap handle counting)
 			let threw = false;
@@ -91,7 +95,7 @@ if (process.argv[2] === "--child") {
 				threw = true;
 				console.error("    smoke threw:", String(e).slice(0, 120));
 			}
-			ok(!threw, "off: §2 tolerates bash/powershell/subagent start/update/end events");
+			ok(!threw, `${theCase}: §2 tolerates bash/powershell/subagent start/update/end events`);
 		} else if (theCase === "garbage") {
 			ok(noticeCount("ignored invalid env") === 1 && noticeCount("PI_AUTOBG_BASH") >= 1,
 				"garbage: invalid-env notice reports PI_AUTOBG_BASH");
@@ -126,16 +130,17 @@ if (process.argv[2] === "--child") {
 }
 
 // ── parent mode ──────────────────────────────────────────────────────────
-const fast = ["off", "unset", "garbage"];
+const fast = ["off", "argv-flag", "unset", "garbage"];
 const slow = ["slow-off", "slow-unset"];
 
 const runCase = (c, extraEnv = {}) =>
 	new Promise((resolve) => {
-		const bashEnv = { off: "off", garbage: "garbage", "slow-off": "off" }[c]; // unset/slow-unset: delete
+		const bashEnv = { off: "off", garbage: "garbage", "slow-off": "off" }[c]; // argv-flag/unset/slow-unset: delete
 		const env = { ...process.env, ...extraEnv, PI_AUTOBG_BASH: bashEnv ?? "" };
 		if (bashEnv === undefined) delete env.PI_AUTOBG_BASH;
 		if (c === "slow-off" || c === "slow-unset") env.PI_AUTOBG_STALL_S = "30";
-		const p = spawn(process.execPath, [fileURLToPath(import.meta.url), "--child", c], {
+		const extraArgs = c === "argv-flag" ? ["--gondolin"] : [];
+		const p = spawn(process.execPath, [fileURLToPath(import.meta.url), "--child", c, ...extraArgs], {
 			env,
 			stdio: ["ignore", "pipe", "pipe"],
 		});

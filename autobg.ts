@@ -106,10 +106,17 @@ const DEMOTE_MS = envNum("PI_AUTOBG_DEMOTE_MS", 120_000, 10_000, 36_000_000);
 // Defer mode (docs/defer-mode.md): "off" skips the §1 bash takeover entirely
 // (another extension, e.g. a sandbox, owns the tool name); §2 adopts bash for
 // stall watch, §3 unchanged. Any other value keeps the takeover and reports.
+// `pi --gondolin` (gondolin-launcher) implies defer via the same argv signal.
+const GONDOLIN_FLAG = process.argv.includes("--gondolin");
 const BASH_TAKEOVER_OFF = (() => {
 	const raw = process.env.PI_AUTOBG_BASH;
+	if (GONDOLIN_FLAG || raw === "off") {
+		if (raw !== undefined && raw !== "off") {
+			envIssues.push(`PI_AUTOBG_BASH="${raw}" ignored — --gondolin forces defer`);
+		}
+		return true;
+	}
 	if (raw === undefined) return false;
-	if (raw === "off") return true;
 	envIssues.push(
 		raw === ""
 			? `PI_AUTOBG_BASH="" → bash takeover kept`
@@ -117,6 +124,7 @@ const BASH_TAKEOVER_OFF = (() => {
 	);
 	return false;
 })();
+const DEFER_SOURCE = process.env.PI_AUTOBG_BASH === "off" ? "PI_AUTOBG_BASH=off" : "--gondolin";
 let deferAnnounced = false; // §1-defer notice fires exactly once per process
 const STALL_S = envNum("PI_AUTOBG_STALL_S", 180, 30, 86_400);
 const ABORT_S = envNum("PI_AUTOBG_ABORT_S", 600, 60, 86_400); // 0 → disabled below
@@ -148,7 +156,6 @@ const BG_DIR = process.env.PI_AUTOBG_DIR
 const STATUS_DIR = process.env.PI_TASK_STATUS_DIR
 	? process.env.PI_TASK_STATUS_DIR.replace(/^~/, os.homedir())
 	: path.join(os.homedir(), ".pi", "agent", "status");
-const STATUS_KEY = "autobg";
 
 // ── shared state (per extension instance) ────────────────────────────────
 interface BgTask {
@@ -628,7 +635,6 @@ export async function scanBgArtifacts(nowMs = Date.now()): Promise<{ status: num
 	let removedStatus = 0;
 	let removedLogs = 0;
 	try {
-		const ids = new Set<string>();
 		try {
 			for (const f of await fsp.readdir(STATUS_DIR)) {
 				if (!f.startsWith("bg-") || !f.endsWith(".json")) continue;
@@ -796,7 +802,7 @@ export default function (pi: ExtensionAPI) {
 		if (BASH_TAKEOVER_OFF && !deferAnnounced) {
 			deferAnnounced = true; // exactly once per process (session_start re-entries included)
 			safeNotify(
-				`[autobg] PI_AUTOBG_BASH=off — bash takeover skipped (owner: sandbox or builtin); stall watch + MCP guard active`,
+				`[autobg] ${DEFER_SOURCE} — bash takeover skipped (owner: sandbox or builtin); stall watch + MCP guard active`,
 				"info",
 			);
 		}

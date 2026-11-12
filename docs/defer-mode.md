@@ -16,10 +16,11 @@ bash 時，本插件整體退出 §1、把看護能力（§2/§3）留在場。
 
 ## 開關
 
-| env | 行爲 |
+| env / flag | 行爲 |
 |---|---|
 | 未設（默認） | 完全不變：§1 接管 bash（demote）+ §2 + §3 |
 | `PI_AUTOBG_BASH=off` | §1 整體跳過；§2 收編 bash；§3 不變 |
+| `pi --gondolin`（gondolin-launcher 擴展的 flag） | 同 `off`（argv 信號隱含讓位，公告記爲 `--gondolin`；垃圾 env 值同時被報告爲 ignored） |
 | 其他任意值 | 視爲無效 → 回退默認（接管），值進 `envIssues` 報告 |
 
 消毒哲學與 `envNum()` 一致：垃圾值不生效但必須出聲（不變量 §4）。
