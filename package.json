@@ -16,6 +16,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "check:arch": "depcruise copy-reply.ts --output-type err",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "prepublishOnly": "npm run typecheck && npm test"
@@ -40,6 +41,7 @@
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.4.0",
     "@earendil-works/pi-tui": "1.4.0",
+    "dependency-cruiser": "^18.8.0",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   }
