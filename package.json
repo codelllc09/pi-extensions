@@ -22,6 +22,7 @@
 		"typebox": "*"
 	},
 	"devDependencies": {
+		"dependency-cruiser": "^18.8.0",
 		"typescript": "^5.9.0"
 	},
 	"pi": {
@@ -30,6 +31,7 @@
 		]
 	},
 	"scripts": {
+		"check:arch": "depcruise nerdfont-unescape.ts --output-type err",
 		"test": "node tests/guard-layout.cjs && scripts/safe-run.sh node tests/test-nerdfont-unescape.cjs && scripts/safe-run.sh node tests/test-tools.cjs && python3 -m py_compile tests/vision-verify.py && echo 'py_compile ✓'",
 		"test:audit": "node tests/guard-layout.cjs && scripts/safe-run.sh node tests/mutation-audit.cjs",
 		"test:audit:light": "scripts/safe-run.sh node tests/mutation-audit.cjs --jobs 1",
