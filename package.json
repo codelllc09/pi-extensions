@@ -23,10 +23,14 @@
 	"homepage": "https://github.com/codelllc09/pi-session-topics#readme",
 	"bugs": "https://github.com/codelllc09/pi-session-topics/issues",
 	"peerDependencies": {
-		"@earendil-works/pi-coding-agent": "*",
-		"@earendil-works/pi-ai": "*"
+		"@earendil-works/pi-ai": "*",
+		"@earendil-works/pi-coding-agent": "*"
 	},
 	"scripts": {
+		"check:arch": "depcruise session-title.ts --output-type err",
 		"test": "node --experimental-strip-types --test \"tests/*.test.ts\""
+	},
+	"devDependencies": {
+		"dependency-cruiser": "^18.8.0"
 	}
 }
