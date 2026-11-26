@@ -1,0 +1,52 @@
+{
+  "name": "pi-img-paste",
+  "version": "0.1.0",
+  "description": "Image paste for Pi: the editor shows [fig1], sent messages get figure chips and thumbnails, click to view inside the terminal",
+  "license": "MIT",
+  "author": "codelllc09",
+  "keywords": [
+    "pi",
+    "pi-extension",
+    "pi-package",
+    "paste",
+    "clipboard",
+    "image"
+  ],
+  "pi": {
+    "extensions": [
+      "./img-paste.ts"
+    ]
+  },
+  "files": [
+    "img-paste.ts",
+    "README.md",
+    "docs",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codelllc09/pi-extensions.git",
+    "directory": "packages/pi-img-paste"
+  },
+  "homepage": "https://github.com/codelllc09/pi-extensions/tree/main/packages/pi-img-paste#readme",
+  "bugs": "https://github.com/codelllc09/pi-extensions/issues",
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.6.1",
+    "@earendil-works/pi-tui": "1.6.1",
+    "@types/node": "^26.6.6",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

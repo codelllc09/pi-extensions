@@ -1,0 +1,33 @@
+name: Publish to npm
+
+# One tag per package: <package-directory>@vX.Y.Z (e.g. pi-img-paste@v0.1.0).
+on:
+  push:
+    tags: ["pi-*@v*"]
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Package directory under packages/
+        required: true
+
+permissions:
+  contents: read
+  id-token: write # OIDC trusted publishing - no npm token secret needed
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # trusted publishing needs npm>=11.5.1 / node>=22.14
+          registry-url: https://registry.npmjs.org
+      - name: Resolve the package directory from the tag or the input
+        id: pkg
+        run: |
+          raw="$GITHUB_REF_NAME"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then raw="${{ inputs.package }}"; fi
+          echo "name=${raw%@v*}" >> "$GITHUB_OUTPUT"
+      - run: npm ci
+      - run: npm publish -w "packages/${{ steps.pkg.outputs.name }}" --access public
