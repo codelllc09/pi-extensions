@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pi-hear analyzer — video/audio/URL → timestamped transcript. Local only.
+"""pi-transcribe analyzer — video/audio/URL → timestamped transcript. Local only.
 
 Lanes:
   subtitle  yt-dlp platform AI subtitles (URL sources; instant; quality
@@ -126,7 +126,7 @@ def parse_vtt(path):
 
 def lane_subtitle(url, cookies, a_proxy):
     progress("stage", "fetching subtitles")
-    with tempfile.TemporaryDirectory(prefix="pi-hear-sub-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="pi-transcribe-sub-") as tmp:
         # --write-subs AND --write-auto-subs: bilibili exposes its AI subs
         # as REGULAR subs (ai-zh, srt) while youtube-style platforms use auto-subs
         r = run_ytdlp(["--skip-download", "--write-subs", "--write-auto-subs",
@@ -146,7 +146,7 @@ def lane_subtitle(url, cookies, a_proxy):
 
 def download_audio(url, cookies, proxy):
     progress("stage", "downloading audio")
-    tmp = tempfile.mkdtemp(prefix="pi-hear-dl-")  # NOT auto-cleaned: model may want the artifact
+    tmp = tempfile.mkdtemp(prefix="pi-transcribe-dl-")  # NOT auto-cleaned: model may want the artifact
     r = run_ytdlp(["-x", "-f", "bestaudio", "--no-playlist",
                    "-o", os.path.join(tmp, "dl.%(ext)s")], url, cookies, proxy)
     files = sorted(glob.glob(os.path.join(tmp, "dl.*")))
@@ -270,7 +270,7 @@ def whisper_stitch(wav_path, model_size, language, device):
     return out
 
 def lane_asr(source, engine, language, threads, gap_ms, max_seg_s, whisper_model, cookies, a_proxy, device):
-    with tempfile.TemporaryDirectory(prefix="pi-hear-asr-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="pi-transcribe-asr-") as tmp:
         media = source
         if re.match(r"^https?://", source):
             media = download_audio(source, cookies, a_proxy)

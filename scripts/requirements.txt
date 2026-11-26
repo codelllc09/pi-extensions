@@ -1,4 +1,4 @@
-# pi-hear analyzer deps — install into the central venv:
+# pi-transcribe analyzer deps — install into the central venv:
 #   uv pip install -p ~/.virtualenvs/main/bin/python -r scripts/requirements.txt
 # Pin discipline mirrors pi-look: transcripts feed downstream correction;
 # an unpinned upgrade silently changes output and breaks comparability.

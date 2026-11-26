@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""pi-hear analyzer smoke tests. Run: python3 tests/test-hear.py
+"""pi-transcribe analyzer smoke tests. Run: python3 tests/test-transcribe.py
 Fixture: review-90s.wav = first 90s of a CodeReview talk video (zh with
 English loanwords), whisper small reference transcript in MANIFEST.md."""
 import json, os, subprocess, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = os.path.expanduser("~/.virtualenvs/main/bin/python")
-HEAR = os.path.join(HERE, "..", "scripts", "hear.py")
+SCRIPT = os.path.join(HERE, "..", "scripts", "transcribe.py")
 FIX = os.path.join(HERE, "fixtures", "review-90s.wav")
 
 def run(*args):
-    r = subprocess.run([PY, HEAR, *args], capture_output=True, text=True, timeout=600)
+    r = subprocess.run([PY, SCRIPT, *args], capture_output=True, text=True, timeout=600)
     return r.returncode, r.stdout, r.stderr
 
 class TestASR(unittest.TestCase):

@@ -1,9 +1,13 @@
 **English** · [简体中文](./docs/README.zh-CN.md)
 
-# pi-hear
+# pi-transcribe
 
-One `transcribe()` tool (npm package `pi-hear`), two lanes — the calling
-model is the router. Fully local: no VLM, no cloud ASR.
+One `transcribe()` tool (npm package `pi-transcribe`): speech in audio or
+video — talks, conversations, media URLs — becomes timestamped text. Two
+lanes, the calling model is the router. Fully local: no VLM, no cloud ASR.
+Video without speech is out of scope (`NO SPEECH DETECTED`, not a description).
+
+Renamed from `pi-hear` (now deprecated on npm); the config file was renamed too — see Install.
 
 ```
 transcribe(source)                source = URL → AI subtitles first (instant,
@@ -35,21 +39,21 @@ uv pip install -p ~/.virtualenvs/main/bin/python "torch==2.9.1" \
     --index-url https://download.pytorch.org/whl/cpu
 
 # 2) the extension
-pi install npm:pi-hear
+pi install npm:pi-transcribe
 ```
 
-(`scripts/requirements.txt` ships in the npm package next to `hear.ts`; run
+(`scripts/requirements.txt` ships in the npm package next to `transcribe.ts`; run
 step 1 from the repo, or from the installed package dir.)
 
 Or try it once without persisting:
 
 ```bash
-pi -e git:github.com/codelllc09/pi-hear
+pi -e git:github.com/codelllc09/pi-transcribe
 ```
 
 System deps (not pip): `ffmpeg`/`ffprobe`, `yt-dlp`.
 
-Config `~/.pi/agent/pi-hear.json` (all keys optional):
+Config `~/.pi/agent/pi-transcribe.json` (all keys optional; the legacy `pi-hear.json` is read when the new file is absent):
 
 ```jsonc
 {

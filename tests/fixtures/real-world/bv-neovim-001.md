@@ -4,7 +4,7 @@
 - 路径: auto → subtitle（511 cues,秒回,未动 ASR）
 - 质量: 连贯可读,内容与标题相符(可直接采用,无需回退 ASR)
 
-## 本战发现(负结果/机器事实,全部已修入 hear.py)
+## 本战发现(负结果/机器事实,全部已修入 transcribe.py)
 
 1. **B站字幕登录才可见**: 匿名只有弹幕(danmaku xml);必须 --cookies
    (配置 cookiesFile 指向登录 cookies 文件)

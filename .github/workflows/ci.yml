@@ -21,4 +21,4 @@ jobs:
           python-version: "3.14"
       - run: npm install
       - run: npm run check
-      - run: python3 -m py_compile scripts/hear.py tests/test-hear.py
+      - run: python3 -m py_compile scripts/transcribe.py tests/test-transcribe.py

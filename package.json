@@ -1,7 +1,7 @@
 {
-  "name": "pi-hear",
+  "name": "pi-transcribe",
   "version": "0.1.3",
-  "description": "One transcribe() tool, two lanes (platform AI subtitles / local ASR); the calling model is the router. Fully local measurement: no VLM, no cloud ASR",
+  "description": "One transcribe() tool: speech in audio/video (talks, conversations, media URLs) becomes timestamped text. Two lanes (platform AI subtitles / local ASR), the calling model is the router. Fully local: no VLM, no cloud ASR. Not for video without speech",
   "license": "MIT",
   "keywords": [
     "pi",
@@ -9,26 +9,28 @@
     "pi-extension",
     "asr",
     "transcription",
+    "speech-to-text",
+    "video",
     "sensevoice",
     "whisper",
     "subtitles"
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/codelllc09/pi-hear.git"
+    "url": "git+https://github.com/codelllc09/pi-transcribe.git"
   },
-  "homepage": "https://github.com/codelllc09/pi-hear#readme",
-  "bugs": "https://github.com/codelllc09/pi-hear/issues",
+  "homepage": "https://github.com/codelllc09/pi-transcribe#readme",
+  "bugs": "https://github.com/codelllc09/pi-transcribe/issues",
   "author": "codelllc09",
   "pi": {
     "extensions": [
-      "./hear.ts"
+      "./transcribe.ts"
     ]
   },
   "scripts": {
-    "test": "python3 tests/test-hear.py",
-    "check": "npx esbuild hear.ts --outfile=/dev/null && python3 -m py_compile scripts/hear.py tests/test-hear.py",
-    "check:arch": "depcruise hear.ts --output-type err",
+    "test": "python3 tests/test-transcribe.py",
+    "check": "npx esbuild transcribe.ts --outfile=/dev/null && python3 -m py_compile scripts/transcribe.py tests/test-transcribe.py",
+    "check:arch": "depcruise transcribe.ts --output-type err",
     "prepublishOnly": "npm run check"
   },
   "peerDependencies": {
@@ -43,7 +45,7 @@
     "node": ">=22"
   },
   "files": [
-    "hear.ts",
+    "transcribe.ts",
     "scripts/",
     "!scripts/__pycache__",
     "docs/",

@@ -1,9 +1,10 @@
 /**
- * pi-hear (npm package) — registers one `transcribe()` tool, two lanes; the
- * calling model is the router. Pure local measurement: no VLM, no cloud ASR.
- * transcribe never judges content — subtitle quality judgment is the calling
- * model's job. (Tool renamed hear→transcribe 2026-11-19: the contract is
- * speech→text, not general hearing; package/file names keep pi-hear.)
+ * pi-transcribe (npm package) — registers one `transcribe()` tool: speech in
+ * audio/video (talks, conversations, media URLs) → timestamped text. Two
+ * lanes; the calling model is the router. Pure local measurement: no VLM,
+ * no cloud ASR. transcribe never judges content — subtitle quality judgment
+ * is the calling model's job. (Renamed hear→transcribe: tool 2026-11-19,
+ * package/files 2026-11-26 — the contract is speech→text, not general hearing.)
  *
  *   transcribe(url)               → try platform AI subtitles first (instant,
  *                             quality unverified); miss/garbage → mode='asr'
@@ -20,7 +21,7 @@
  * PROGRESS lines from the analyzer stream to onUpdate (throttled python-side)
  * and to a pi-taskwatcher footer chip (~/.pi/agent/status/transcribe-<id>.json).
  *
- * Config: <agent-dir>/pi-hear.json
+ * Config: <agent-dir>/pi-transcribe.json (falls back to the legacy pi-hear.json)
  *   { "engine": "sensevoice", "whisperModel": "small", "threads": 4,
  *     "language": "zh", "gapMs": 800, "maxSegS": 30,
  *     "pythonPath": "~/.virtualenvs/main/bin/python",
@@ -33,7 +34,7 @@ import { spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-interface HearConfig {
+interface TranscribeConfig {
 	engine: string; // sensevoice | whisper
 	whisperModel: string; // faster-whisper size: small | medium ...
 	device: string; // cpu | cuda (local machine default: cpu)
@@ -46,7 +47,7 @@ interface HearConfig {
 	proxy?: string; // yt-dlp proxy, e.g. http://127.0.0.1:7897 — needed for youtube
 }
 
-const DEFAULTS: HearConfig = {
+const DEFAULTS: TranscribeConfig = {
 	engine: "sensevoice",
 	whisperModel: "small",
 	device: "cpu",
@@ -60,9 +61,15 @@ const DEFAULTS: HearConfig = {
 const agentDir = () => process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), ".pi", "agent");
 const expand = (p: string) => (p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p);
 
-function loadConfig(): HearConfig {
+// first existing file wins: new name, then the legacy pi-hear.json (package
+// renamed 2026-11-26 — keeps existing installs configured after upgrading)
+const CONFIG_FILES = ["pi-transcribe.json", "pi-hear.json"];
+
+function loadConfig(): TranscribeConfig {
+	const dir = agentDir();
+	const name = CONFIG_FILES.find((f) => fs.existsSync(path.join(dir, f))) ?? CONFIG_FILES[0];
 	try {
-		const raw = JSON.parse(fs.readFileSync(path.join(agentDir(), "pi-hear.json"), "utf-8"));
+		const raw = JSON.parse(fs.readFileSync(path.join(dir, name), "utf-8"));
 		return { ...DEFAULTS, ...raw };
 	} catch {
 		return { ...DEFAULTS };
@@ -162,7 +169,7 @@ function removeStatus(id: string): void {
 	try { fs.rmSync(path.join(STATUS_DIR, `${id}.json`), { force: true }); } catch { /* best-effort */ }
 }
 
-interface HearResult {
+interface TranscribeResult {
 	source?: string;
 	modeUsed?: string;
 	duration?: number | null;
@@ -180,8 +187,8 @@ interface RunOpts {
 	state?: { segTotal: number; owner?: string }; // mutable: seg total + owning conversation id
 }
 
-async function analyze(cfg: HearConfig, source: string, mode: string, engine?: string, language?: string, opts: RunOpts = {}): Promise<HearResult> {
-	const script = path.join(import.meta.dirname, "scripts", "hear.py");
+async function analyze(cfg: TranscribeConfig, source: string, mode: string, engine?: string, language?: string, opts: RunOpts = {}): Promise<TranscribeResult> {
+	const script = path.join(import.meta.dirname, "scripts", "transcribe.py");
 	const args = [script, source, "--mode", mode, "--engine", engine ?? cfg.engine,
 		"--language", language ?? cfg.language, "--threads", String(cfg.threads),
 		"--gap-ms", String(cfg.gapMs), "--max-seg-s", String(cfg.maxSegS),
@@ -195,7 +202,7 @@ async function analyze(cfg: HearConfig, source: string, mode: string, engine?: s
 	const clean = out.split("\n").filter((l) => !l.startsWith("PROGRESS\t")).join("\n");
 	const i = clean.indexOf("{");
 	if (i < 0) throw new Error(`analyzer produced no JSON: ${clean.slice(0, 200)}`);
-	return JSON.parse(clean.slice(i)) as HearResult;
+	return JSON.parse(clean.slice(i)) as TranscribeResult;
 }
 
 const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -205,7 +212,7 @@ const PREVIEW_SEGS = 50; // segments shown when a full artifact file exists
 
 const fmtSegment = (s: { start: number; end: number; text: string }) => `[${mmss(s.start)}-${mmss(s.end)}] ${s.text}`;
 
-function fmt(r: HearResult): string {
+function fmt(r: TranscribeResult): string {
 	const parts: string[] = [];
 	parts.push(`[transcribe] mode=${r.modeUsed}${r.duration ? ` duration=${(r.duration / 60).toFixed(1)}min` : ""}`);
 	if (r.subtitle) {

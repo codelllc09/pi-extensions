@@ -1,9 +1,13 @@
 [English](../README.md) · **简体中文**
 
-# pi-hear
+# pi-transcribe
 
-一个 `transcribe()` 工具（npm 包名 `pi-hear`），两条车道——路由权在调用方
-模型手里。纯本地测量：无 VLM、无云 ASR。
+一个 `transcribe()` 工具（npm 包名 `pi-transcribe`）：把音频或视频里的语音——
+演讲、对话、媒体 URL——转成带时间戳的文字。两条车道，路由权在调用方模型
+手里。纯本地测量：无 VLM、无云 ASR。无语音的视频不在范围内（返回
+`NO SPEECH DETECTED`，不会描述画面）。
+
+由 `pi-hear` 改名而来（旧包已在 npm 弃用）；配置文件同步改名，见「安装」。
 
 ```
 transcribe(source)                 source = URL → 先取平台 AI 字幕（秒回，
@@ -35,21 +39,21 @@ uv pip install -p ~/.virtualenvs/main/bin/python "torch==2.9.1" \
     --index-url https://download.pytorch.org/whl/cpu
 
 # 2) 扩展本体
-pi install npm:pi-hear
+pi install npm:pi-transcribe
 ```
 
-（`scripts/requirements.txt` 随 npm 包发布在 `hear.ts` 旁边；第 1 步在仓库
+（`scripts/requirements.txt` 随 npm 包发布在 `transcribe.ts` 旁边；第 1 步在仓库
 目录或已安装的包目录里跑都行。）
 
 或试运行一次（不写入配置）：
 
 ```bash
-pi -e git:github.com/codelllc09/pi-hear
+pi -e git:github.com/codelllc09/pi-transcribe
 ```
 
 系统依赖（非 pip）：`ffmpeg`/`ffprobe`、`yt-dlp`。
 
-配置 `~/.pi/agent/pi-hear.json`（全部键可选）：
+配置 `~/.pi/agent/pi-transcribe.json`（全部键可选；新文件不存在时回退读旧名 `pi-hear.json`）：
 
 ```jsonc
 {

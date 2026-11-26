@@ -30,7 +30,7 @@ SenseVoiceSmall (2026-11-01, VAD-stitch timestamps):
 | sensevoice | 标点+ITN 自带；"CodeReview"→"coded review"（英文术语拆碎是已知弱点）；时间戳来自 VAD 缝合，首段 start=0；RTF(4线程) 0.04–0.12 |
 | whisper | 无标点；"CodeReview" 原样保留；"拍comicon台湾"→"拍抗台湾"（专有名词两家全灭，共享已知限制） |
 
-**回归标准**：换 funasr/faster-whisper 版本后重跑 `tests/test-hear.py` 全绿 +
+**回归标准**：换 funasr/faster-whisper 版本后重跑 `tests/test-transcribe.py` 全绿 +
 上表特征不漂移（术语渲染方式、标点有无）。若 sensevoice 突然吐出原生
 sentence_info，可考虑退役 VAD 缝合——先在题库记录对比数据。
 
