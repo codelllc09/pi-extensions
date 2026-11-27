@@ -17,12 +17,18 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    steps:
+    timeout-minutes: 20
+    steps: 
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24 # trusted publishing needs npm>=11.5.1 / node>=22.14
           registry-url: https://registry.npmjs.org
+      # Some prepublishOnly hooks run Python (pi-nerdfont-unescape, pi-transcribe).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: python -m pip install --disable-pip-version-check fonttools
       - name: Resolve the package directory from the tag or the input
         id: pkg
         run: |

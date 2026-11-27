@@ -6,13 +6,29 @@ on:
   pull_request:
 
 jobs:
-  test:
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: python -m pip install --disable-pip-version-check fonttools
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      # Every suite that runs on a clean runner in seconds. Left to npm test as
+      # local gates: the pi-transcribe ASR suite (needs funasr) and the slow
+      # pi-taskwatcher watchdog-threshold suites (several minutes).
+      - run: >
+          npm test
+          -w packages/pi-img-paste
+          -w packages/pi-copy-reply
+          -w packages/pi-quote-blocks
+          -w packages/pi-nerdfont-unescape
+          -w packages/pi-session-topics
+      - run: npm run check -w packages/pi-transcribe
+      - run: npm run test:audit -w packages/pi-nerdfont-unescape
