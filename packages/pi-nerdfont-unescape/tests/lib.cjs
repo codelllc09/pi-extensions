@@ -6,8 +6,10 @@
  *   1. env PI_NF_PI_ROOT (explicit) — NOT PI_CODING_AGENT_DIR: that name is
  *      pi's documented CONFIG dir (~/.pi/agent), so reusing it made the suite
  *      abort for anyone who follows the docs (final review, 2026-10-29)
- *   2. ~/.local/share/pi-node/current (stable symlink maintained by pi update)
- *   3. node-v* version dirs under pi-node, newest first (phrased to avoid an
+ *   2. node_modules along Node's standard lookup: the package dir first, then
+ *      the monorepo root (npm workspaces hoist the dependency there)
+ *   3. ~/.local/share/pi-node/current (stable symlink maintained by pi update)
+ *   4. node-v* version dirs under pi-node, newest first (phrased to avoid an
  *      early "star slash" comment close — trap-family case #5)
  * All missing → fail loudly, never silently test the wrong target.
  */
@@ -27,7 +29,9 @@ function piRoot() {
   }
   const base = path.join(os.homedir(), ".local/share/pi-node");
   const candidates = [
-    path.join(__dirname, "..", "node_modules/@earendil-works/pi-coding-agent"),
+    ...require.resolve.paths("@earendil-works/pi-coding-agent").map((dir) =>
+      path.join(dir, "@earendil-works/pi-coding-agent"),
+    ),
     path.join(base, "current/lib/node_modules/@earendil-works/pi-coding-agent"),
   ];
   if (fs.existsSync(base)) {
