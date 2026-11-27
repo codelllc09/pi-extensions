@@ -41,6 +41,9 @@ package, named after its directory:
 pi-img-paste@v0.1.0
 ```
 
+Push tags one at a time: GitHub creates no push event for a push that
+carries more than three tags.
+
 ## License
 
 MIT
