@@ -61,7 +61,9 @@
  *
  *    - all filesystem access async (fs/promises); no *Sync in hot paths
  *    - every env number sanitized via envNum(); bad values reported once
- *    - all timers unref()ed; session_start re-entry clears old timers
+ *    - cleanup timers unref()ed; session_start re-entry clears old timers;
+ *      execution-path timers (demote grace, wake batch flush) stay ref'd so
+ *      an idle loop cannot skip them, and every settle path clears them
  *    - no silent catch: status-write failures count and are announced;
  *      wake failures announce per task id
  *    - demote never kills a process; only the synchronous-phase Esc abort
@@ -140,6 +142,13 @@ const TICK_MS = envNum("PI_AUTOBG_TICK_MS", 5_000, 1_000, 60_000);
 const TAIL_BYTES = 32_768;
 const EXIT_GRACE_MS = 100; // sync finish: stdio wind-down (mirrors built-in)
 const BG_EXIT_GRACE_MS = 500; // bg finish: let the log flush
+/** Follow-up wakes are held this long before they are sent, so completions
+ *  that land close together reach an idle agent as ONE message (one model
+ *  turn) instead of one turn each. Pi's followUpMode:"all" already merges
+ *  notices queued behind a busy agent; this window covers the idle case.
+ *  Steer wakes never wait. */
+const WAKE_BATCH_MS = envNum("PI_AUTOBG_WAKE_BATCH_MS", 2000, 100, 30_000);
+const WAKE_BATCH_MAX_CHARS = 12_000; // one flushed message stays a readable size
 const NEVER_ABORT = new Set(
 	(process.env.PI_AUTOBG_NEVER_ABORT ?? "")
 		.split(",")
@@ -195,6 +204,9 @@ const abortCount = new Map<string, number>();
 const stallNotes = new Map<string, number>();
 const MAX_STALL_NOTES = envNum("PI_AUTOBG_MAX_STALL_NOTES", 2, 1, 100);
 const wakeFailAnnounced = new Set<string>();
+const wakeBuffer: string[] = []; // follow-up notices waiting for the batch window
+let wakeBufferChars = 0;
+let wakeTimer: ReturnType<typeof setTimeout> | undefined;
 let uiCtx: any;
 let tickTimer: ReturnType<typeof setInterval> | undefined;
 let cleanupTimer: ReturnType<typeof setInterval> | undefined;
@@ -247,12 +259,8 @@ function killTree(pid: number) {
 	}
 }
 
-/** Wake the model. "steer" lands between turns of a running agent — the model
- *  sees it before its next decision (the whole point for stall notes: a busy
- *  agent locked in a tool-call loop never drains followUps until it stops);
- *  "followUp" waits for idle (terminal semantics: finished, aborted, stuck).
- *  Failures are announced (§4). */
-function wake(pi: ExtensionAPI, key: string, msg: string, mode: "followUp" | "steer" = "followUp") {
+/** Hand one notice to the host. Failures are announced once per key (§4). */
+function sendWake(pi: ExtensionAPI, key: string, text: string, mode: "followUp" | "steer") {
 	try {
 		if (typeof pi.sendUserMessage !== "function") {
 			if (!wakeFailAnnounced.has(key)) {
@@ -261,12 +269,58 @@ function wake(pi: ExtensionAPI, key: string, msg: string, mode: "followUp" | "st
 			}
 			return;
 		}
-		pi.sendUserMessage(`${msg}\n(sent ${stampNow()})`, { deliverAs: mode });
+		pi.sendUserMessage(text, { deliverAs: mode });
 	} catch (e) {
 		if (!wakeFailAnnounced.has(key)) {
 			wakeFailAnnounced.add(key);
 			safeNotify(`[autobg] wake for ${key} failed: ${String(e).slice(0, 120)}`, "error");
 		}
+	}
+}
+
+/** Send every buffered follow-up notice as one message. */
+function flushWakes(pi: ExtensionAPI) {
+	if (wakeTimer !== undefined) {
+		clearTimeout(wakeTimer);
+		wakeTimer = undefined;
+	}
+	if (wakeBuffer.length === 0) return;
+	const texts = wakeBuffer.slice();
+	wakeBuffer.length = 0;
+	wakeBufferChars = 0;
+	const body =
+		texts.length === 1
+			? texts[0]
+			: `[autobg] ${texts.length} notices arrived close together — sent as one message:\n\n${texts.join("\n\n")}`;
+	sendWake(pi, "batch", body, "followUp");
+}
+
+/** Wake the model. "steer" lands between turns of a running agent — the model
+ *  sees it before its next decision (the whole point for stall notes: a busy
+ *  agent locked in a tool-call loop never drains followUps until it stops);
+ *  it is sent at once. "followUp" waits for idle (terminal semantics:
+ *  finished, aborted, stuck) and is held for WAKE_BATCH_MS first, so notices
+ *  that land close together go out as one message: each notice otherwise
+ *  costs an idle agent a turn of its own. The stamp is taken when the notice
+ *  is built, so a held notice still shows its true age. Failures are
+ *  announced (§4). */
+function wake(pi: ExtensionAPI, key: string, msg: string, mode: "followUp" | "steer" = "followUp") {
+	const text = `${msg}\n(sent ${stampNow()})`;
+	if (mode === "steer") {
+		sendWake(pi, key, text, mode);
+		return;
+	}
+	if (wakeBufferChars + text.length > WAKE_BATCH_MAX_CHARS) flushWakes(pi); // size guard: send what is held first
+	wakeBuffer.push(text);
+	wakeBufferChars += text.length;
+	// ref'd on purpose (execution-path rule): an unref()ed timer can be
+	// skipped by an idle loop, which would drop this notice without a word.
+	// Both settle paths clear it: flushWakes() and session_shutdown.
+	if (wakeTimer === undefined) {
+		wakeTimer = setTimeout(() => {
+			wakeTimer = undefined;
+			flushWakes(pi);
+		}, WAKE_BATCH_MS);
 	}
 }
 
@@ -813,6 +867,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async () => {
+		flushWakes(pi); // notices built before shutdown still go out
 		shuttingDown = true; // bg processes finish and log; no more wakes
 		for (const t of tasks.values()) if (t.touch) clearInterval(t.touch);
 		watched.clear();

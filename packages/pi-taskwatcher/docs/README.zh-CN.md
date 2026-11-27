@@ -76,6 +76,11 @@ task_status.py done --id asr      # 还有：rm / ls
 它是 `steeringMode` 的姊妹设置：后者只管插话（steer），管不到这些
 followUp 消息。
 
+agent 空闲时没有队列可合并，所以 autobg 自己再合一步：followUp 通知
+先压 `PI_AUTOBG_WAKE_BATCH_MS`（默认 2 秒），窗口内陆续到达的几条作为
+一条消息发出——一次模型调用，而不是每条一轮。每条仍带各自的构建
+时间戳；会话关闭时待发的立即送出；steer 提醒从不等待。
+
 自 v0.4.0 起唤醒集是**全部本会话任务**，不再只是渲染集中的：
 `PI_TASK_HIDE_MIN` 只淡出 chip，绝不把任务移出唤醒候选——挂了 35 分钟的
 任务和挂了 6 分钟的一样会被提醒（旧行为：挂得越久越没人提醒）。
@@ -148,7 +153,7 @@ timeout 的 MCP server 开屏提醒——配了 timeout，挂死调用会自动�
 `PI_TASK_STATUS_DIR` · `PI_TASK_MAX` · `PI_TASK_REFRESH_MS`（下限 500ms）·
 `PI_TASK_HIDE_MIN` · `PI_TASK_STALE_SEC` · `PI_TASK_WAKE`（"0" 关闭看门狗）·
 `PI_TASK_WAKE_MIN` · `PI_TASK_MAX_FILE_KB` · `PI_TASK_MAX_FILES` · `PI_TASK_ISOLATION` · autobg: `PI_AUTOBG_DEMOTE_MS` · `PI_AUTOBG_STALL_S` · `PI_AUTOBG_ABORT_S`(0 关闭) · `PI_AUTOBG_MAX_AUTO_ABORTS` · `PI_AUTOBG_NEVER_ABORT`(逗号列表) · `PI_AUTOBG_MAX_STALL_NOTES`(每工具静默
-提示预算，默认 2) · `PI_AUTOBG_BG_STUCK_S`(0 关闭) · `PI_AUTOBG_BASH`("off" —
+提示预算，默认 2) · `PI_AUTOBG_BG_STUCK_S`(0 关闭) · `PI_AUTOBG_WAKE_BATCH_MS`(followUp 合并窗口，下限 100 ms) · `PI_AUTOBG_BASH`("off" —
 让位模式：跳过 §1 的 bash 接管，§2 收编 bash 做静默看护；见
 docs/defer-mode.md) · `PI_AUTOBG_DIR` · wake: `PI_WAKE_MAX`(5) · `PI_WAKE_MIN_S`(60)
 

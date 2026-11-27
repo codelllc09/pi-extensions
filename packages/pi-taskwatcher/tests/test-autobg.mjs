@@ -23,6 +23,7 @@ process.env.PI_AUTOBG_TICK_MS = "1000";
 process.env.PI_AUTOBG_MAX_AUTO_ABORTS = "1"; // cap exercised in one extra window
 process.env.PI_AUTOBG_NEVER_ABORT = "never_tool";
 process.env.PI_AUTOBG_BG_STUCK_S = "60";
+process.env.PI_AUTOBG_WAKE_BATCH_MS = "100"; // window at its floor: §2 checks the wake 1.5 s after exit
 
 const mod = await import("../autobg.ts");
 const sent = [];
@@ -150,6 +151,7 @@ await handlers.tool_execution_start({ toolCallId: "e1", toolName: "slow_tool", a
 await sleep(31500);
 ok(sent.some(([m, o]) => m.includes("slow_tool") && o?.deliverAs === "steer" && !m.includes("muted")), "E: first stall note (no mute warning yet)");
 await handlers.tool_execution_end({ toolCallId: "e1", isError: false }, uiCtx);
+await sleep(400); // followUp notices wait for the batch window (100 ms floor here)
 ok(sent.some(([m, o]) => m.includes("slow_tool") && m.includes("despite an earlier stall") && o?.deliverAs === "followUp"), "E: completed settle → retrospective (followUp)");
 await handlers.tool_execution_start({ toolCallId: "e2", toolName: "slow_tool", args: {} }, uiCtx);
 await sleep(31500);
