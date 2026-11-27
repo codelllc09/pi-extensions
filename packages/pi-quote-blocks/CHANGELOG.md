@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3 (2026-11-27)
+
+### Changed
+
+- Package metadata (repository, homepage, issues) now points to the
+  `pi-extensions` monorepo; no code changes.
+
 ## 0.2.1 (2026-10-31)
 
 ### Fixed

@@ -1,6 +1,6 @@
 {
 	"name": "pi-session-topics",
-	"version": "0.1.3",
+	"version": "0.1.4",
 	"description": "Session topic + rolling Last-3 summary chips for the Pi footer, coexisting with any custom footer",
 	"license": "0BSD",
 	"keywords": [
