@@ -1,0 +1,47 @@
+{
+  "name": "pi-quote-blocks",
+  "version": "0.2.2",
+  "description": "Codex-style quote blocks for Pi: select a passage, get a block card above the editor, expand on submit",
+  "license": "MIT",
+  "files": [
+    "quote-blocks.ts",
+    "README.md",
+    "docs",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check:arch": "depcruise quote-blocks.ts --output-type err",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "keywords": [
+    "pi",
+    "pi-extension",
+    "pi-package",
+    "quote",
+    "reply"
+  ],
+  "pi": {
+    "extensions": [
+      "./quote-blocks.ts"
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codelllc09/pi-quote-blocks.git"
+  },
+  "homepage": "https://github.com/codelllc09/pi-quote-blocks#readme",
+  "bugs": "https://github.com/codelllc09/pi-quote-blocks/issues",
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.0.3",
+    "@earendil-works/pi-tui": ">=1.0.3"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.4.0",
+    "@earendil-works/pi-tui": "1.4.0",
+    "dependency-cruiser": "^18.8.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}
