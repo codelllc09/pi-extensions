@@ -28,11 +28,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/codelllc09/pi-copy-reply.git"
+    "url": "git+https://github.com/codelllc09/pi-extensions.git",
+    "directory": "packages/pi-copy-reply"
   },
-  "homepage": "https://github.com/codelllc09/pi-copy-reply#readme",
+  "homepage": "https://github.com/codelllc09/pi-extensions/tree/main/packages/pi-copy-reply#readme",
   "bugs": {
-    "url": "https://github.com/codelllc09/pi-copy-reply/issues"
+    "url": "https://github.com/codelllc09/pi-extensions/issues"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

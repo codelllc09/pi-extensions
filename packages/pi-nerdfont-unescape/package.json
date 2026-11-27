@@ -13,10 +13,11 @@
 	],
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/codelllc09/pi-nerdfont-unescape.git"
+		"url": "git+https://github.com/codelllc09/pi-extensions.git",
+		"directory": "packages/pi-nerdfont-unescape"
 	},
-	"homepage": "https://github.com/codelllc09/pi-nerdfont-unescape#readme",
-	"bugs": "https://github.com/codelllc09/pi-nerdfont-unescape/issues",
+	"homepage": "https://github.com/codelllc09/pi-extensions/tree/main/packages/pi-nerdfont-unescape#readme",
+	"bugs": "https://github.com/codelllc09/pi-extensions/issues",
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",
 		"typebox": "*"

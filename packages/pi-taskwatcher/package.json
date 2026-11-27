@@ -20,10 +20,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/codelllc09/pi-taskwatcher.git"
+    "url": "git+https://github.com/codelllc09/pi-extensions.git",
+    "directory": "packages/pi-taskwatcher"
   },
-  "homepage": "https://github.com/codelllc09/pi-taskwatcher#readme",
-  "bugs": "https://github.com/codelllc09/pi-taskwatcher/issues",
+  "homepage": "https://github.com/codelllc09/pi-extensions/tree/main/packages/pi-taskwatcher#readme",
+  "bugs": "https://github.com/codelllc09/pi-extensions/issues",
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
   },

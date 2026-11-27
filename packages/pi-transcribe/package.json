@@ -17,10 +17,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/codelllc09/pi-transcribe.git"
+    "url": "git+https://github.com/codelllc09/pi-extensions.git",
+    "directory": "packages/pi-transcribe"
   },
-  "homepage": "https://github.com/codelllc09/pi-transcribe#readme",
-  "bugs": "https://github.com/codelllc09/pi-transcribe/issues",
+  "homepage": "https://github.com/codelllc09/pi-extensions/tree/main/packages/pi-transcribe#readme",
+  "bugs": "https://github.com/codelllc09/pi-extensions/issues",
   "author": "codelllc09",
   "pi": {
     "extensions": [

@@ -18,10 +18,11 @@
 	},
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/codelllc09/pi-session-topics.git"
+		"url": "git+https://github.com/codelllc09/pi-extensions.git",
+		"directory": "packages/pi-session-topics"
 	},
-	"homepage": "https://github.com/codelllc09/pi-session-topics#readme",
-	"bugs": "https://github.com/codelllc09/pi-session-topics/issues",
+	"homepage": "https://github.com/codelllc09/pi-extensions/tree/main/packages/pi-session-topics#readme",
+	"bugs": "https://github.com/codelllc09/pi-extensions/issues",
 	"peerDependencies": {
 		"@earendil-works/pi-ai": "*",
 		"@earendil-works/pi-coding-agent": "*"

@@ -29,10 +29,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/codelllc09/pi-quote-blocks.git"
+    "url": "git+https://github.com/codelllc09/pi-extensions.git",
+    "directory": "packages/pi-quote-blocks"
   },
-  "homepage": "https://github.com/codelllc09/pi-quote-blocks#readme",
-  "bugs": "https://github.com/codelllc09/pi-quote-blocks/issues",
+  "homepage": "https://github.com/codelllc09/pi-extensions/tree/main/packages/pi-quote-blocks#readme",
+  "bugs": "https://github.com/codelllc09/pi-extensions/issues",
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=1.0.3",
     "@earendil-works/pi-tui": ">=1.0.3"
