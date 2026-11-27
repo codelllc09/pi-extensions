@@ -85,8 +85,10 @@ does not affect these follow-ups.
 When the agent is idle there is no queue to merge, so autobg holds its
 follow-up notices for `PI_AUTOBG_WAKE_BATCH_MS` (default 2 s): several landing
 inside the window leave as one message — one model turn instead of one per
-notice. Each keeps its own build-time stamp; a held notice is sent at once on
-session shutdown; steering notes never wait.
+notice. Each keeps its own build-time stamp; a held notice is also sent
+when a turn ends with user messages queued, so it rides along with them
+instead of costing a turn of its own, and at once on session shutdown;
+steering notes never wait.
 
 Since v0.4.0 the nudge set is **all own tasks**, not only the rendered ones:
 `PI_TASK_HIDE_MIN` fades the chip but never removes a task from the watchdog —

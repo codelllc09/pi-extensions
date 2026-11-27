@@ -146,7 +146,9 @@ const BG_EXIT_GRACE_MS = 500; // bg finish: let the log flush
  *  that land close together reach an idle agent as ONE message (one model
  *  turn) instead of one turn each. Pi's followUpMode:"all" already merges
  *  notices queued behind a busy agent; this window covers the idle case.
- *  Steer wakes never wait. */
+ *  A held notice is also sent when a turn ends while user messages are
+ *  queued: pi drains the queue right after that turn, so the wake rides along
+ *  with them instead of costing a turn of its own. Steer wakes never wait. */
 const WAKE_BATCH_MS = envNum("PI_AUTOBG_WAKE_BATCH_MS", 2000, 100, 30_000);
 const WAKE_BATCH_MAX_CHARS = 12_000; // one flushed message stays a readable size
 const NEVER_ABORT = new Set(
@@ -315,7 +317,8 @@ function wake(pi: ExtensionAPI, key: string, msg: string, mode: "followUp" | "st
 	wakeBufferChars += text.length;
 	// ref'd on purpose (execution-path rule): an unref()ed timer can be
 	// skipped by an idle loop, which would drop this notice without a word.
-	// Both settle paths clear it: flushWakes() and session_shutdown.
+	// Every settle path clears it: the timer, a turn_end with queued user
+	// messages, session_shutdown.
 	if (wakeTimer === undefined) {
 		wakeTimer = setTimeout(() => {
 			wakeTimer = undefined;
@@ -802,6 +805,12 @@ export default function (pi: ExtensionAPI) {
 			clearInterval(tickTimer);
 			tickTimer = undefined;
 		}
+	});
+	// A turn that ends with user messages queued is followed straight by the
+	// queue drain (no agent_end in between): hand over a held wake now so it
+	// rides along with them instead of costing a turn of its own.
+	pi.on("turn_end", async (_event, ctx) => {
+		if (ctx?.hasPendingMessages?.()) flushWakes(pi);
 	});
 
 	// ── §3 MCP servers without timeout: hung calls would wait forever ──
