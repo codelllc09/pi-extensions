@@ -1,0 +1,36 @@
+{
+	"name": "pi-session-topics",
+	"version": "0.1.3",
+	"description": "Session topic + rolling Last-3 summary chips for the Pi footer, coexisting with any custom footer",
+	"license": "0BSD",
+	"keywords": [
+		"pi",
+		"pi-extension",
+		"pi-package",
+		"session",
+		"summary",
+		"topic"
+	],
+	"pi": {
+		"extensions": [
+			"./session-title.ts"
+		]
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/codelllc09/pi-session-topics.git"
+	},
+	"homepage": "https://github.com/codelllc09/pi-session-topics#readme",
+	"bugs": "https://github.com/codelllc09/pi-session-topics/issues",
+	"peerDependencies": {
+		"@earendil-works/pi-ai": "*",
+		"@earendil-works/pi-coding-agent": "*"
+	},
+	"scripts": {
+		"check:arch": "depcruise session-title.ts --output-type err",
+		"test": "node --experimental-strip-types --test \"tests/*.test.ts\""
+	},
+	"devDependencies": {
+		"dependency-cruiser": "^18.8.0"
+	}
+}
