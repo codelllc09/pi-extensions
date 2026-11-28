@@ -82,6 +82,14 @@ agent three separate times. Set `"followUpMode": "all"` in
 is the companion of `steeringMode`, which only covers steering messages and
 does not affect these follow-ups.
 
+When the agent is idle there is no queue to merge, so autobg holds its
+follow-up notices for `PI_AUTOBG_WAKE_BATCH_MS` (default 2 s): several landing
+inside the window leave as one message — one model turn instead of one per
+notice. Each keeps its own build-time stamp; a held notice is also sent
+when a turn ends with user messages queued, so it rides along with them
+instead of costing a turn of its own, and at once on session shutdown;
+steering notes never wait.
+
 Since v0.4.0 the nudge set is **all own tasks**, not only the rendered ones:
 `PI_TASK_HIDE_MIN` fades the chip but never removes a task from the watchdog —
 a task hung for 35 min is nudged just like one hung for 6 min (previously the
@@ -165,7 +173,7 @@ watchdog) · `PI_TASK_WAKE_MIN` · `PI_TASK_MAX_FILE_KB` · `PI_TASK_MAX_FILES` 
 `PI_AUTOBG_ABORT_S` (0 disables) · `PI_AUTOBG_MAX_AUTO_ABORTS` ·
 `PI_AUTOBG_NEVER_ABORT` (comma list) · `PI_AUTOBG_MAX_STALL_NOTES` (per-tool
 stall-note budget, default 2) · `PI_AUTOBG_BG_STUCK_S` (bg stuck watch, 0
-disables) · `PI_AUTOBG_BASH` ("off" — defer mode: skip the §1 bash takeover,
+disables) · `PI_AUTOBG_WAKE_BATCH_MS` (follow-up merge window, floor 100 ms) · `PI_AUTOBG_BASH` ("off" — defer mode: skip the §1 bash takeover,
 §2 adopts bash for stall watch; `pi --gondolin` implies the same via argv;
 see docs/defer-mode.md) · `PI_AUTOBG_DIR` ·
 wake: `PI_WAKE_MAX` (5) · `PI_WAKE_MIN_S` (60)
