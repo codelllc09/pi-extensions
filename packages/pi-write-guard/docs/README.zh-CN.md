@@ -1,0 +1,26 @@
+[English](../README.md) · **简体中文**
+
+# pi-write-guard
+
+拦截 pi `write` 工具对"本会话没读过"或"读后在磁盘上变过"的已有非空文件的覆盖。
+
+```
+write blocked: src/app.ts already exists (4120 bytes) and has not been read this
+session. Read it first, then overwrite — or use edit for targeted changes.
+```
+
+## 为什么
+
+`write` 用模型内存里的内容整文件替换。视图过期或不完整时，整段内容会无声丢失。Claude Code 有"写前必读"规则，本扩展把它移植到 pi。
+
+## 规则
+
+对已有非空文件的 `write`，只有两种情况放行：本会话读过它、且 mtime 没变；或本会话自己写过/改过它（自己的写入会刷新记录，连续写不会自锁）。新文件、空文件永远放行。被拦时返回可操作的 reason；`edit` 从不拦。
+
+## 安装
+
+```bash
+pi install ~/Work/pi-extensions/packages/pi-write-guard
+```
+
+临时关闭：`PI_WRITE_GUARD=off`。

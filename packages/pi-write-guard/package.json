@@ -1,0 +1,44 @@
+{
+  "name": "pi-write-guard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Read-before-write enforcement for pi's write tool: block overwriting an existing non-empty file that was not read this session or changed since",
+  "license": "MIT",
+  "files": [
+    "write-guard.ts",
+    "README.md",
+    "docs",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check:arch": "depcruise write-guard.ts --output-type err",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "keywords": [
+    "pi",
+    "pi-extension",
+    "pi-package",
+    "write",
+    "guard"
+  ],
+  "pi": {
+    "extensions": [
+      "./write-guard.ts"
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codelllc09/pi-extensions.git",
+    "directory": "packages/pi-write-guard"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.0.3"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "dependency-cruiser": "^18.8.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

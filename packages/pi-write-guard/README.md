@@ -1,0 +1,33 @@
+**English** · [简体中文](./docs/README.zh-CN.md)
+
+# pi-write-guard
+
+Blocks pi's `write` tool from overwriting an existing non-empty file the model
+has not read this session — or that changed on disk after the last read.
+
+```
+write blocked: src/app.ts already exists (4120 bytes) and has not been read this
+session. Read it first, then overwrite — or use edit for targeted changes.
+```
+
+## Why
+
+`write` replaces a whole file with whatever the model holds in memory. With a
+stale or partial view, whole sections vanish silently. Claude Code enforces
+"write requires prior read"; this ports the rule to pi.
+
+## Policy
+
+A `write` over an existing non-empty file passes only when the model read it
+this session and the file's mtime has not moved since — or when the model wrote
+or edited it itself this session (its own writes refresh the record, so
+consecutive writes never self-block). New and empty files always pass. Blocked
+calls return an actionable reason; `edit` is never gated.
+
+## Install
+
+```bash
+pi install ~/Work/pi-extensions/packages/pi-write-guard
+```
+
+Disable for a session: `PI_WRITE_GUARD=off`.
