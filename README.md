@@ -8,7 +8,6 @@ Monorepo for [Pi](https://pi.dev) extensions.
 |---|---|
 | [`pi-copy-reply`](packages/pi-copy-reply) | copy any past assistant reply to the clipboard (`/copy-reply` picker, last, or Nth-newest) |
 | [`pi-img-paste`](packages/pi-img-paste) | image paste: `[figN]` labels, figure chips, thumbnails, in-terminal viewer |
-| [`pi-nerdfont-unescape`](packages/pi-nerdfont-unescape) | Nerd Font icons in the TUI: ASCII escape protocol, code-span protection, input escaping |
 | [`pi-quote-blocks`](packages/pi-quote-blocks) | Codex-style quote blocks: select a passage, get a block card above the editor |
 | [`pi-session-topics`](packages/pi-session-topics) | session topic + rolling Last-3 summary chips for the footer |
 | [`pi-stderr-guard`](packages/pi-stderr-guard) | flags read-only shell checks that discard stderr, so an empty output is not mistaken for absent |

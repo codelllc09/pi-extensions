@@ -17,7 +17,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: python -m pip install --disable-pip-version-check fonttools
       - run: npm ci
       - run: npm run typecheck
       # Every suite that runs on a clean runner in seconds. Left to npm test as
@@ -28,7 +27,5 @@ jobs:
           -w packages/pi-img-paste
           -w packages/pi-copy-reply
           -w packages/pi-quote-blocks
-          -w packages/pi-nerdfont-unescape
           -w packages/pi-session-topics
       - run: npm run check -w packages/pi-transcribe
-      - run: npm run test:audit -w packages/pi-nerdfont-unescape
