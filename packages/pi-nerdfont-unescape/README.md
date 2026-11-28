@@ -2,6 +2,8 @@
 
 # pi-nerdfont-unescape
 
+> **Unmaintained.** No longer maintained; kept for reference only.
+
 Keeps Nerd Font icons in pi's replies.
 
 Nerd Font icons are Unicode private-use characters, and a model's output stream

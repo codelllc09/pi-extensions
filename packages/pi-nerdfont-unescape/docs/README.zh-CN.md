@@ -2,6 +2,8 @@
 
 # pi-nerdfont-unescape
 
+> **停止维护。** 不再维护，仅留档参考。
+
 让 Nerd Font 图标在 pi 的回复里不再丢失。
 
 这些图标是 Unicode 私用区字符，模型的输出流会把它们悄悄吞掉：你要一个 Python 图标，
