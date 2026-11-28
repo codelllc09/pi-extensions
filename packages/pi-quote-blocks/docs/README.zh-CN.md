@@ -20,7 +20,7 @@
 pi install npm:pi-quote-blocks
 ```
 
-或从源码安装：`pi install git:github.com/codelllc09/pi-quote-blocks`
+或从源码安装，在本仓库克隆目录下执行：`pi install ./packages/pi-quote-blocks`
 
 ## 用法
 

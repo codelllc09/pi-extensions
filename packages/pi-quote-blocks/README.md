@@ -21,7 +21,7 @@ quote blocks, entirely in the terminal.
 pi install npm:pi-quote-blocks
 ```
 
-Or from source: `pi install git:github.com/codelllc09/pi-quote-blocks`
+Or from source, from the root of a clone of this repo: `pi install ./packages/pi-quote-blocks`
 
 ## Usage
 

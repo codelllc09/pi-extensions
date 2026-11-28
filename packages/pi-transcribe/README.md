@@ -45,10 +45,10 @@ pi install npm:pi-transcribe
 (`scripts/requirements.txt` ships in the npm package next to `transcribe.ts`; run
 step 1 from the repo, or from the installed package dir.)
 
-Or try it once without persisting:
+Or try it once without persisting, from the root of a clone of this repo:
 
 ```bash
-pi -e git:github.com/codelllc09/pi-transcribe
+pi -e ./packages/pi-transcribe
 ```
 
 System deps (not pip): `ffmpeg`/`ffprobe`, `yt-dlp`.

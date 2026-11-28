@@ -32,10 +32,10 @@ pi 内置的 `Ctrl+X` 与 `/copy`（pi 1.4+）复制的是最后一条消息，`
 pi install npm:pi-copy-reply
 ```
 
-或试运行一次（不写入配置）：
+或试运行一次（不写入配置），在本仓库克隆目录下执行：
 
 ```bash
-pi -e git:github.com/codelllc09/pi-copy-reply
+pi -e ./packages/pi-copy-reply
 ```
 
 ## 许可证

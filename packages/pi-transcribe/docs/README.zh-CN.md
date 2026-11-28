@@ -45,10 +45,10 @@ pi install npm:pi-transcribe
 （`scripts/requirements.txt` 随 npm 包发布在 `transcribe.ts` 旁边；第 1 步在仓库
 目录或已安装的包目录里跑都行。）
 
-或试运行一次（不写入配置）：
+或试运行一次（不写入配置），在本仓库克隆目录下执行：
 
 ```bash
-pi -e git:github.com/codelllc09/pi-transcribe
+pi -e ./packages/pi-transcribe
 ```
 
 系统依赖（非 pip）：`ffmpeg`/`ffprobe`、`yt-dlp`。

@@ -1,6 +1,6 @@
 [English](../README.md) · **简体中文**
 
-# pi-session-title
+# pi-session-topics
 
 两条实时底栏状态：这个会话是干嘛的、现在正在干嘛。
 

@@ -36,10 +36,10 @@ back to a plain one-line list.
 pi install npm:pi-copy-reply
 ```
 
-Or try it once without installing:
+Or try it once without installing, from the root of a clone of this repo:
 
 ```bash
-pi -e git:github.com/codelllc09/pi-copy-reply
+pi -e ./packages/pi-copy-reply
 ```
 
 ## License

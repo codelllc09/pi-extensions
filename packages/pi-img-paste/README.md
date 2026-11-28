@@ -1,6 +1,6 @@
-# pi-img-paste
-
 **English** · [简体中文](./docs/README.zh-CN.md)
+
+# pi-img-paste
 
 Image paste for Pi. `Ctrl+V` shows `[fig1]`, `[fig2]` in the editor; sent
 messages end with figure chips; click a figure to view it inside the

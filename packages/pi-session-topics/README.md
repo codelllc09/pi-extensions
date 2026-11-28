@@ -1,6 +1,6 @@
 **English** · [简体中文](./docs/README.zh-CN.md)
 
-# pi-session-title
+# pi-session-topics
 
 Two live footer chips: what this session is about, and what it is doing
 right now.
