@@ -23,7 +23,7 @@ Not maintained here; install with `pi install npm:<name>`.
 |---|---|
 | [`pi-web-access`](https://github.com/nicobailon/pi-web-access) | web search, URL fetching, PDF extraction, YouTube and local video analysis |
 | [`pi-mcp-adapter`](https://github.com/nicobailon/pi-mcp-adapter) | MCP (Model Context Protocol) adapter |
-| [`pi-subagents`](https://github.com/nicobailon/pi-subagents) | single-agent delegation, scripted multi-agent workflows |
+| [`pi-subagents`](https://github.com/nicobailon/pi-subagents) | single-agent delegation, scripted multi-agent workflows（安装脚本屏蔽其 council-mode skill） |
 | [`@agent-sh/computer-use-linux`](https://github.com/agent-sh/computer-use-linux) | native Linux desktop control: AT-SPI trees, screenshots, window targeting, input |
 | [`pi-cc-extensions`](https://github.com/minuque/pi-cc-extensions) | Claude Code-style TUI output |
 | [`pi-cc-steer`](https://github.com/panbergco/pi-cc-steer) | Claude Code-style mid-turn steering |

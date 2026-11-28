@@ -40,5 +40,17 @@ for pkg in "${pkgs[@]}"; do
 		pi install "npm:$pkg" || { echo "FAILED: $pkg" >&2; failed=$((failed + 1)); }
 	fi
 done
+# pi-subagents 自带 council-mode skill，默认不启用：settings 里该条目加 skills 排除（pi install 不支持带字段）
+if [[ $dry == 0 && $failed == 0 ]]; then
+	python3 - "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p, encoding="utf-8")); pk = s.get("packages", [])
+for i, e in enumerate(pk):
+    src = e["source"] if isinstance(e, dict) else e
+    if src == "npm:pi-subagents" and not (isinstance(e, dict) and e.get("skills") == ["!skills/council-mode/**"]):
+        pk[i] = {"source": src, "skills": ["!skills/council-mode/**"]}
+json.dump(s, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2); open(p, "a").write("\n")
+PY
+fi
 echo "done: ${#pkgs[@]} package(s), $failed failed"
 exit $((failed > 0))
