@@ -11,8 +11,26 @@ changelog.
 | [`pi-nerdfont-unescape`](packages/pi-nerdfont-unescape) | Nerd Font icons in the TUI: ASCII escape protocol, code-span protection, input escaping |
 | [`pi-quote-blocks`](packages/pi-quote-blocks) | Codex-style quote blocks: select a passage, get a block card above the editor |
 | [`pi-session-topics`](packages/pi-session-topics) | session topic + rolling Last-3 summary chips for the footer |
+| [`pi-stderr-guard`](packages/pi-stderr-guard) | flags read-only shell checks that discard stderr, so an empty output is not mistaken for absent |
 | [`pi-taskwatcher`](packages/pi-taskwatcher) | progress chips for background tasks, auto-detached bash, hung-tool watchdog, wake-ups |
 | [`pi-transcribe`](packages/pi-transcribe) | one `transcribe()` tool: speech in audio/video becomes timestamped text |
+| [`pi-write-guard`](packages/pi-write-guard) | read-before-write for the `write` tool: no overwriting an unseen or changed file |
+
+## Recommended third-party packages
+
+Not maintained here; install with `pi install npm:<name>`.
+
+| Package | What |
+|---|---|
+| [`pi-web-access`](https://github.com/nicobailon/pi-web-access) | web search, URL fetching, PDF extraction, YouTube and local video analysis |
+| [`pi-mcp-adapter`](https://github.com/nicobailon/pi-mcp-adapter) | MCP (Model Context Protocol) adapter |
+| [`pi-subagents`](https://github.com/nicobailon/pi-subagents) | single-agent delegation, scripted multi-agent workflows |
+| [`@agent-sh/computer-use-linux`](https://github.com/agent-sh/computer-use-linux) | native Linux desktop control: AT-SPI trees, screenshots, window targeting, input |
+| [`pi-cc-extensions`](https://github.com/minuque/pi-cc-extensions) | Claude Code-style TUI output |
+| [`pi-cc-steer`](https://github.com/panbergco/pi-cc-steer) | Claude Code-style mid-turn steering |
+| [`@narumitw/pi-usage`](https://github.com/narumiruna/pi-extensions) | provider usage, limits, reset times, API balances |
+| [`@juicesharp/rpiv-ask-user-question`](https://github.com/juicesharp/rpiv-mono) | structured questionnaire with typed options |
+| [`cc-safety-net`](https://github.com/kenryu42/cc-safety-net) | blocks destructive commands and secret file access |
 
 ## Rules
 
