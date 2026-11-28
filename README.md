@@ -2,9 +2,7 @@
 
 # pi-extensions
 
-Monorepo for [Pi](https://pi.dev) extensions. Each package under
-`packages/` is an independent npm package with its own version and
-changelog.
+Monorepo for [Pi](https://pi.dev) extensions.
 
 | Package | What |
 |---|---|
@@ -34,35 +32,16 @@ Not maintained here; install with `pi install npm:<name>`.
 | [`@juicesharp/rpiv-ask-user-question`](https://github.com/juicesharp/rpiv-mono) | structured questionnaire with typed options |
 | [`cc-safety-net`](https://github.com/kenryu42/cc-safety-net) | blocks destructive commands and secret file access |
 
-## Rules
+## Install
 
-- Packages never import each other: Pi loads each package with its own
-  module root. Share code by publishing it as a package.
-- Each package lists the host packages it imports under `peerDependencies`.
-
-## Develop
+Both scripts install into the user-level pi settings (`~/.pi/agent/settings.json`).
 
 ```bash
-npm install
-npm run check        # typecheck + tests for every package
+./install-these-pkgs.sh          # this repo's packages: npm for published ones, this checkout otherwise
+./install-recommended-pkgs.sh    # the third-party packages above
 ```
 
-`npm test` also runs two local-only gates that CI skips: the pi-transcribe
-ASR suite (needs the local funasr environment) and the pi-taskwatcher
-watchdog-threshold suites (several minutes of waiting).
-
-## Release
-
-Publishing runs on GitHub Actions with OIDC; there is no npm token. Bump
-the package version (and the lockfile), commit, then push one tag per
-package, named after its directory:
-
-```text
-pi-img-paste@v0.1.0
-```
-
-Push tags one at a time: GitHub creates no push event for a push that
-carries more than three tags.
+Both take `-n` to print the commands without running them; `install-these-pkgs.sh --checkout` installs everything from the clone. A single package can also be fetched on demand and dropped into `~/.pi/agent/extensions/<name>/`, or the designated location inside a project directory.
 
 ## License
 

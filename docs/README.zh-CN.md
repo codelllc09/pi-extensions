@@ -2,7 +2,7 @@
 
 # pi-extensions
 
-[Pi](https://pi.dev) 扩展的 monorepo。`packages/` 下每个包都是独立的 npm 包，各有自己的版本和 changelog。
+[Pi](https://pi.dev) 扩展的 monorepo。
 
 | 包 | 功能 |
 |---|---|
@@ -32,29 +32,16 @@
 | [`@juicesharp/rpiv-ask-user-question`](https://github.com/juicesharp/rpiv-mono) | 带类型选项的结构化问卷 |
 | [`cc-safety-net`](https://github.com/kenryu42/cc-safety-net) | 拦截破坏性命令和敏感文件访问 |
 
-## 规则
+## 安装
 
-- 包之间禁止互相 import：Pi 按包加载，各有独立 module root。要共享代码，另行发包。
-- 每个包把它用到的宿主包列在 `peerDependencies`。
-
-## 开发
+两个脚本都安装到用户级 pi 配置（`~/.pi/agent/settings.json`）。
 
 ```bash
-npm install
-npm run check        # 每个包的 typecheck + 测试
+./install-these-pkgs.sh          # 本仓的包：已发布的走 npm，其余用本克隆目录
+./install-recommended-pkgs.sh    # 上面推荐的第三方包
 ```
 
-`npm test` 还会跑两个 CI 跳过的本地门禁：pi-transcribe 的 ASR 套件（需要本地 funasr 环境）和 pi-taskwatcher 的看门狗阈值套件（要等几分钟）。
-
-## 发版
-
-发布在 GitHub Actions 上用 OIDC 完成，没有 npm token。改包版本（连带 lockfile），提交，然后每个包推一个 tag，以目录名命名：
-
-```text
-pi-img-paste@v0.1.0
-```
-
-tag 逐个推：一次推送超过 3 个 tag，GitHub 不创建 push 事件。
+两者都支持 `-n`，只打印命令不执行；`install-these-pkgs.sh --checkout` 全部从克隆目录安装。单个包也能按需下载，移入 `~/.pi/agent/extensions/<name>/` 或项目目录下的指定位置。
 
 ## 许可证
 
