@@ -1,3 +1,5 @@
+**English** · [简体中文](./docs/README.zh-CN.md)
+
 # pi-extensions
 
 Monorepo for [Pi](https://pi.dev) extensions. Each package under
