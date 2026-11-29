@@ -6,8 +6,11 @@
 # Default: npm for published packages, this checkout for `private` ones (pi
 # stores a local path relative to the settings file, so the clone may live
 # anywhere but must stay). --checkout installs all of them from here.
+# npm sources already declared in settings.json are installed from
+# agent/npm/package-lock.json instead of `pi install` (see install-common.sh).
 set -euo pipefail
 cd "$(dirname "$0")"
+source "$PWD/install-common.sh"
 
 usage() {
 	cat <<EOF
@@ -28,6 +31,7 @@ for arg in "$@"; do
 	esac
 done
 command -v pi >/dev/null || { echo "pi not found in PATH; install pi first" >&2; exit 1; }
+DRY=$dry FAILED=0 LOCKED=0
 
 total=0 failed=0
 for dir in packages/*/; do
@@ -37,11 +41,9 @@ for dir in packages/*/; do
 	else
 		src="./packages/$name"
 	fi
-	echo "pi install $src"
 	total=$((total + 1))
-	if [[ $dry == 0 ]]; then
-		pi install "$src" || { echo "FAILED: $name" >&2; failed=$((failed + 1)); }
-	fi
+	install_pkg "$src" "$name"
 done
-echo "done: $total package(s), $failed failed"
+install_locked
+echo "done: $total package(s), $LOCKED from lockfile, $failed failed"
 exit $((failed > 0))
