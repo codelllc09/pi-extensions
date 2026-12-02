@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""pi-transcribe analyzer — video/audio/URL → timestamped transcript. Local only.
+"""pi-transcribe analyzer — video/audio/URL → timestamped transcript.
+ASR runs locally; subtitle fetching and URL audio download use the network.
 
 Lanes:
   subtitle  yt-dlp platform AI subtitles (URL sources; instant; quality
@@ -9,7 +10,7 @@ Lanes:
               sensevoice  iic/SenseVoiceSmall + fsmn-vad stitch
                           (zh/yue/en/ja/ko, fast, built-in punctuation;
                           NO native timestamps — VAD boundaries stitched,
-                          validated RTF≈0.054 @4 threads)
+                          validated RTF≈0.035–0.12 @4 threads)
               whisper     faster-whisper (optional install; native
                           timestamps, keeps English loanwords better)
 
@@ -224,7 +225,7 @@ def vad_stitch(wav_path, threads, gap_ms, max_seg_s, language, device):
         # Silent media (screen demos without narration, music-only) is a
         # normal result, not an error: noSpeech flag + empty segments, exit 0.
         # SenseVoice is NOT loaded on this path — VAD alone decides, fast.
-        # The caller model should route to frame sampling (ffmpeg + look),
+        # The caller model should route to frame sampling (ffmpeg + read),
         # never retry ASR.
         return {"engine": "sensevoice", "language": language, "rtf": None,
                 "inferS": 0.0, "noSpeech": True, "segments": [], "text": ""}
@@ -246,8 +247,8 @@ def whisper_stitch(wav_path, model_size, language, device):
         from faster_whisper import WhisperModel
     except ImportError:
         raise RuntimeError("engine 'whisper' needs faster-whisper: "
-                           "uv pip install -p ~/.virtualenvs/main/bin/python faster-whisper "
-                           "(models small/medium already in ~/.cache/huggingface)")
+                           "uv pip install -p <analyzer-python> faster-whisper "
+                           "(see README; models download on first use)")
     import soundfile as sf
     dur = len(sf.read(wav_path, dtype="float32")[0]) / 16000
     progress("stage", "loading models")

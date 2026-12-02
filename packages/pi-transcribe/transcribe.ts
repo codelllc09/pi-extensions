@@ -12,7 +12,7 @@
  *   transcribe(x, mode="asr")     → force ASR (ffmpeg → sensevoice | whisper)
  *   transcribe(x, mode="subtitle")→ force subtitle lane (URL only)
  *
- * ASR is CPU-heavy: RTF 0.04–0.1 at 4 threads → 1h audio ≈ 2.5–6 min with
+ * ASR is CPU-heavy: RTF 0.035–0.12 at 4 threads → 1h audio ≈ 2–7 min with
  * all cores busy. The tool description tells the model to warn the user
  * before long media.
  *
@@ -227,7 +227,7 @@ function fmt(r: TranscribeResult): string {
 		parts.push(`[asr] engine=${a.engine} lang=${a.language ?? "?"} rtf=${a.rtf} infer=${a.inferS}s`);
 		if (a.noSpeech || a.segments.length === 0) {
 			parts.push(`NO SPEECH DETECTED${r.duration ? ` in ${(r.duration / 60).toFixed(1)}min of audio` : ""} — silent media (screen demo without narration, music-only, …).`);
-			parts.push(`Speech transcription cannot summarize this; do not retry other engines/modes. Understand it visually instead: sample frames with ffmpeg yourself and read them via look.`);
+			parts.push(`Speech transcription cannot summarize this; do not retry other engines/modes. Understand it visually instead: sample frames with ffmpeg and read them as images.`);
 		} else if (r.artifact) {
 			parts.push(`[artifact] full transcript (${a.segments.length} segments): ${r.artifact}`);
 			parts.push(...a.segments.slice(0, PREVIEW_SEGS).map(fmtSegment));
@@ -249,7 +249,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "transcribe",
 		description:
-			"Speech-to-text transcript (timestamped) of a local media file or a URL (e.g. Bilibili). Speech only — not music, events, tone, or visuals; for silent media sample frames with ffmpeg and read them via look. Local processing; only subtitle fetching touches the network. URL: platform subtitles first — instant but unverified, judge the first ~200 chars and rerun with mode='asr' if missing or mismatched; local files go straight to ASR. ASR is CPU-heavy (3-6 min per hour of audio) — tell the user the estimate before long media. 'NO SPEECH DETECTED' is final: do not retry other engines/modes.",
+			"Speech-to-text transcript (timestamped) of a local media file or a URL (e.g. Bilibili). Speech only — not music, events, tone, or visuals; for silent media sample frames with ffmpeg and read the images. ASR runs locally; platform subtitles and URL audio download use the network (yt-dlp must work). URL: platform subtitles first — instant but unverified, judge the first ~200 chars and rerun with mode='asr' if missing or mismatched; local files go straight to ASR. ASR is CPU-heavy (≈2-7 min per hour of audio at 4 threads) — tell the user the estimate before long media. 'NO SPEECH DETECTED' is final: do not retry other engines/modes.",
 		parameters: Type.Object({
 			source: Type.String({ description: "Local media file path, or a media URL (Bilibili etc.)" }),
 			mode: Type.Optional(Type.String({ description: "Lane: auto (default) | asr | subtitle" })),

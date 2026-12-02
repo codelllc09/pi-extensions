@@ -1,7 +1,7 @@
 {
   "name": "pi-transcribe",
   "version": "0.2.2",
-  "description": "One transcribe() tool: speech in audio/video (talks, conversations, media URLs) becomes timestamped text. Two lanes (platform AI subtitles / local ASR), the calling model is the router. Fully local: no VLM, no cloud ASR. Not for video without speech",
+  "description": "One transcribe() tool: speech in audio/video (talks, conversations, media URLs) becomes timestamped text. Two lanes (platform subtitles for URLs / local ASR otherwise), the calling model is the router. No cloud ASR, no VLM. Silent media returns NO SPEECH DETECTED, not a description",
   "license": "MIT",
   "keywords": [
     "pi",

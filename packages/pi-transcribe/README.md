@@ -4,8 +4,9 @@
 
 One `transcribe()` tool (npm package `pi-transcribe`): speech in audio or
 video — talks, conversations, media URLs — becomes timestamped text. Two
-lanes, the calling model is the router. Fully local: no VLM, no cloud ASR.
-Video without speech is out of scope (`NO SPEECH DETECTED`, not a description).
+lanes, the calling model is the router. No cloud ASR and no VLM: platform
+subtitles and URL audio need the network, ASR runs locally. Video without
+speech is out of scope (`NO SPEECH DETECTED`, not a description).
 
 Renamed from `pi-hear` (now deprecated on npm); the config file was renamed too — see Install.
 
@@ -21,9 +22,9 @@ transcribe(source, mode="subtitle") force subtitle lane (URL only)
 
 | Lane | Engine | Cost | Notes |
 |---|---|---|---|
-| subtitle | yt-dlp subs | ~seconds (network) | Bilibili AI subs (`ai-zh`) need login cookies and ride the *regular* subtitles flag (`--write-subs`); both subs flags are on, so YouTube-style auto-subs work too. Quality unverified — the calling model reads the first ~200 chars before trusting |
-| asr (default engine) | SenseVoiceSmall + fsmn-vad stitching | RTF 0.04–0.07 @ 4 threads, CPU | zh/yue/en/ja/ko; punctuation + ITN built in; **no native timestamps → VAD stitching** (validated) |
-| asr (engine=whisper) | faster-whisper (optional install) | est. RTF 0.1–0.3 | native timestamps; keeps English loanwords better |
+| subtitle | yt-dlp subs | ~seconds (network) | Requires a working `yt-dlp` (`yt-dlp --version`): a broken install surfaces as "no subtitles". Bilibili AI subs (`ai-zh`) need login cookies and ride the *regular* subtitles flag (`--write-subs`); both subs flags are on, so YouTube-style auto-subs work too. Quality unverified — the calling model reads the first ~200 chars before trusting |
+| asr (default engine) | SenseVoiceSmall + fsmn-vad stitching | RTF 0.035–0.12 @ 4 threads, CPU (typically 0.04–0.07) | zh/yue/en/ja/ko; punctuation + ITN built in; **no native timestamps → VAD stitching** (validated) |
+| asr (engine=whisper) | faster-whisper (optional install) | RTF ≈0.1 (small/int8, measured) | native timestamps; keeps English loanwords better |
 
 Engine trade-off (fixture-judged): pure Chinese → sensevoice; mixed zh/en
 technical speech → whisper ("CodeReview" comes out as "coded review" under
@@ -32,8 +33,8 @@ sensevoice). No overall winner — switchable via config.
 ## Install
 
 ```bash
-# 1) analyzer deps — install into a Python venv (torch MUST come from the CPU
-#    index: the PyPI linux default bundles gigabytes of CUDA you don't need)
+# 1) analyzer deps — install into a Python venv (torch is separate: it must
+#    come from the CPU index, the PyPI linux default bundles CUDA you don't need)
 uv pip install -p ~/.virtualenvs/main/bin/python -r scripts/requirements.txt
 uv pip install -p ~/.virtualenvs/main/bin/python "torch==2.9.1" \
     --index-url https://download.pytorch.org/whl/cpu
@@ -59,7 +60,7 @@ Config `~/.pi/agent/pi-transcribe.json` (all keys optional; the legacy `pi-hear.
 {
   "engine": "sensevoice",
   "whisperModel": "small",
-  "device": "cpu",          // "cuda" puts ASR on GPU; VAD stays CPU (benchmarked split)
+  "device": "cpu",          // "cuda" puts ASR on GPU; VAD stays CPU
   "threads": 4,
   "language": "zh",
   "gapMs": 800,             // VAD stitch: merge utterances with gaps below this
@@ -78,18 +79,23 @@ Config `~/.pi/agent/pi-transcribe.json` (all keys optional; the legacy `pi-hear.
 - SenseVoice has no native timestamps → millisecond VAD boundaries + forced
   splits (> `maxSegS`) + gap merging (< `gapMs`) + batched transcription +
   stitching. Timestamps must exist and be monotonic (test-enforced).
-- ASR is CPU-heavy: roughly 3–6 min per hour of audio at 4 threads — the tool
-  description orders the model to warn the user with a duration×RTF estimate
-  before long media.
-- Long transcripts render truncated (> 12k chars); a `.transcript.md` artifact
-  is written next to local sources with a 50-segment preview. Batch/production
-  work should use a batch pipeline, not this interactive tool.
+- ASR is CPU-heavy: roughly 2–7 min per hour of audio at 4 threads — the
+  tool description orders the model to warn the user with a duration×RTF
+  estimate before long media.
+- Local sources get a `<source>.transcript.md` artifact and a 50-segment
+  preview in the tool output; URL transcripts are render-only and cap at 12k
+  chars. Batch/production work should use a batch pipeline, not this
+  interactive tool.
 - No-speech media (silent screen demos, music-only) is a normal result:
   `NO SPEECH DETECTED` + empty segments, exit 0 — the caller model must go
-  visual, not retry. SenseVoice is not even loaded (VAD decides alone).
-- Visual frames are out of scope — `ffmpeg` sampling + `look` composes.
+  visual, not retry. On the sensevoice lane, SenseVoice is not even loaded
+  (VAD decides alone).
+- Visual frames are out of scope — `ffmpeg` sampling + `read` (image
+  attachments), or a video-analysis tool such as pi-web-access's
+  `fetch_content`, composes.
 
-Validated against a cross-engine fixture (see `tests/fixtures/MANIFEST.md`).
+Cross-engine fixture in the repo (not shipped on npm):
+`tests/fixtures/MANIFEST.md`.
 
 ## License
 
