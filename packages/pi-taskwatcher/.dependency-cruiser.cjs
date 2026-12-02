@@ -1,6 +1,6 @@
 /** 模块纪律规则 — pi-taskwatcher 强制层
- * 运行：npm run check:arch（pre-commit 自动拦截）
- * 规则含义见 AGENTS.md「模块纪律」节 */
+ * 运行：npm run check:arch（手动；pre-commit 只跑隐私门禁）
+ * 规则含义见根 AGENTS.md「共享规则」 */
 const ENTRIES = '(^|/)(taskwatcher|autobg|wake)\\.ts$';
 module.exports = {
 	forbidden: [

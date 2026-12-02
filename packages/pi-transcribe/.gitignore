@@ -1,4 +1,3 @@
 node_modules/
-AGENTS.md
 __pycache__/
 tests/fixtures/*.transcript.md

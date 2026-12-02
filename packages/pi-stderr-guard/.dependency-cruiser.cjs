@@ -1,5 +1,5 @@
 /** Module discipline rules — pi-stderr-guard enforcement layer
- * Run: npm run check:arch (pre-commit) */
+ * Run: npm run check:arch (manual; pre-commit is privacy-only) */
 module.exports = {
 	forbidden: [
 		{

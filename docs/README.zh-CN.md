@@ -36,7 +36,7 @@
 两个脚本都安装到用户级 pi 配置（`~/.pi/agent/settings.json`）。
 
 ```bash
-./install-these-pkgs.sh          # 本仓的包：已发布的走 npm，其余用本克隆目录
+./install-these-pkgs.sh          # 本仓的包：已发布的走 npm，private（`pi-stderr-guard` / `pi-write-guard`）用本克隆目录
 ./install-recommended-pkgs.sh    # 上面推荐的第三方包
 ```
 

@@ -36,7 +36,7 @@ Not maintained here; install with `pi install npm:<name>`.
 Both scripts install into the user-level pi settings (`~/.pi/agent/settings.json`).
 
 ```bash
-./install-these-pkgs.sh          # this repo's packages: npm for published ones, this checkout otherwise
+./install-these-pkgs.sh          # this repo's packages: npm for published ones, this checkout for private ones (`pi-stderr-guard`, `pi-write-guard`)
 ./install-recommended-pkgs.sh    # the third-party packages above
 ```
 
