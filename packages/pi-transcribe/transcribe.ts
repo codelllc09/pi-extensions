@@ -248,12 +248,18 @@ export default function (pi: ExtensionAPI) {
 
 	pi.registerTool({
 		name: "transcribe",
+		// Kept deliberately short: this block is in context every turn. Detail
+		// (lane matrix, engine trade-off, yt-dlp/network needs) lives in README;
+		// the silent-media fallback is also restated in the result text below.
 		description:
-			"Speech-to-text transcript (timestamped) of a local media file or a URL (e.g. Bilibili). Speech only — not music, events, tone, or visuals; for silent media sample frames with ffmpeg and read the images. ASR runs locally; platform subtitles and URL audio download use the network (yt-dlp must work). URL: platform subtitles first — instant but unverified, judge the first ~200 chars and rerun with mode='asr' if missing or mismatched; local files go straight to ASR. ASR is CPU-heavy (≈2-7 min per hour of audio at 4 threads) — tell the user the estimate before long media. 'NO SPEECH DETECTED' is final: do not retry other engines/modes.",
+			"Timestamped speech transcript of a local audio/video file or media URL. " +
+			"Speech only. Local ASR is CPU-heavy (~2-7 min per hour of audio) — warn the user before long media. " +
+			"URLs: platform subtitles first, quality unverified — rerun with mode='asr' if bad. " +
+			"NO SPEECH DETECTED is final: understand silent media visually instead.",
 		parameters: Type.Object({
-			source: Type.String({ description: "Local media file path, or a media URL (Bilibili etc.)" }),
-			mode: Type.Optional(Type.String({ description: "Lane: auto (default) | asr | subtitle" })),
-			engine: Type.Optional(Type.String({ description: "sensevoice (default: fast, zh/yue/en/ja/ko, punctuation built-in) | whisper (better on English loanwords, needs optional faster-whisper install)" })),
+			source: Type.String({ description: "local media path or URL" }),
+			mode: Type.Optional(Type.String({ description: "auto (default) | asr | subtitle" })),
+			engine: Type.Optional(Type.String({ description: "sensevoice (default, fast) | whisper (keeps English loanwords; needs faster-whisper)" })),
 			language: Type.Optional(Type.String({ description: "auto | zh | en | ja | ko | yue" })),
 		}),
 		async execute(toolCallId: string, args: { source?: string; mode?: string; engine?: string; language?: string } = {}, signal?: AbortSignal, onUpdate?: RunOpts["onUpdate"], ctx?: { sessionManager?: { getSessionId?: () => string } }) {
