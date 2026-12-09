@@ -24,6 +24,6 @@ description: 仅当任务提到 pi-taskwatcher 插件时读取（修改、排查
 
 ## 验证
 
-- `npm test`：9 个套件全绿（本地约 12 分钟，含定时等待）；`npm run check:arch`。
+- `npm test`：10 个套件全绿（本地约 12 分钟，含定时等待）；`npm run check:arch`。
 - 测试观测走 `globalThis.__taskStatusTestHook` 探针；禁止为测试加 prod 分支逻辑。
 - 当前版本 0.6.0；README 与 `docs/README.zh-CN.md` 的环境变量/行为表要同步。

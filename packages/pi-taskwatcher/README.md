@@ -133,8 +133,11 @@ gets a short "prefer stepwise/backgroundable" retrospective (followUp);
 an abort explains itself, and a failed call's result is already in context.
 Per-tool cap `PI_AUTOBG_MAX_AUTO_ABORTS` (2) prevents retry loops;
 `PI_AUTOBG_NEVER_ABORT` exempts legitimately slow tools. MCP servers
-configured without a `timeout` are announced at startup: with a timeout, a
-hung call returns an error result and the model continues on its own.
+configured without an explicit `timeout` are noted at startup (info level):
+they run on pi's 60 s default, so a call that legitimately needs longer may
+be cut off before it finishes. Setting `timeout` where the server is
+registered (extension config or an `mcp.json` entry) lets such a call run to
+the end.
 
 ## Wake (v0.5.0) — one-shot alarms, set by you
 

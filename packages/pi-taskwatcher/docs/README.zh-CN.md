@@ -113,9 +113,10 @@ agent 空闲时没有队列可合并，所以 autobg 自己再合一步：follow
 之后不再提示，自动中止保险丝始终在。静默过的调用结束时只有一种结局
 追加消息：正常完成发一条简短"建议分步/后台化"回顾（followUp）；中止
 有自己的说明，失败的结果本身就在上下文里。每工具自动中止上限（默认
-2 次）防重试死循环；`PI_AUTOBG_NEVER_ABORT` 白名单豁免合法慢工具。未配
-timeout 的 MCP server 开屏提醒——配了 timeout，挂死调用会自动返回错误
-结果，模型可自行继续。
+2 次）防重试死循环；`PI_AUTOBG_NEVER_ABORT` 白名单豁免合法慢工具。未显式配
+timeout 的 MCP server 启动时提示（info 级）：这类 server 走 pi 的 60 秒默认
+值，合法慢调用可能在完成前被中断；在注册处（扩展配置或 `mcp.json` 条目）配上
+timeout 可让它跑完。
 
 **让位模式（`PI_AUTOBG_BASH=off` 或 `pi --gondolin`）。** 沙箱类扩展（如 gondolin）同样以同名
 注册接管 bash 时，二者无法共存（pi 对同名工具冲突直接拒启）。设为 `off`

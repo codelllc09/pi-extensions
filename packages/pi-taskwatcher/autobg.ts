@@ -49,12 +49,13 @@
  *          legitimately slow without streaming updates (e.g. hear).
  *
  * ─────────────────────────────────────────────────────────────
- * §3 MCP timeout watchdog (prevention)
+ * §3 MCP timeout note (info)
  *
- *    On session_start / mcp_servers_change, servers configured without a
- *    timeout are announced once: a hung MCP call would otherwise wait
- *    forever; with "timeout" in mcp.json it returns an error result and
- *    the model continues on its own.
+ *    On session_start / mcp_servers_change, servers without an explicit
+ *    timeout are listed once, as info: they run on pi's 60 s default
+ *    (DEFAULT_TIMEOUT_SECONDS, per-request, progress notifications reset
+ *    it), so a call that legitimately needs longer may be cut off. The
+ *    note only informs — pi owns the default and the timeout itself.
  *
  * ─────────────────────────────────────────────────────────────
  * §4 hardening (repo invariants)
@@ -813,25 +814,25 @@ export default function (pi: ExtensionAPI) {
 		if (ctx?.hasPendingMessages?.()) flushWakes(pi);
 	});
 
-	// ── §3 MCP servers without timeout: hung calls would wait forever ──
+	// ── §3 MCP servers without an explicit timeout: pi's default applies ──
 	const mcpAdvised = new Set<string>();
 	const adviseMcp = (ctx: any) => {
 		try {
 			const servers =
 				typeof (pi as any).getMcpServers === "function"
-					? ((pi as any).getMcpServers() as { name: string; timeout?: number }[])
+					? ((pi as any).getMcpServers() as { name: string; config?: { timeout?: number } }[])
 					: [];
+			// pi returns { name, config, extensionPath }: the timeout sits in config.
 			const missing = servers
-				.filter((s) => s.timeout === undefined)
+				.filter((s) => s.config?.timeout === undefined)
 				.map((s) => s.name)
 				.filter((n) => !mcpAdvised.has(n));
 			if (missing.length === 0) return;
 			for (const n of missing) mcpAdvised.add(n);
 			try {
 				ctx?.ui?.notify?.(
-					`[autobg] MCP servers without a timeout — a hung tool call would wait forever: ${missing.join(", ")}. ` +
-						`Add "timeout" (seconds) in mcp.json; a timed-out call returns an error result and the model continues on its own.`,
-					"warning",
+					`[autobg] MCP servers without an explicit "timeout" (pi default: 60 s): ${missing.join(", ")}. A call that legitimately needs longer may be cut off before it finishes.`,
+					"info",
 				);
 			} catch {
 				/* §4: counted announce above via list itself */
