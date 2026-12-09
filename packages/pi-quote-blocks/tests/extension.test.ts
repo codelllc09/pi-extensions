@@ -32,7 +32,9 @@ function harness() {
 			setWidget: (_key: string, content: unknown) => {
 				if (typeof content === "function") widgetFactory = content as typeof widgetFactory;
 			},
-			getEditorText: () => draft,
+			// Faithful to pi: RPC mode has no editor and reads "" every time
+			// (dist/rpc-mode.js getEditorText). The /quotes listing branch runs there.
+			getEditorText: () => ((ctx as unknown as { mode: string }).mode === "tui" ? draft : ""),
 			setEditorText: (t: string) => {
 				draft = t;
 			},
@@ -554,5 +556,88 @@ describe("extension factory", () => {
 		const lines = h.render();
 		expect(lines.filter((line) => line.startsWith("❝"))).toHaveLength(1);
 		expect(lines[0]).toContain("Q1");
+	});
+});
+
+describe("empty draft: manual clear vs submit", () => {
+	async function withBlock() {
+		const h = harness();
+		await h.events.session_start({ type: "session_start" }, h.ctx);
+		h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "alpha line" }] } }];
+		await h.commands.quote.handler("", h.ctx);
+		return h;
+	}
+
+	it("drops the card as soon as the prompt is cleared", async () => {
+		const h = await withBlock();
+		expect(h.render().length).toBeGreaterThan(0);
+
+		h.draft = ""; // ctrl+c clears the prompt
+		expect(h.render()).toEqual([]); // no grace period, no timer
+	});
+
+	it("still expands a submit that arrives after the cleared frame, however late", async () => {
+		const h = await withBlock();
+		h.draft = "[Q1] question";
+		expect(h.render().length).toBeGreaterThan(0);
+
+		h.draft = ""; // the TUI clears the editor before the input event
+		expect(h.render()).toEqual([]); // the card is already gone
+
+		// Deliberately no timer: the blocks are held until this event, whenever it lands.
+		const result = (await h.events.input({ text: "[Q1] question", source: "user" }, h.ctx)) as {
+			action: string;
+			text: string;
+		};
+		expect(result.action).toBe("transform");
+		expect(result.text).toContain("> alpha line");
+		expect(h.render()).toEqual([]);
+	});
+
+	it("does not resurrect a held block for a marker the user types afterwards", async () => {
+		const h = await withBlock();
+		expect(h.render().length).toBeGreaterThan(0);
+
+		h.draft = ""; // ctrl+c: held for a possible submit
+		expect(h.render()).toEqual([]);
+
+		h.draft = "why does [Q1] expand?"; // the user writes about the syntax
+		// pi renders the widget on every keystroke (verified on 1.8.0), which is what
+		// drops the hold; without a render in between the hold would still match.
+		h.render();
+
+		const result = (await h.events.input({ text: "why does [Q1] expand?", source: "user" }, h.ctx)) as {
+			action: string;
+		};
+		expect(result.action).toBe("continue"); // sent exactly as typed
+	});
+
+	it("drops the held blocks when the submit does not reference them", async () => {
+		const h = await withBlock();
+		h.draft = "";
+		h.render();
+
+		const result = (await h.events.input({ text: "unrelated question", source: "user" }, h.ctx)) as { action: string };
+		expect(result.action).toBe("continue");
+		h.draft = "[Q1] stale marker";
+		expect(h.render()).toEqual([]); // nothing was held over for a later submit
+	});
+});
+
+describe("/quotes listing outside the TUI", () => {
+	it("lists the blocks and leaves them alone (RPC reads an empty editor)", async () => {
+		const h = harness();
+		await h.events.session_start({ type: "session_start" }, h.ctx);
+		h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "alpha line" }] } }];
+		await h.commands.quote.handler("", h.ctx);
+		expect(h.render().length).toBeGreaterThan(0);
+
+		const ctx = h.ctx as unknown as { mode: string };
+		ctx.mode = "rpc"; // no TUI: getEditorText() is "" every time
+		await h.commands.quotes.handler("", h.ctx);
+		expect(h.lastNote()).toContain("Q1 · 1 lines · alpha line");
+
+		ctx.mode = "tui";
+		expect(h.render().length).toBeGreaterThan(0); // the listing did not consume it
 	});
 });

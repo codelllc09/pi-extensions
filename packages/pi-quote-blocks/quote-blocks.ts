@@ -165,14 +165,10 @@ type SelectionRenderer = {
 let cachedRenderer: SelectionRenderer | undefined;
 
 function getRenderer(ctx: ExtensionContext): SelectionRenderer {
-	if (cachedRenderer?.mode === "fullscreen") {
-		for (const method of ["getActiveSelectionText", "clearTextSelection", "requestRender", "hasOverlay"] as const) {
-			if (typeof cachedRenderer[method] !== "function") {
-				cachedRenderer = undefined; // stale: re-acquire below
-				break;
-			}
-		}
-		if (cachedRenderer) return cachedRenderer;
+	if (cachedRenderer) {
+		const cached = probeSelectionRenderer(cachedRenderer);
+		if ("renderer" in cached) return cached.renderer;
+		cachedRenderer = undefined; // stale: re-acquire below
 	}
 	let renderer: unknown;
 	// A synchronous, zero-row widget factory receives Pi's live renderer
@@ -373,6 +369,10 @@ export default function (pi: ExtensionAPI): void {
 		requestRender?.();
 	}
 
+	/** Blocks held for a submit whose input event has not fired yet (see pruneQuotes).
+	 * Dropped by the next input event, whether it uses them or not. */
+	let pendingSubmit: Map<number, string> | undefined;
+
 	/** Best-effort current editor text ("" when unavailable). */
 	function currentDraft(): string {
 		if (!currentCtx) return "";
@@ -384,10 +384,28 @@ export default function (pi: ExtensionAPI): void {
 	}
 
 	/** Drop blocks whose markers are no longer in the draft.
-	 * Never prune when the draft is empty: on submit the editor is cleared
-	 * before the input event fires, so an empty draft means "submitting". */
+	 * An empty draft is ambiguous: on submit the TUI clears the editor BEFORE the
+	 * input event fires, so the markers look deleted for a moment. Those blocks
+	 * move to `pendingSubmit` instead of being dropped — the card disappears right
+	 * away, and a submit that arrives later (however slow the terminal) still finds
+	 * its markers. A draft that still has text keeps the old semantics: a missing
+	 * marker there is a real deletion. */
 	function pruneQuotes(draft: string): boolean {
-		if (draft.trim().length === 0) return false;
+		if (draft.trim().length > 0 && pendingSubmit) {
+			// Text in the prompt after the hold means the user is writing: the cleared
+			// frame was a hand-cleared draft, not a submit in flight. A marker typed
+			// now is ordinary text, not the one this hold was waiting for.
+			dbg(`pending hold dropped: the prompt has [${[...pendingSubmit.keys()].join(",")}] held`);
+			pendingSubmit = undefined;
+		}
+		if (draft.trim().length === 0) {
+			if (store.quotes.size === 0) return false;
+			pendingSubmit = new Map([...(pendingSubmit ?? []), ...store.quotes]);
+			dbg(`empty draft: holding [${[...store.quotes.keys()].join(",")}] for a possible submit`);
+			store.quotes.clear();
+			foldOverride = undefined;
+			return true;
+		}
 		const before = store.quotes.size;
 		const removed: number[] = [];
 		for (const id of [...store.quotes.keys()]) {
@@ -538,6 +556,9 @@ export default function (pi: ExtensionAPI): void {
 		}
 		invalidateWidget();
 		const lines = raw.split("\n").length;
+		// pi shows an "info" notification as a dim line in the transcript that stays
+		// until the next one replaces it; that lingering confirmation (with its source)
+		// is intended, not a leak: the card and the [Qn] marker sit above the editor.
 		ctx.ui.notify(`Quoted as block Q${id} (${lines} line${lines > 1 ? "s" : ""} · ${source})`, "info");
 		dbg(`createBlock: Q${id} ${lines} lines from ${source}`);
 	}
@@ -793,7 +814,8 @@ export default function (pi: ExtensionAPI): void {
 				ctx.ui.notify("No quote blocks (select text + Alt+Q)", "info");
 				return;
 			}
-			pruneQuotes(currentDraft());
+			// Read-only: pruneQuotes() has a side effect on an empty draft now, and this
+			// branch runs without a TUI (RPC mode reads "" from the editor every time).
 			const list = [...store.quotes.entries()]
 				.map(([id, raw]) => {
 					const first = raw.split("\n")[0].trim().slice(0, 40);
@@ -1100,33 +1122,32 @@ export default function (pi: ExtensionAPI): void {
 
 	// ---- Expand markers on submit ----
 	pi.on("input", async (event) => {
-		dbg(`input: source=${event.source} size=${store.quotes.size} textLen=${event.text.length}`);
-		if (store.quotes.size === 0) {
+		// Blocks held when the editor was cleared belong here too: this is the submit
+		// they were waiting for, whether it arrived right away or much later.
+		const blocks = new Map([...(pendingSubmit ?? []), ...store.quotes]);
+		pendingSubmit = undefined;
+		dbg(`input: source=${event.source} size=${blocks.size} textLen=${event.text.length}`);
+		if (blocks.size === 0) {
 			dbg("input: no blocks, continue");
 			return { action: "continue" };
 		}
 		let text = event.text;
 		let changed = false;
 		const expanded: number[] = [];
-		for (const [id, raw] of [...store.quotes.entries()]) {
+		for (const [id, raw] of blocks) {
 			const marker = markerOf(id);
 			if (text.includes(marker)) {
 				const quote = formatQuote(raw);
 				text = quote ? expandMarker(text, marker, quote) : text.split(marker).join("");
-				store.quotes.delete(id);
 				expanded.push(id);
 				changed = true;
 			}
 		}
 		dbg(`input: expanded [${expanded.join(",") || "-"}] changed=${changed}`);
 		// The sent text is the single source of truth: blocks it does not
-		// reference are dropped here (the editor is already empty at this
-		// point, so "user deleted the marker" cannot be told apart).
-		if (store.quotes.size > 0) {
-			dbg(`input: dropping unmatched [${[...store.quotes.keys()].join(",")}]`);
-			store.quotes.clear();
-		}
-		if (store.quotes.size === 0) foldOverride = undefined; // reset fold for the next batch
+		// reference are dropped here.
+		if (store.quotes.size > 0) store.quotes.clear();
+		foldOverride = undefined; // reset fold for the next batch
 		invalidateWidget();
 		if (!changed) return { action: "continue" };
 		dbg(`input: => transform (newLen=${text.length})`);
@@ -1148,6 +1169,7 @@ export default function (pi: ExtensionAPI): void {
 		} catch {
 			/* keep blocks when the editor is unreadable */
 		}
+		pendingSubmit = undefined; // a submit cannot survive a session switch
 		dbg(`session_start: mode=${ctx.mode} live blocks=${store.quotes.size} nextId=${store.nextId}`);
 		currentCtx = ctx;
 		cachedLines = undefined;
@@ -1158,6 +1180,7 @@ export default function (pi: ExtensionAPI): void {
 
 	pi.on("session_shutdown", async () => {
 		dbg("session_shutdown: widget removed (block state kept in shared store)");
+		pendingSubmit = undefined;
 		cachedRenderer = undefined; // renderer belongs to the old TUI session
 		currentCtx?.ui.setWidget(WIDGET_KEY, undefined);
 		requestRender = undefined;

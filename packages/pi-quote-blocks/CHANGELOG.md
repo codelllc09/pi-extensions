@@ -17,6 +17,22 @@
 - devDependencies pin Pi 1.8.0 for both host packages, after re-checking the
   renderer/editor APIs this extension uses.
 
+### Fixed
+
+- Deleting the draft text (for example ctrl+c) left the quote card sitting above
+  the editor: an empty prompt is also what a submit looks like, so pruning was
+  skipped and never retried. An empty draft now moves its blocks into a
+  `pendingSubmit` hold and clears the card at once; the next `input` event
+  expands whatever markers the submitted text still carries and drops the rest.
+  No timer decides this, so a slow terminal cannot lose the quotes of a submit
+  whose input event arrives late. The hold is discarded the moment the prompt
+  shows text again, so a `[Qn]` the user types after clearing the prompt is sent
+  literally instead of resurrecting a deleted quote. Unit tests cover both paths
+  and the typed-marker case. The `/quotes` listing stays read-only (it runs
+  without a TUI, where the editor always reads empty), and the cached-renderer
+  fast path goes through the same probe instead of a second copy of the method
+  list.
+
 ## 0.2.3 (2026-11-27)
 
 ### Changed
