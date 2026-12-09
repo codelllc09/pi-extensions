@@ -46,12 +46,11 @@ restarts at Q1 per batch.
 | `PI_QUOTE_KEY_QUOTE` · `_FOLD` · `_MANAGE` | `alt+q` · `alt+h` · `alt+e` | Key(s) per action; comma-separated lists bind several keys |
 | `PI_QUOTE_FOLD_LINES` | `8` | Auto-fold beyond this many card lines |
 | `PI_QUOTE_CLIPBOARD` | on | `=0` disables the clipboard fallback |
-| `PI_QUOTE_ALLOW_UNREVIEWED` | off | `=1` skips the reviewed-version allowlist |
 | `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | off / `/tmp/quote-blocks-debug.log` | Debug log |
 
 Keys use pi's key-id format; set them per terminal (WezTerm pane env,
 direnv, …) when a default collides. `alt+shift+<letter>` matches no
-encoding in pi-tui 1.4.0 and warns at startup.
+encoding in pi-tui 1.4.0–1.8.0 and warns at startup.
 
 ## How it works
 
@@ -65,10 +64,14 @@ Terminal editors are plain text grids, so no inline floating blocks:
 
 ## Compatibility
 
-Live selection reads renderer internals, gated by `REVIEWED_PI_VERSIONS`
-(**1.0.3**, **1.4.0**); everything else — and regular (non-fullscreen)
-mode — uses the public clipboard path instead (`pbpaste` / `xclip` /
-`xsel` / `wl-paste` / `termux-clipboard-get` / `Get-Clipboard`).
+Live selection reads renderer internals (`getActiveSelectionText`,
+`clearTextSelection`, `requestRender`, `hasOverlay`), so every Alt+Q probes
+them before use: when a probe or the call fails — regular (non-fullscreen)
+mode, a Pi release that changed them, a dialog on top — the public clipboard
+path takes over (`pbpaste` / `xclip` / `xsel` / `wl-paste` /
+`termux-clipboard-get` / `Get-Clipboard`). `TESTED_PI_VERSIONS` (**1.0.3**,
+**1.4.0**, **1.7.0**, **1.8.0**) only records the versions checked by hand; a
+newer Pi runs the same probe path without saying anything about it.
 
 ## Development
 

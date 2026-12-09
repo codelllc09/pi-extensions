@@ -1,6 +1,6 @@
 {
   "name": "pi-quote-blocks",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Codex-style quote blocks for Pi: select a passage, get a block card above the editor, expand on submit",
   "license": "MIT",
   "files": [
@@ -39,8 +39,8 @@
     "@earendil-works/pi-tui": ">=1.0.3"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.4.0",
-    "@earendil-works/pi-tui": "1.4.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-tui": "1.8.0",
     "dependency-cruiser": "^18.8.0",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"

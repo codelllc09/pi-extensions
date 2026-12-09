@@ -189,8 +189,9 @@ describe("extension factory", () => {
 
 	it("fold binding: alt+h parses everywhere and is free of pi built-ins; alt+shift+q stays dead", () => {
 		// Snapshot of pi 1.4.0 default alt+* keys (KEYBINDINGS: TUI editor
-		// readline-style keys + app actions + Windows variants). Re-verify when
-		// REVIEWED_PI_VERSIONS gains a version.
+		// readline-style keys + app actions + Windows variants), re-verified for
+		// 1.7.0 and 1.8.0: the set is unchanged (dist/bundle chunks + keybindings.js).
+		// Re-verify again when TESTED_PI_VERSIONS gains a version.
 		const builtinAltKeys = [
 			"alt+b", "alt+backspace", "alt+d", "alt+delete", "alt+down", "alt+enter",
 			"alt+f", "alt+left", "alt+right", "alt+up", "alt+y",

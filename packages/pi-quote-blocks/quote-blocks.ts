@@ -38,8 +38,8 @@
  *     found in it expand; blocks not referenced in it are dropped.
  *
  * Selection acquisition derives from alandarev/pi-quote v0.1.2 (MIT):
- * https://github.com/alandarev/pi-quote — version gate follows upstream
- * discipline (per-version review) with an escape hatch env.
+ * https://github.com/alandarev/pi-quote — like upstream 0.1.3, compatibility is
+ * decided per press by probing the private renderer methods, not by a version gate.
  */
 
 import { execFile as execFileCb } from "node:child_process";
@@ -54,9 +54,10 @@ import {
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type KeyId } from "@earendil-works/pi-tui";
 
 export const MIN_PI_VERSION = "1.0.3";
-/** Pi versions verified against the renderer/editor APIs used below.
- * Re-verify after each Pi release before adding it here. */
-export const REVIEWED_PI_VERSIONS = ["1.0.3", "1.4.0"];
+/** Pi versions whose private renderer/editor APIs were checked by hand. Documentation
+ * only: every version at or above MIN_PI_VERSION runs the capability probe in getRenderer
+ * and falls back to the clipboard if it fails. */
+export const TESTED_PI_VERSIONS = ["1.0.3", "1.4.0", "1.7.0", "1.8.0"];
 export const SHORTCUT = "alt+q"; // default quote key; remap via PI_QUOTE_KEY_QUOTE
 const WIDGET_KEY = "quote-blocks";
 const MAX_PREVIEW_LINES = 2;
@@ -65,7 +66,7 @@ const foldThresholdEnv = Number.parseInt(process.env.PI_QUOTE_FOLD_LINES ?? "", 
  * (a NaN threshold would make the comparison always false and silently kill folding). */
 const FOLD_THRESHOLD = Number.isFinite(foldThresholdEnv) ? foldThresholdEnv : 8;
 /** Clipboard fallback for Alt+Q when live selection is unavailable
- * (unreviewed Pi version, regular mode, renderer API change). */
+ * (regular mode, renderer API change). */
 const CLIPBOARD_FALLBACK = process.env.PI_QUOTE_CLIPBOARD !== "0";
 
 /** Default shortcut keys, remappable per terminal (e.g. a WezTerm pane env)
@@ -77,7 +78,8 @@ const CLIPBOARD_FALLBACK = process.env.PI_QUOTE_CLIPBOARD !== "0";
 // tui.editor.cursorWordRight (word-jump) in its default keymap, and a
 // non-reserved collision means the extension steals the editor key and pi
 // prints a conflict diagnostic on every start. alt+h is free across the
-// standard and Windows default sets (verified against KEYBINDINGS 1.4.0).
+// standard and Windows default sets (verified against KEYBINDINGS 1.4.0 and
+// unchanged in the 1.7.0/1.8.0 bundles).
 const KEY_DEFAULTS = {
 	quote: "alt+q",
 	fold: "alt+h",
@@ -93,7 +95,7 @@ export function keysFor(action: KeyAction): KeyId[] {
 	return keys.length > 0 ? (keys as KeyId[]) : [KEY_DEFAULTS[action]];
 }
 
-/** pi-tui 1.4.0 cannot match alt+shift+letter/digit in ANY encoding (legacy
+/** pi-tui 1.4.0–1.8.0 cannot match alt+shift+letter/digit in ANY encoding (legacy
  * ESC+uppercase has no key id; kitty CSI-u forms collapse the shifted letter
  * onto the base key and collide with plain alt+<key>) — warn rather than let
  * a configured key sit silently dead. */
@@ -104,7 +106,7 @@ function warnDeadKeys(ctx: ExtensionContext): void {
 	);
 	if (dead.length > 0 && ctx.hasUI) {
 		ctx.ui.notify(
-			`Quote blocks: these configured keys match no terminal encoding in pi-tui 1.4.0 and stay dead: ${dead.join(", ")}. Use alt+<key>, ctrl+alt+<key>, … instead.`,
+			`Quote blocks: these configured keys match no terminal encoding in pi-tui 1.4.0–1.8.0 and stay dead: ${dead.join(", ")}. Use alt+<key>, ctrl+alt+<key>, … instead.`,
 			"warning",
 		);
 	}
@@ -187,9 +189,21 @@ function getRenderer(ctx: ExtensionContext): SelectionRenderer {
 	} finally {
 		ctx.ui.setWidget(`${WIDGET_KEY}:bridge`, undefined);
 	}
-	const candidate = renderer as Partial<SelectionRenderer> | undefined;
-	if (candidate?.mode !== "fullscreen") {
-		throw new Error("Quote blocks need Pi fullscreen mode (normal mouse drag, not Shift+drag).");
+	const probe = probeSelectionRenderer(renderer);
+	if ("error" in probe) throw new Error(probe.error);
+	cachedRenderer = probe.renderer;
+	dbg("renderer acquired and cached (one-time bridge)");
+	return cachedRenderer;
+}
+
+/** The only compatibility check for the private renderer API: a fullscreen renderer that
+ * carries the four selection methods. No version list decides this. */
+export function probeSelectionRenderer(
+	candidate: unknown,
+): { renderer: SelectionRenderer } | { error: string } {
+	const tui = candidate as Partial<SelectionRenderer> | undefined;
+	if (tui?.mode !== "fullscreen") {
+		return { error: "Quote blocks need Pi fullscreen mode (normal mouse drag, not Shift+drag)." };
 	}
 	for (const method of [
 		"getActiveSelectionText",
@@ -197,13 +211,11 @@ function getRenderer(ctx: ExtensionContext): SelectionRenderer {
 		"requestRender",
 		"hasOverlay",
 	] as const) {
-		if (typeof candidate[method] !== "function") {
-			throw new Error(`Quote blocks unavailable: Pi renderer API changed (${method}).`);
+		if (typeof tui[method] !== "function") {
+			return { error: `Quote blocks unavailable: Pi renderer API changed (${method}).` };
 		}
 	}
-	cachedRenderer = candidate as SelectionRenderer;
-	dbg("renderer acquired and cached (one-time bridge)");
-	return cachedRenderer;
+	return { renderer: tui as SelectionRenderer };
 }
 
 // ---- Clipboard fallback (public-API path; no renderer internals) ----
@@ -465,14 +477,12 @@ export default function (pi: ExtensionAPI): void {
 	// ---- Alt+Q: selection (or clipboard) → quote block ----
 	async function quoteSelection(ctx: ExtensionContext): Promise<void> {
 		if (!ctx.hasUI || ctx.mode !== "tui") return;
-		const reviewed =
-			versionAtLeast(VERSION, MIN_PI_VERSION) &&
-			(REVIEWED_PI_VERSIONS.includes(VERSION) || process.env.PI_QUOTE_ALLOW_UNREVIEWED === "1");
+		const tooOld = !versionAtLeast(VERSION, MIN_PI_VERSION);
 
 		let raw = "";
 		let source = "";
 		let failure = "";
-		if (reviewed) {
+		if (!tooOld) {
 			try {
 				const renderer = getRenderer(ctx);
 				if (renderer.hasOverlay()) {
@@ -486,9 +496,7 @@ export default function (pi: ExtensionAPI): void {
 				failure = error instanceof Error ? error.message : String(error);
 			}
 		} else {
-			failure =
-				`Pi ${VERSION} is not reviewed (reviewed: ${REVIEWED_PI_VERSIONS.join(", ")}) — ` +
-				"live selection disabled; clipboard fallback only.";
+			failure = `Pi ${VERSION} is older than the minimum supported (${MIN_PI_VERSION}) —`;
 		}
 
 		if (!raw && CLIPBOARD_FALLBACK) {
@@ -558,7 +566,7 @@ export default function (pi: ExtensionAPI): void {
 			handler: async (ctx) => toggleFold(ctx),
 		});
 	}
-	// Alt+Shift+Q is NOT registered, verified against pi-tui 1.4.0's matcher:
+	// Alt+Shift+Q is NOT registered, verified against pi-tui 1.4.0–1.8.0's matcher:
 	// - legacy encoding (ESC + uppercase Q) has no key id — matchesKey false
 	// - kitty CSI-u forms ("\x1b[113:81;3u", "\x1b[113;3u") normalize the
 	//   shifted letter back to lowercase and match alt+q instead — pressing

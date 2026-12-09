@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.4 (2026-12-10)
+
+### Changed
+
+- Compatibility with new Pi releases no longer depends on a version allowlist.
+  Every Alt+Q probes the private fullscreen renderer (`getActiveSelectionText`,
+  `clearTextSelection`, `requestRender`, `hasOverlay`) and falls back to the
+  clipboard path when a probe or the call fails — the same shape upstream
+  pi-quote 0.1.3 adopted. `REVIEWED_PI_VERSIONS` became `TESTED_PI_VERSIONS`, a
+  documentation-only list (1.0.3, 1.4.0, 1.7.0, 1.8.0), and
+  `PI_QUOTE_ALLOW_UNREVIEWED` is gone with the gate it bypassed. Fixes the
+  1.7.0 report where the "not reviewed" warning left Alt+Q dead under tmux+SSH,
+  where the clipboard fallback fails too; 1.7.0 and 1.8.0 were both verified
+  live (drag-select, Alt+Q, card, marker, selection cleared).
+- devDependencies pin Pi 1.8.0 for both host packages, after re-checking the
+  renderer/editor APIs this extension uses.
+
 ## 0.2.3 (2026-11-27)
 
 ### Changed

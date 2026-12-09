@@ -44,11 +44,10 @@ pi install npm:pi-quote-blocks
 | `PI_QUOTE_KEY_QUOTE` · `_FOLD` · `_MANAGE` | `alt+q` · `alt+h` · `alt+e` | 各动作键位；逗号分隔可绑多键 |
 | `PI_QUOTE_FOLD_LINES` | `8` | 卡片总行数超过即自动折叠 |
 | `PI_QUOTE_CLIPBOARD` | 开 | `=0` 关闭剪贴板回退 |
-| `PI_QUOTE_ALLOW_UNREVIEWED` | 关 | `=1` 跳过版本白名单 |
 | `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | 关 / `/tmp/quote-blocks-debug.log` | 调试日志 |
 
 键位格式同 pi 的 key-id；默认键冲突时可按终端设置（WezTerm pane env、direnv 等）。
-`alt+shift+<字母>` 在 pi-tui 1.4.0 中无法匹配任何编码，配置后启动时会警告。
+`alt+shift+<字母>` 在 pi-tui 1.4.0–1.8.0 中都无法匹配任何编码，配置后启动时会警告。
 
 ## 工作方式
 
@@ -61,10 +60,12 @@ pi install npm:pi-quote-blocks
 
 ## 兼容性
 
-实时选区读取用了渲染器内部 API，由 `REVIEWED_PI_VERSIONS`（**1.0.3**、
-**1.4.0**）把关；其余版本及非全屏模式走公开的剪贴板路径
-（`pbpaste` / `xclip` / `xsel` / `wl-paste` / `termux-clipboard-get` /
-`Get-Clipboard`）。
+实时选区读取用的是渲染器内部 API（`getActiveSelectionText`、
+`clearTextSelection`、`requestRender`、`hasOverlay`），因此每次 Alt+Q 都先探测
+再调用：探测或调用失败时（非全屏模式、Pi 改过这些方法、有对话框遮在上面）
+自动改走公开的剪贴板路径（`pbpaste` / `xclip` / `xsel` / `wl-paste` /
+`termux-clipboard-get` / `Get-Clipboard`）。`TESTED_PI_VERSIONS`（**1.0.3**、
+**1.4.0**、**1.7.0**、**1.8.0**）只记录人工验过的版本；更新的 Pi 走同一套探测路径，不做任何额外提示。
 
 ## 开发
 

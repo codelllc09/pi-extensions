@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
 	MIN_PI_VERSION,
-	REVIEWED_PI_VERSIONS,
 	SHORTCUT,
+	TESTED_PI_VERSIONS,
 	expandMarker,
 	formatQuote,
+	probeSelectionRenderer,
 	stripMarkers,
 	versionAtLeast,
 } from "../quote-blocks";
@@ -120,6 +121,33 @@ describe("constants", () => {
 	it("keeps the documented surface stable", () => {
 		expect(SHORTCUT).toBe("alt+q");
 		expect(MIN_PI_VERSION).toBe("1.0.3");
-		expect(REVIEWED_PI_VERSIONS).toContain("1.4.0");
+		expect(TESTED_PI_VERSIONS).toContain("1.4.0");
+		expect(TESTED_PI_VERSIONS).toContain("1.7.0");
+		expect(TESTED_PI_VERSIONS).toContain("1.8.0");
+	});
+});
+
+describe("probeSelectionRenderer (the only Pi compatibility check)", () => {
+	const fullscreen = () => ({
+		mode: "fullscreen",
+		getActiveSelectionText: () => "picked",
+		clearTextSelection: () => {},
+		requestRender: () => {},
+		hasOverlay: () => false,
+	});
+
+	it("accepts a fullscreen renderer carrying the four methods", () => {
+		const probe = probeSelectionRenderer(fullscreen());
+		expect("renderer" in probe).toBe(true);
+	});
+
+	it("refuses regular mode (no terminal selection to read)", () => {
+		const probe = probeSelectionRenderer({ ...fullscreen(), mode: "regular" });
+		expect("error" in probe && probe.error).toMatch(/fullscreen mode/);
+	});
+
+	it("names the method Pi changed instead of failing silently", () => {
+		const probe = probeSelectionRenderer({ ...fullscreen(), getActiveSelectionText: undefined });
+		expect("error" in probe && probe.error).toContain("getActiveSelectionText");
 	});
 });
