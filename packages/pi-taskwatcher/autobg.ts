@@ -617,7 +617,13 @@ function tick(pi: ExtensionAPI) {
 		return;
 	}
 	const now = Date.now();
+	// Approval UI is waiting for the user, not for the tool to make progress.
+	const pendingApprovals = (globalThis as Record<symbol, number | undefined>)[Symbol.for("pi.approvals.pending")] ?? 0;
 	for (const w of watched.values()) {
+		if (pendingApprovals > 0) {
+			w.lastActivityAt = now;
+			continue;
+		}
 		const silent = now - w.lastActivityAt;
 		if (silent >= STALL_S * 1000 && !w.stalledNotified) {
 			w.stalledNotified = true;
