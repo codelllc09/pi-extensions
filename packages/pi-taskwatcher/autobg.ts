@@ -212,6 +212,8 @@ let wakeBufferChars = 0;
 let wakeTimer: ReturnType<typeof setTimeout> | undefined;
 let uiCtx: any;
 let tickTimer: ReturnType<typeof setInterval> | undefined;
+// pi coalesces overlapping ctx.ui prompts into one start/end span, so a flag is enough.
+let uiPromptOpen = false;
 let cleanupTimer: ReturnType<typeof setInterval> | undefined;
 
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -617,10 +619,9 @@ function tick(pi: ExtensionAPI) {
 		return;
 	}
 	const now = Date.now();
-	// Approval UI is waiting for the user, not for the tool to make progress.
-	const pendingApprovals = (globalThis as Record<symbol, number | undefined>)[Symbol.for("pi.approvals.pending")] ?? 0;
 	for (const w of watched.values()) {
-		if (pendingApprovals > 0) {
+		// A ctx.ui prompt (e.g. an approval) is waiting for the user, not for the tool to make progress.
+		if (uiPromptOpen) {
 			w.lastActivityAt = now;
 			continue;
 		}
@@ -765,6 +766,13 @@ export default function (pi: ExtensionAPI) {
 		});
 	}
 
+	pi.on("ui_prompt_start", async () => {
+		uiPromptOpen = true;
+	});
+	pi.on("ui_prompt_end", async () => {
+		uiPromptOpen = false;
+	});
+
 	// ── §2 watch every non-builtin tool ──
 	pi.on("tool_execution_start", async (event, ctx) => {
 		uiCtx = ctx;
@@ -887,6 +895,7 @@ export default function (pi: ExtensionAPI) {
 		shuttingDown = true; // bg processes finish and log; no more wakes
 		for (const t of tasks.values()) if (t.touch) clearInterval(t.touch);
 		watched.clear();
+		uiPromptOpen = false;
 		if (tickTimer !== undefined) {
 			clearInterval(tickTimer);
 			tickTimer = undefined;

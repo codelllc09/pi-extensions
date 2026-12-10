@@ -101,14 +101,13 @@ const run = (args, signal) => bashTool.execute("tc", args, signal, undefined);
 // ── window A: approval wait → stall notice at 30 s → auto-abort at 60 s ─
 sent.length = 0;
 notes.length = 0;
-const pendingApprovals = Symbol.for("pi.approvals.pending");
-globalThis[pendingApprovals] = 1;
+await handlers.ui_prompt_start({ reason: "ui_prompt", kind: "confirm", title: "Approve?" }, uiCtx);
 try {
 	await handlers.tool_execution_start({ toolCallId: "w1", toolName: "hung_tool", args: {} }, uiCtx);
 	await sleep(62500);
 	ok(aborts === 0 && notes.length === 0 && sent.length === 0, "A: no stall notice or abort while approval is pending");
 } finally {
-	globalThis[pendingApprovals] = 0;
+	await handlers.ui_prompt_end({ reason: "ui_prompt" }, uiCtx);
 }
 await sleep(1500);
 ok(aborts === 0 && notes.length === 0 && sent.length === 0, "A: approval wait did not count toward silence");
