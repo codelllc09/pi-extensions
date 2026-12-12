@@ -1,7 +1,7 @@
 // test-stuck-enolog.mjs — stuck watch must survive a missing log (ENOENT → size 0)
 // A bg task whose log creation failed is exactly the one that needs watching;
 // before the fix, every stat() throw silently killed the watch for that task.
-import { mkdirSync, rmSync, readdirSync } from "node:fs";
+import { mkdirSync, rmSync, existsSync } from "node:fs";
 import { ok } from "node:assert/strict";
 
 const DIR = `/tmp/autobg-enolog-${Date.now()}`;
@@ -29,7 +29,14 @@ const r = await bashTool.execute("t", { command: "sleep 90" }, undefined, undefi
 ok(r.content[0].text.includes("[autobg]"), "demoted at 10 s");
 
 // simulate log-creation failure: the file vanishes → every stat() is ENOENT
-const log = `${DIR}/bg/${readdirSync(`${DIR}/bg`)[0]}`;
+// createWriteStream opens asynchronously after demotion. Wait for this task’s log.
+const id = /task id: (\S+)/.exec(r.content[0].text)?.[1];
+ok(id, "demote notice names the task");
+const log = `${DIR}/bg/${id}.log`;
+for (let i = 0; i < 100 && !existsSync(log); i++) {
+	await new Promise((resolve) => setTimeout(resolve, 20));
+}
+ok(existsSync(log), "background log created before removal");
 rmSync(log);
 
 await new Promise((res) => setTimeout(res, 95_000));  // 60s threshold + 10s ticks: leave real headroom
@@ -43,6 +50,6 @@ try {
 } catch {
 	/* already gone */
 }
-console.log("2 passed, 0 failed");
+console.log("5 passed, 0 failed");
 rmSync(DIR, { recursive: true, force: true });
 process.exit(0);

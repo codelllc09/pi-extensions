@@ -212,8 +212,9 @@ let wakeBufferChars = 0;
 let wakeTimer: ReturnType<typeof setTimeout> | undefined;
 let uiCtx: any;
 let tickTimer: ReturnType<typeof setInterval> | undefined;
-// pi coalesces overlapping ctx.ui prompts into one start/end span, so a flag is enough.
-let uiPromptOpen = false;
+// pi dispatches start/end independently. A slower earlier handler can delay
+// start past end, so keep the signed balance (even when temporarily negative).
+let promptBalance = 0;
 let cleanupTimer: ReturnType<typeof setInterval> | undefined;
 
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -618,13 +619,9 @@ function tick(pi: ExtensionAPI) {
 		}
 		return;
 	}
+	if (promptBalance > 0) return; // abort() would dismiss the active prompt for the whole run
 	const now = Date.now();
 	for (const w of watched.values()) {
-		// A ctx.ui prompt (e.g. an approval) is waiting for the user, not for the tool to make progress.
-		if (uiPromptOpen) {
-			w.lastActivityAt = now;
-			continue;
-		}
 		const silent = now - w.lastActivityAt;
 		if (silent >= STALL_S * 1000 && !w.stalledNotified) {
 			w.stalledNotified = true;
@@ -767,10 +764,13 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	pi.on("ui_prompt_start", async () => {
-		uiPromptOpen = true;
+		promptBalance++;
 	});
 	pi.on("ui_prompt_end", async () => {
-		uiPromptOpen = false;
+		promptBalance--;
+		// Count silence from dismissal, even for prompts entirely between ticks.
+		const now = Date.now();
+		for (const w of watched.values()) w.lastActivityAt = now;
 	});
 
 	// ── §2 watch every non-builtin tool ──
@@ -895,7 +895,7 @@ export default function (pi: ExtensionAPI) {
 		shuttingDown = true; // bg processes finish and log; no more wakes
 		for (const t of tasks.values()) if (t.touch) clearInterval(t.touch);
 		watched.clear();
-		uiPromptOpen = false;
+		promptBalance = 0;
 		if (tickTimer !== undefined) {
 			clearInterval(tickTimer);
 			tickTimer = undefined;
