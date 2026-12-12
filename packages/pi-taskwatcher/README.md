@@ -139,6 +139,10 @@ be cut off before it finishes. Setting `timeout` where the server is
 registered (extension config or an `mcp.json` entry) lets such a call run to
 the end.
 
+On hosts with `ui_prompt_start` and `ui_prompt_end`, an open `ctx.ui` prompt
+pauses stall notices and auto-abort for all watched tools. Silence is timed
+from dismissal. Background bash checks and MCP timeouts are unchanged.
+
 ## Wake (v0.5.0) — one-shot alarms, set by you
 
 The watchdog family wakes the agent on *conditions* (stalled task, hung

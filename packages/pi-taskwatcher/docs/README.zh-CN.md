@@ -118,6 +118,9 @@ timeout 的 MCP server 启动时提示（info 级）：这类 server 走 pi 的 
 值，合法慢调用可能在完成前被中断；在注册处（扩展配置或 `mcp.json` 条目）配上
 timeout 可让它跑完。
 
+宿主支持 `ui_prompt_start` 和 `ui_prompt_end` 时，`ctx.ui` 弹窗会暂停所有受监视工具的
+停滞提醒和自动中止，关闭后重新计算静默时间。后台 bash 检查和 MCP 超时不受影响。
+
 **让位模式（`PI_AUTOBG_BASH=off` 或 `pi --gondolin`）。** 沙箱类扩展（如 gondolin）同样以同名
 注册接管 bash 时，二者无法共存（pi 对同名工具冲突直接拒启）。设为 `off`
 或以 `pi --gondolin` 启动（gondolin-launcher 扩展，argv 信号隐含让位）时

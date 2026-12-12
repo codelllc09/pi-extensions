@@ -1,8 +1,8 @@
 // test-autobg.mjs — autobg module: bash auto-detach + generic stall watch
 //
-// Real child processes (sleep/echo); no fake timers. Runtime ≈ 3.5 min
+// Real child processes (sleep/echo); no fake timers.
 // (stall floor 30 s, abort floor 60 s — parallel windows keep it bounded):
-//   A 62 s  stall notice + first auto-abort (hung_tool)
+//   A 125 s  approval wait, then stall notice + first auto-abort (hung_tool)
 //   B 62 s  cap enforcement (hung_tool again) ∥ never-abort whitelist
 //   C 41 s  update re-arm ∥ skip list
 //   + demote floor 10 s, sync abort, shutdown, zombie guard
@@ -98,11 +98,20 @@ const run = (args, signal) => bashTool.execute("tc", args, signal, undefined);
 	ok(aborts === 0, "extension never calls ctx.abort for sync abort");
 }
 
-// ── window A: stall notice at 30 s → auto-abort at 60 s ─────────────────
+// ── window A: approval wait → stall notice at 30 s → auto-abort at 60 s ─
 sent.length = 0;
 notes.length = 0;
-await handlers.tool_execution_start({ toolCallId: "w1", toolName: "hung_tool", args: {} }, uiCtx);
-await sleep(31500);
+await handlers.ui_prompt_start({ reason: "ui_prompt", kind: "confirm", title: "Approve?" }, uiCtx);
+try {
+	await handlers.tool_execution_start({ toolCallId: "w1", toolName: "hung_tool", args: {} }, uiCtx);
+	await sleep(62500);
+	ok(aborts === 0 && notes.length === 0 && sent.length === 0, "A: no stall notice or abort while approval is pending");
+} finally {
+	await handlers.ui_prompt_end({ reason: "ui_prompt" }, uiCtx);
+}
+await sleep(1500);
+ok(aborts === 0 && notes.length === 0 && sent.length === 0, "A: approval wait did not count toward silence");
+await sleep(30000);
 ok(notes.some(([m, k]) => k === "warning" && m.includes("hung_tool") && m.includes("no progress")), "A: stall notice to user at 30 s");
 ok(sent.some(([m, o]) => m.includes("hung_tool") && m.includes("still running") && o?.deliverAs === "steer"), "A: stall note steered (not queued behind the busy run)");
 ok(!sent.some(([m]) => m.includes("eventually completed")), "A: no two-way-guess retrospective wording");

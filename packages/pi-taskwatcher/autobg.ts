@@ -212,6 +212,9 @@ let wakeBufferChars = 0;
 let wakeTimer: ReturnType<typeof setTimeout> | undefined;
 let uiCtx: any;
 let tickTimer: ReturnType<typeof setInterval> | undefined;
+// pi dispatches start/end independently. A slower earlier handler can delay
+// start past end, so keep the signed balance (even when temporarily negative).
+let promptBalance = 0;
 let cleanupTimer: ReturnType<typeof setInterval> | undefined;
 
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -616,6 +619,7 @@ function tick(pi: ExtensionAPI) {
 		}
 		return;
 	}
+	if (promptBalance > 0) return; // abort() would dismiss the active prompt for the whole run
 	const now = Date.now();
 	for (const w of watched.values()) {
 		const silent = now - w.lastActivityAt;
@@ -759,6 +763,16 @@ export default function (pi: ExtensionAPI) {
 		});
 	}
 
+	pi.on("ui_prompt_start", async () => {
+		promptBalance++;
+	});
+	pi.on("ui_prompt_end", async () => {
+		promptBalance--;
+		// Count silence from dismissal, even for prompts entirely between ticks.
+		const now = Date.now();
+		for (const w of watched.values()) w.lastActivityAt = now;
+	});
+
 	// ── §2 watch every non-builtin tool ──
 	pi.on("tool_execution_start", async (event, ctx) => {
 		uiCtx = ctx;
@@ -881,6 +895,7 @@ export default function (pi: ExtensionAPI) {
 		shuttingDown = true; // bg processes finish and log; no more wakes
 		for (const t of tasks.values()) if (t.touch) clearInterval(t.touch);
 		watched.clear();
+		promptBalance = 0;
 		if (tickTimer !== undefined) {
 			clearInterval(tickTimer);
 			tickTimer = undefined;
