@@ -8,10 +8,10 @@
  *   2. mixed-writer interop: external process writes JSON → poll loop renders it
  *   3. educator text: resolved CLI path + JSON recipe in the set result
  *   4. /task-status command: listing incl. problem files, and clear
- *   5. CLI roundtrip: set/bump/done/ls/rm in a scratch dir
+ *   5. CLI roundtrip: set/bump/done/sync/ls/rm in a scratch dir
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
 
 const DIR = "/tmp/task-status-e2e";
 rmSync(DIR, { recursive: true, force: true });
@@ -117,6 +117,19 @@ c = run(["rm", "--id", "c1"]);
 ok(c.status === 0, "cli rm ok");
 c = run(["bump", "--id", "ghost"]);
 ok(c.status !== 0 && c.stderr.includes("no such task"), "cli bump unknown fails loudly");
+
+const statusDir = `${DIR}/override`;
+const doneFile = `${DIR}/results.txt`;
+writeFileSync(doneFile, JSON.stringify({ first: { ok: true }, second: { ok: false } }));
+c = run(["--status-dir", statusDir, "sync", "--id", "batch", "--done-file", doneFile,
+	"--only-ok", "--total", "2", "--quiet"]);
+ok(c.status === 0 && c.stdout === "", "cli sync respects --quiet");
+const batch = JSON.parse(readFileSync(`${statusDir}/batch.json`, "utf8"));
+ok(batch.done === 1 && batch.total === 2, "cli sync counts only successes in the requested directory");
+c = run(["ls"]);
+ok(c.status === 0 && c.stdout.includes("(empty)"), "--status-dir takes precedence over PI_TASK_STATUS_DIR");
+c = run(["sync", "--id", "batch"]);
+ok(c.status !== 0 && c.stderr.includes("--done-file"), "cli sync requires --done-file");
 
 await handlers.session_shutdown?.();
 console.log(`\n${pass} passed, ${fail} failed`);
