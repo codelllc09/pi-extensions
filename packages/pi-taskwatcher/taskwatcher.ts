@@ -754,7 +754,7 @@ export default function (pi: ExtensionAPI) {
 						``,
 						`A tool call cannot fire mid-script — wire live updates into the job itself:`,
 						`  per completed unit, inside the script, run ONE of:`,
-						`    python3 ${cliPath} bump ${id}${t.owner ? ` --owner ${t.owner}` : ""}`,
+						`    python3 ${cliPath} bump --id ${id}${t.owner ? ` --owner ${t.owner}` : ""}`,
 						`    or update the JSON in place with jq (PRESERVES owner — plain > redirects drop it):`,
 								`  jq --argjson d N --argjson u $(date +%s) '.done=$d|.updated=$u' ${fp} > ${fp}.tmp && mv ${fp}.tmp ${fp}`,
 								`  (rewriting the full object by hand is only OK with EVERY field kept — owner included:`,

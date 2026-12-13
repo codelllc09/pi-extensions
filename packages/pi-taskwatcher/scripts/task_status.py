@@ -22,7 +22,7 @@ Examples
   # with a note:
   task_status.py set --id asr --label "Transcribe" --done 16 --total 153 --note "RTF 0.06 3.4h left"
 
-  # count from a done-file (JSON dict; dict values may carry an ok flag):
+  # count from a done-file (JSON object or array):
   task_status.py sync --id asr --label "Transcribe" --total 153 --done-file out/_done.json
 
   # finish:
@@ -34,14 +34,28 @@ Status file format (~/.pi/agent/status/<id>.json):
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, suppress
 import json
+import math
 import os
+import re
+import stat
 import sys
+import tempfile
 import time
 
 
+TASK_ID_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
+
+
+def valid_task_id(value: str) -> str:
+    if not re.fullmatch(TASK_ID_PATTERN, value):
+        raise argparse.ArgumentTypeError(f"expected a task ID matching {TASK_ID_PATTERN}")
+    return value
+
+
 def add_progress_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--id", required=True, help="unique task id (file name)")
+    parser.add_argument("--id", type=valid_task_id, required=True, help="unique task id (file name)")
     parser.add_argument("--label", help="footer display name")
     parser.add_argument("--total", type=int, help="total units")
     parser.add_argument("--note", help="extra info (≤24 chars advised)")
@@ -69,10 +83,10 @@ def build_parser() -> argparse.ArgumentParser:
     sync_parser = commands.add_parser("sync", help="count progress from a done-file")
     add_progress_arguments(sync_parser)
     sync_parser.add_argument("--done-file", required=True)
-    sync_parser.add_argument("--only-ok", action="store_true", help="count only entries whose value is {ok:true}")
+    sync_parser.add_argument("--only-ok", action="store_true", help="count only entries with ok set to true")
 
     remove_parser = commands.add_parser("rm", help="remove the status")
-    remove_parser.add_argument("--id", required=True)
+    remove_parser.add_argument("--id", type=valid_task_id, required=True)
 
     commands.add_parser("ls", help="list all statuses")
     return parser
@@ -110,25 +124,77 @@ def task_path(status_dir: str, task_id: str) -> str:
     return os.path.join(status_dir, task_id + ".json")
 
 
-def read_task(status_dir: str, task_id: str) -> dict:
+def open_regular_file(path: str, flags: int) -> int:
+    # Opening a pipe must not stall other tasks while the directory is locked.
+    if os.path.islink(path):
+        raise ValueError(f"refusing to open a symbolic link: {path}")
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags, 0o600)
     try:
-        with open(task_path(status_dir, task_id), encoding="utf-8") as file:
-            return json.load(file)
-    except Exception:
-        return {}
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"expected a regular file: {path}")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
 
 
-def save_progress(status_dir: str, args: argparse.Namespace, task: dict) -> None:
+@contextmanager
+def lock_status_dir(status_dir: str):
     os.makedirs(status_dir, exist_ok=True)
-    task["id"] = args.id
+    # The JSON file is replaced on each write. Lock a stable file instead.
+    lock_path = os.path.join(status_dir, ".task_status.lock")
+    with open(lock_path, "a+b", opener=open_regular_file) as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def read_task(status_dir: str, task_id: str) -> dict:
+    path = task_path(status_dir, task_id)
+    try:
+        with open(path, encoding="utf-8", opener=open_regular_file) as file:
+            task = json.load(file)
+    except FileNotFoundError:
+        return {}
+    except ValueError as error:
+        raise ValueError(f"cannot read {path}: {error}") from error
+
+    if not isinstance(task, dict):
+        raise ValueError(f"invalid status in {path}: expected a JSON object")
+    for field in ("done", "total", "updated"):
+        if field == "updated" and field not in task:
+            continue
+        value = task.get(field)
+        if type(value) is int or (isinstance(value, float) and math.isfinite(value)):
+            continue
+        raise ValueError(f"invalid status in {path}: expected numeric {field}")
+    return task
+
+
+def save_progress(status_dir: str, task_id: str, task: dict) -> None:
+    task["id"] = task_id
     task["updated"] = int(time.time())
-    path = task_path(status_dir, args.id)
-    temp_path = path + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as file:
-        json.dump(task, file, ensure_ascii=False)
-    os.replace(temp_path, path)  # Atomic replace: readers never see partial JSON.
-    if not args.quiet:
+    path = task_path(status_dir, task_id)
+    file = tempfile.NamedTemporaryFile("w", dir=status_dir, encoding="utf-8", delete=False)
+    try:
+        with file:
+            json.dump(task, file, ensure_ascii=False)
+        os.replace(file.name, path)
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(file.name)
+
+
+def report_progress(task: dict, quiet: bool) -> int:
+    if not quiet:
         print(format_progress(task))
+    return 0
 
 
 def format_progress(task: dict) -> str:
@@ -143,92 +209,98 @@ def format_progress(task: dict) -> str:
 
 
 def set_progress(status_dir: str, args: argparse.Namespace) -> int:
-    task = read_task(status_dir, args.id)
-    task["label"] = args.label or task.get("label") or args.id
-    task["total"] = args.total if args.total is not None else task.get("total", 0)
-    task["done"] = args.done if args.done is not None else task.get("done", 0)
-    if args.note is not None:
-        task["note"] = args.note
-    if args.unit:
-        task["unit"] = args.unit
-    if args.owner and not task.get("owner"):
-        task["owner"] = args.owner
-    save_progress(status_dir, args, task)
-    return 0
+    with lock_status_dir(status_dir):
+        task = read_task(status_dir, args.id)
+        task["label"] = args.label or task.get("label") or args.id
+        task["total"] = args.total if args.total is not None else task.get("total", 0)
+        task["done"] = args.done if args.done is not None else task.get("done", 0)
+        if args.note is not None:
+            task["note"] = args.note
+        if args.unit:
+            task["unit"] = args.unit
+        if args.owner and not task.get("owner"):
+            task["owner"] = args.owner
+        save_progress(status_dir, args.id, task)
+    return report_progress(task, args.quiet)
 
 
 def increment_progress(status_dir: str, args: argparse.Namespace) -> int:
-    task = read_task(status_dir, args.id)
-    if not task and args.total is None:
-        print(
-            f"no such task: {args.id} "
-            "(bump needs an existing task, or pass --total to create it)",
-            file=sys.stderr,
-        )
-        return 1
+    with lock_status_dir(status_dir):
+        task = read_task(status_dir, args.id)
+        if not task and args.total is None:
+            print(
+                f"no such task: {args.id} "
+                "(bump needs an existing task, or pass --total to create it)",
+                file=sys.stderr,
+            )
+            return 1
 
-    if not task:
-        task = {"label": args.label or args.id}
-    elif args.label:
-        task["label"] = args.label
-    if args.total is not None:
-        task["total"] = args.total
-    task["done"] = int(task.get("done", 0)) + (args.by or 1)
-    if args.note is not None:
-        task["note"] = args.note
-    if args.unit:
-        task["unit"] = args.unit
-    if args.owner and not task.get("owner"):
-        task["owner"] = args.owner
-    save_progress(status_dir, args, task)
-    return 0
+        if not task:
+            task = {"label": args.label or args.id}
+        elif args.label:
+            task["label"] = args.label
+        if args.total is not None:
+            task["total"] = args.total
+        task["done"] = task.get("done", 0) + args.by
+        if args.note is not None:
+            task["note"] = args.note
+        if args.unit:
+            task["unit"] = args.unit
+        if args.owner and not task.get("owner"):
+            task["owner"] = args.owner
+        save_progress(status_dir, args.id, task)
+    return report_progress(task, args.quiet)
 
 
 def mark_complete(status_dir: str, args: argparse.Namespace) -> int:
-    task = read_task(status_dir, args.id)
-    if not task:
-        print(f"no such task: {args.id}", file=sys.stderr)
-        return 1
-    task["done"] = int(task.get("total", 0))
-    if args.note is not None:
-        task["note"] = args.note
-    if args.owner and not task.get("owner"):
-        task["owner"] = args.owner
-    save_progress(status_dir, args, task)
-    return 0
+    with lock_status_dir(status_dir):
+        task = read_task(status_dir, args.id)
+        if not task:
+            print(f"no such task: {args.id}", file=sys.stderr)
+            return 1
+        task["done"] = task["total"]
+        if args.note is not None:
+            task["note"] = args.note
+        if args.owner and not task.get("owner"):
+            task["owner"] = args.owner
+        save_progress(status_dir, args.id, task)
+    return report_progress(task, args.quiet)
 
 
 def sync_progress(status_dir: str, args: argparse.Namespace) -> int:
     try:
         with open(os.path.expanduser(args.done_file), encoding="utf-8") as file:
             results = json.load(file)
-    except Exception as error:
+    except (OSError, ValueError) as error:
         print(f"cannot read done-file: {error}", file=sys.stderr)
         return 1
 
-    if isinstance(results, dict) and args.only_ok:
-        done = sum(1 for result in results.values() if isinstance(result, dict) and result.get("ok"))
-    elif isinstance(results, (dict, list)):
-        done = len(results)
-    else:
+    if not isinstance(results, (dict, list)):
         print("done-file must be a JSON object or array", file=sys.stderr)
         return 1
 
-    task = read_task(status_dir, args.id)
-    task["label"] = args.label or task.get("label") or args.id
-    task["total"] = args.total if args.total is not None else task.get("total", done)
-    task["done"] = done
-    if args.note is not None:
-        task["note"] = args.note
-    if args.unit:
-        task["unit"] = args.unit
-    save_progress(status_dir, args, task)
-    return 0
+    entries = results.values() if isinstance(results, dict) else results
+    done = len(entries)
+    if args.only_ok:
+        done = sum(1 for entry in entries if isinstance(entry, dict) and entry.get("ok") is True)
+
+    with lock_status_dir(status_dir):
+        task = read_task(status_dir, args.id)
+        task["label"] = args.label or task.get("label") or args.id
+        task["total"] = args.total if args.total is not None else task.get("total", done)
+        task["done"] = done
+        if args.note is not None:
+            task["note"] = args.note
+        if args.unit:
+            task["unit"] = args.unit
+        save_progress(status_dir, args.id, task)
+    return report_progress(task, args.quiet)
 
 
 def remove_task(status_dir: str, task_id: str) -> int:
     try:
-        os.unlink(task_path(status_dir, task_id))
+        with lock_status_dir(status_dir):
+            os.unlink(task_path(status_dir, task_id))
         print(f"removed {task_id}")
     except FileNotFoundError:
         print(f"no such task: {task_id}", file=sys.stderr)
@@ -246,17 +318,27 @@ def list_tasks(status_dir: str) -> int:
         return 0
 
     now = int(time.time())
+    errors = 0
     for filename in filenames:
         task_id = filename.rsplit(".", 1)[0]
-        task = read_task(status_dir, task_id)
-        if not task:
+        try:
+            task = read_task(status_dir, task_id)
+            if not task:
+                continue
+            progress = format_progress(task)
+        except (OSError, ValueError, OverflowError) as error:
+            print(f"{filename}: {error}", file=sys.stderr)
+            errors += 1
             continue
         age = now - int(task.get("updated", now))
-        stale = age > 180 and task.get("done", 0) < task.get("total", 0)
+        stale = age > 180 and task["done"] < task["total"]
         flag = " [stale]" if stale else ""
-        print(f"{format_progress(task)}{flag}  ({age}s ago)")
-    return 0
+        print(f"{progress}{flag}  ({age}s ago)")
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, OverflowError) as error:
+        sys.exit(f"task_status.py: {error}")

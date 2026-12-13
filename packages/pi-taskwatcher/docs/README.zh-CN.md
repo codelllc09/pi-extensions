@@ -35,6 +35,13 @@ task_status.py sync --id asr --total 153 --done-file out/_done.json
 task_status.py done --id asr      # 还有：rm / ls
 ```
 
+ID 须匹配 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`。`bump --by 0` 保持计数不变。
+`sync --only-ok` 只统计数组元素或对象值中 `"ok": true`（布尔值）的条目。
+
+CLI 通过状态目录下的 `.task_status.lock` 串行写入。插件和直接写 JSON
+的脚本不使用这把锁，同一任务请避免混用多种写入方式。更新遇到不可读
+或格式错误的状态文件会报错并保留原文件。`ls` 仍列出正常任务，出错时非零退出。
+
 ## 规则
 
 `✓` 完成 · `◆` 进行中 · 180 秒无更新标 `stale` · 30 分钟无更新隐藏 · 最多

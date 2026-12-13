@@ -11,13 +11,17 @@
  *   5. CLI roundtrip: set/bump/done/sync/ls/rm in a scratch dir
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const DIR = "/tmp/task-status-e2e";
-rmSync(DIR, { recursive: true, force: true });
-mkdirSync(DIR, { recursive: true });
+const DIR = mkdtempSync(join(tmpdir(), "task-status-e2e-"));
+process.on("exit", () => rmSync(DIR, { recursive: true, force: true }));
 process.env.PI_TASK_STATUS_DIR = DIR;
 process.env.PI_TASK_REFRESH_MS = "500";
+const CLI = fileURLToPath(new URL("../scripts/task_status.py", import.meta.url));
+const run = (args) => spawnSync("python3", [CLI, ...args], { encoding: "utf-8" });
 
 const mod = await import("../taskwatcher.ts");
 const sent = [];
@@ -67,7 +71,10 @@ ok(lastLine().includes("E2E 4/5 80%"), `poll loop rendered external write: "${la
 console.log("3. educator text: resolved CLI path + JSON recipe");
 let r = await call({ action: "set", id: "edu", label: "Edu", total: 3 });
 const edu = r.content[0].text;
-ok(/python3 \S+task_status\.py bump edu/.test(edu), "CLI path resolved to an absolute task_status.py");
+const recipe = /python3 (.+task_status\.py) (bump .+)/.exec(edu);
+ok(recipe && isAbsolute(recipe[1]), "CLI path resolved to an absolute task_status.py");
+const example = run(recipe?.[2].split(/\s+/) ?? []);
+ok(example.status === 0 && example.stdout.includes("Edu 1/3"), "the suggested bump command advances the task");
 ok(edu.includes('"done":N') && edu.includes("updated"), "JSON recipe embedded");
 ok(edu.includes("Watchdog"), "watchdog notice embedded");
 
@@ -103,8 +110,6 @@ ok(readdirSync(DIR).filter((f) => f.endsWith(".json")).length === 0, "clear remo
 ok(notes.some(([m]) => m.includes("Removed")), "clear reports the count");
 
 console.log("6. CLI roundtrip in scratch dir");
-const CLI = new URL("../scripts/task_status.py", import.meta.url).pathname;
-const run = (args) => spawnSync("python3", [CLI, ...args], { env: { ...process.env, PI_TASK_STATUS_DIR: DIR }, encoding: "utf-8" });
 let c = run(["set", "--id", "c1", "--label", "CLI", "--total", "4"]);
 ok(c.status === 0, "cli set ok");
 c = run(["bump", "--id", "c1", "--by", "3"]);

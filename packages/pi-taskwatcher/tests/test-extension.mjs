@@ -50,7 +50,7 @@ ok(t.promptSnippet?.includes("footer"), "has promptSnippet");
 console.log("set / bump / done / remove roundtrip");
 let r = await call({ action: "set", id: "a1", label: "Alpha", total: 8, note: "rt 0.5" });
 ok(r.content[0].text.includes("◆ Alpha 0/8"), "set confirms chip");
-ok(r.content[0].text.includes("bump a1"), "set embeds wiring recipe");
+ok(r.content[0].text.includes("bump --id a1"), "set embeds wiring recipe");
 ok(readJson("a1").total === 8 && readJson("a1").done === 0, "set writes file");
 r = await call({ action: "bump", id: "a1", n: 3 });
 ok(r.content[0].text.includes("3/8"), "bump 3 → 3/8");

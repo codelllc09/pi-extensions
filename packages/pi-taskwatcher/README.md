@@ -35,6 +35,15 @@ task_status.py sync --id asr --total 153 --done-file out/_done.json
 task_status.py done --id asr      # or: rm / ls
 ```
 
+IDs must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. `bump --by 0` keeps the
+count. `sync --only-ok` counts only array elements or object values with
+boolean `"ok": true`.
+
+The CLI serializes writes through `.task_status.lock` in the status directory.
+Use one writer type per task. The extension and direct JSON writes do not
+take this lock. Updates leave unreadable or invalid status files intact and
+report an error. `ls` still lists healthy tasks and exits nonzero on errors.
+
 ## Rules
 
 `✓` done · `◆` running · `stale` after 180 s silent · hidden after 30 min ·
