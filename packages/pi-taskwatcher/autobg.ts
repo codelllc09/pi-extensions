@@ -1,3 +1,7 @@
+// By default, autobg moves long bash commands to the background and reports when they finish.
+// It watches for tools that stop reporting progress and can abort the run.
+// It also lists MCP servers that have no explicit timeout.
+
 /// <reference lib="es2024.promise" />
 
 import { createBashTool, getShellConfig, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
