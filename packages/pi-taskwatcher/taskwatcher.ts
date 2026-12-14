@@ -152,6 +152,7 @@ class TaskWatcher {
 
 	remindedAt = new Map<string, number>(); // Task ID -> last updated value we reported.
 	reportedDeliveryFailures = new Set<string>();
+	reportedClaimFailures = new Set<string>();
 
 	async remindStalledTasks(ctx: ExtensionContext, tasks: Task[]) {
 		if (!WAKE_ENABLED || typeof this.pi.sendUserMessage !== "function") return;
@@ -173,12 +174,12 @@ class TaskWatcher {
 			if (idleSeconds < WAKE_AFTER_S) continue;
 
 			// Ownerless tasks reach this point only if the user opted in or isolation is off.
-			if (this.isolationEnabled() && !task.owner) {
-				if (!await this.claimBeforeReminder(task)) continue;
-			}
+			const needsClaim = this.isolationEnabled() && !task.owner;
+			const current = needsClaim ? await this.claimBeforeReminder(ctx, task) : task;
+			if (!current) continue;
 
 			try {
-				this.pi.sendUserMessage(stallMessage(task, idleSeconds), { deliverAs: "followUp" });
+				this.pi.sendUserMessage(stallMessage(current, idleSeconds), { deliverAs: "followUp" });
 				this.remindedAt.set(id, task.updated);
 				sent++;
 			} catch (error) {
@@ -192,16 +193,26 @@ class TaskWatcher {
 		}
 	}
 
-	// Check whether another session claimed the same task while we were writing.
-	async claimBeforeReminder(task: Task) {
-		task.owner = this.sessionId;
+	// The directory scan may be out of date by the time we get the lock.
+	async claimBeforeReminder(ctx: ExtensionContext, snapshot: Task) {
+		const id = snapshot.id;
+		if (!ID_RE.test(id)) return;
 		try {
-			await writeStatusAtomic(task);
-			const saved = await readTask(task.id);
-			return !saved?.owner || saved.owner === this.sessionId;
-		} catch {
-			// Keep the reminder if the claim failed.
-			return true;
+			const claimed = await withTaskLock(id, async () => {
+				const task = await readTask(id);
+				if (!task || task.owner || task.updated !== snapshot.updated) return;
+				if (isDone(task) || task.kind === "bg" || !this.sessionId) return;
+				task.owner = this.sessionId;
+				await writeStatusAtomic(task);
+				return task;
+			});
+			this.reportedClaimFailures.delete(id);
+			return claimed;
+		} catch (error) {
+			// Never send an unconfirmed reminder. Retry on the next poll.
+			if (this.reportedClaimFailures.has(id)) return;
+			this.reportedClaimFailures.add(id);
+			notify(ctx, `[task-status] cannot claim "${id}" for reminder: ${String(error).slice(0, 160)}`, "error");
 		}
 	}
 
@@ -291,7 +302,8 @@ class TaskWatcher {
 				return ctx.ui.notify("claim needs a session id (isolation unavailable)", "error");
 			}
 			try {
-				const message = await this.changeOwner(action, id, ctx, "command");
+				const message = await withTaskLock(id, () => this.changeOwner(action, id, "command"));
+				await this.refresh(ctx);
 				ctx.ui.notify(message, "info");
 			} catch (error) {
 				ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
@@ -307,7 +319,8 @@ class TaskWatcher {
 			for (const name of await fs.readdir(STATUS_DIR)) {
 				if (!name.endsWith(".json")) continue;
 				try {
-					await fs.unlink(path.join(STATUS_DIR, name));
+					const id = path.basename(name, ".json");
+					await withTaskLock(id, () => fs.unlink(path.join(STATUS_DIR, name)));
 					removed++;
 				} catch {
 					// Continue clearing other files. Report only successful removals.
@@ -372,24 +385,26 @@ class TaskWatcher {
 
 		try {
 			let text: string;
-			switch (params.action) {
+			const action = params.action;
+			switch (action) {
 				case "claim":
 				case "release":
-					text = await this.changeOwner(params.action, id, this.context, "tool");
+					text = await withTaskLock(id, () => this.changeOwner(action, id, "tool"));
 					break;
 				case "remove":
-					await fs.rm(statusPath(id), { force: true });
-					await this.refresh(this.context);
+					await withTaskLock(id, () => fs.rm(statusPath(id), { force: true }));
 					text = `removed status for "${id}"`;
 					break;
 				case "set":
 				case "bump":
 				case "done":
-					text = await this.updateProgress(id, params);
+					text = await withTaskLock(id, () => this.updateProgress(id, params));
 					break;
 				default:
 					return toolError(`unknown action "${params.action}"`);
 			}
+			// Refresh only after unlocking. It can claim another stalled task.
+			await this.refresh(this.context);
 			return { content: [{ type: "text" as const, text }], details: {} };
 		} catch (error) {
 			if (params.action === "remove") {
@@ -401,10 +416,7 @@ class TaskWatcher {
 	}
 
 	// Both the command and the tool use these ownership rules.
-	async changeOwner(
-		action: "claim" | "release", id: string, ctx: ExtensionContext | undefined,
-		source: "command" | "tool",
-	) {
+	async changeOwner(action: "claim" | "release", id: string, source: "command" | "tool") {
 		const task = await readTask(id);
 		if (action === "claim" && !this.sessionId) {
 			throw new Error("claim needs a session id (isolation unavailable in this session)");
@@ -416,7 +428,7 @@ class TaskWatcher {
 		}
 		if (action === "release") {
 			delete task.owner;
-			await this.saveTask(task, ctx);
+			await writeStatusAtomic(task);
 			return `released "${id}" — ownerless again (hidden here unless PI_TASK_SHOW_OWNERLESS=1)`;
 		}
 
@@ -427,7 +439,7 @@ class TaskWatcher {
 			throw new Error(`"${id}" belongs to another conversation — ${hint}`);
 		}
 		task.owner = this.sessionId;
-		await this.saveTask(task, ctx);
+		await writeStatusAtomic(task);
 		return source === "command"
 			? `claimed "${id}" — its chip now belongs to this conversation`
 			: `claimed "${id}" — its chip and watchdog now belong to this conversation`;
@@ -446,7 +458,7 @@ class TaskWatcher {
 			task = { id, label, done, total, updated: nowSec() };
 			if (params.note) task.note = params.note;
 			if (this.isolationEnabled()) task.owner = this.sessionId;
-			await this.saveTask(task, this.context);
+			await writeStatusAtomic(task);
 			return setInstructions(task, this.cliPath);
 		}
 
@@ -478,7 +490,7 @@ class TaskWatcher {
 		}
 		if (params.note) task.note = params.note;
 		task.updated = nowSec();
-		await this.saveTask(task, this.context);
+		await writeStatusAtomic(task);
 
 		// Updating a task from an older writer does not claim it.
 		if (previous && !this.canWatch(previous) && !previous.owner) {
@@ -489,16 +501,6 @@ class TaskWatcher {
 				`adopt: task_progress {"action":"claim","id":"${id}"}.`;
 		}
 		return text;
-	}
-
-	async saveTask(task: Task, ctx: ExtensionContext | undefined) {
-		try {
-			await writeStatusAtomic(task);
-		} catch (error) {
-			const reason = String(error).slice(0, 160);
-			throw new Error(`cannot write status file ${statusPath(task.id)}: ${reason}`);
-		}
-		await this.refresh(ctx);
 	}
 }
 
@@ -532,7 +534,8 @@ async function readTask(id: string): Promise<Task | undefined> {
 	try {
 		const task = JSON.parse(await fs.readFile(statusPath(id), "utf-8"));
 		if (typeof task.done !== "number" || typeof task.total !== "number") return undefined;
-		if (!task.id) task.id = id;
+		// Always write back to the file we locked.
+		task.id = id;
 		return task;
 	} catch {
 		// Missing or incomplete data counts as an absent task for these operations.
@@ -591,13 +594,74 @@ async function readStatusDir(problems: Map<string, BadFile>) {
 	return { tasks, truncated: Math.max(0, files.length - MAX_FILES) };
 }
 
-// Rename a complete file so readers never see a partial write from this plugin.
-async function writeStatusAtomic(task: Task) {
+// Lock before reading so a second writer sees the first writer's changes.
+async function withTaskLock<T>(id: string, action: () => Promise<T>): Promise<T> {
 	await fs.mkdir(STATUS_DIR, { recursive: true });
+	const lock = path.join(STATUS_DIR, `.task-${id}.lock`);
+	const staging = await fs.mkdtemp(path.join(STATUS_DIR, ".task-lock-"));
+	try {
+		await fs.writeFile(path.join(staging, `writer-${process.pid}`), "");
+		await acquireTaskLock(id, staging, lock);
+		try {
+			return await action();
+		} finally {
+			// Release the lock before cleaning up our private directory.
+			await fs.rename(lock, staging);
+		}
+	} finally {
+		await fs.rm(staging, { recursive: true, force: true });
+	}
+}
+
+// Publish the lock and its owner together. A rename cannot replace a nonempty directory.
+async function acquireTaskLock(id: string, staging: string, lock: string) {
+	for (let attempt = 0; attempt < 20; attempt++) {
+		try {
+			await fs.rename(staging, lock);
+			return;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "ENOTEMPTY" && code !== "EEXIST" && code !== "EPERM") throw error;
+		}
+		await removeAbandonedLock(lock);
+		await new Promise(resolve => setTimeout(resolve, 10));
+	}
+	throw new Error(`task "${id}" is busy — try again`);
+}
+
+// A crashed writer may leave a lock. Never take it from a slow but live process.
+async function removeAbandonedLock(lock: string) {
+	try {
+		const entries = await fs.readdir(lock);
+		if (entries.length !== 1) return;
+		const writer = /^writer-([1-9]\d*)$/.exec(entries[0]);
+		if (!writer) return;
+		const pid = Number(writer[1]);
+		try {
+			process.kill(pid, 0); // Check for a live process without sending a signal.
+			return;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ESRCH") return;
+		}
+		// Remove only the dead writer's marker. A new writer may already own the lock.
+		await fs.unlink(path.join(lock, entries[0]));
+		await fs.rmdir(lock);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
+	}
+}
+
+// Only the lock holder writes this task. Readers see either the old file or the new one.
+async function writeStatusAtomic(task: Task) {
 	const filePath = statusPath(task.id);
 	const temporary = `${filePath}.${process.pid}.tmp`;
-	await fs.writeFile(temporary, JSON.stringify(task));
-	await fs.rename(temporary, filePath);
+	try {
+		await fs.writeFile(temporary, JSON.stringify(task));
+		await fs.rename(temporary, filePath);
+	} catch (error) {
+		throw new Error(`cannot write status file ${filePath}: ${String(error).slice(0, 160)}`);
+	}
 }
 
 // 9. Display progress and describe the task to pi
