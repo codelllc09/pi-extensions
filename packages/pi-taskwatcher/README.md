@@ -82,6 +82,8 @@ shorter explicit timeout expires. Press Esc to stop a foreground command.
 For background tasks, use `/autobg` or read `~/.pi/agent/bg/<id>.log`.
 Removing a status file leaves the command running. Autobg keeps the log and
 completion notification and does not recreate the file.
+If the task lock times out at exit, autobg retries the final status write
+once after 1 second. The completion notification does not wait for the retry.
 
 - If the log size stays unchanged for 30 minutes, the agent gets a reminder.
   On completion the original session receives the exit code, duration and log

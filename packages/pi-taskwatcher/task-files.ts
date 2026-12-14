@@ -28,6 +28,8 @@ export function statusPath(id: string) {
 	return path.join(STATUS_DIR, `${id}.json`);
 }
 
+export class TaskLockBusyError extends Error {}
+
 // Move the lock back to the private directory before removing its contents.
 export async function withTaskLock<T>(id: string, action: () => Promise<T>): Promise<T> {
 	await fs.mkdir(STATUS_DIR, { recursive: true });
@@ -59,7 +61,7 @@ async function acquireTaskLock(id: string, staging: string, lock: string) {
 		await removeAbandonedLock(lock);
 		await new Promise(resolve => setTimeout(resolve, 10));
 	}
-	throw new Error(`task "${id}" is busy — try again`);
+	throw new TaskLockBusyError(`task "${id}" is busy — try again`);
 }
 
 // A crashed writer may leave a lock. Never take it from a slow but live process.

@@ -35,6 +35,7 @@ function openSession(id) {
 	handlers.session_start({}, ctx);
 	return {
 		messages,
+		notices,
 		async run(command) {
 			const result = await tool.execute("probe", { command, timeout: 0.1 });
 			const id = /task id: (\S+)/.exec(result.content[0].text)?.[1];
@@ -204,6 +205,48 @@ test("a finishing command waits for an ownership change before writing", { timeo
 	for (let i = 0; i < 40 && !session.messages.length; i++) await sleep(50);
 	const status = JSON.parse(await readFile(file, "utf8"));
 	assert.deepEqual([status.done, status.owner, status.extra], [1, "second", 42]);
+});
+
+test("a busy final write retries after notifying the session", { timeout: 6000 }, async t => {
+	const { withTaskLock, statusPath } = await import("../task-files.ts");
+	const session = openSession("retry");
+	t.after(session.close);
+	const id = await session.run("sleep 0.4; exit 7");
+	const file = statusPath(id);
+	const read = async () => JSON.parse(await readFile(file, "utf8"));
+	await withTaskLock(id, async () => {
+		// Hold the lock until the first write times out and the exit message arrives.
+		for (let i = 0; i < 60 && !session.messages.length; i++) await sleep(50);
+		assert.match(session.messages.join(""), /exit 7/);
+		const status = await read();
+		assert.equal(status.done, 0);
+		await writeFile(file, JSON.stringify({ ...status, owner: "second" }));
+	});
+	for (let i = 0; i < 40 && !(await read()).done; i++) await sleep(50);
+	const final = await read();
+	assert.equal(final.done, 1, JSON.stringify(session.notices));
+	assert.equal(final.owner, "second");
+	assert.match(final.note, /exit 7/);
+	assert.equal(session.messages.length, 1);
+	assert.doesNotMatch(session.notices.join(""), /cannot update/);
+});
+
+test("a busy final write warns and stops if the retry also times out", { timeout: 7000 }, async t => {
+	const { withTaskLock, statusPath } = await import("../task-files.ts");
+	const session = openSession("busy");
+	t.after(session.close);
+	const id = await session.run("sleep 0.4");
+	const warnings = () => session.notices.filter(text => text.includes("cannot update " + id));
+	await withTaskLock(id, async () => {
+		for (let i = 0; i < 80 && !warnings().length; i++) await sleep(50);
+		assert.equal(warnings().length, 1);
+		assert.match(warnings()[0], /busy/);
+		assert.equal(session.messages.length, 1);
+	});
+	await sleep(1300);
+	assert.equal(JSON.parse(await readFile(statusPath(id), "utf8")).done, 0);
+	assert.equal(warnings().length, 1);
+	assert.equal(session.messages.length, 1);
 });
 
 test("a failed log directory is announced and the shell still completes", { timeout: 5000 }, async () => {

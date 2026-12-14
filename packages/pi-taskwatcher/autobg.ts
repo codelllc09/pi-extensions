@@ -11,7 +11,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
-import { STATUS_DIR, statusPath, type Task, withTaskLock, writeStatusAtomic } from "./task-files.ts";
+import { STATUS_DIR, statusPath, type Task, TaskLockBusyError, withTaskLock, writeStatusAtomic } from "./task-files.ts";
 
 // pi can reuse this module across sessions. Each command keeps its original session.
 interface BashSession {
@@ -770,7 +770,12 @@ function stampNow(): string {
 // 6. Save task progress and read the end of a log
 
 // Only the first successful write creates a file. Respect later removals and replacements.
-async function writeStatus(state: AutoBgState, task: BackgroundTask, fields: Partial<Task>) {
+async function writeStatus(
+	state: AutoBgState,
+	task: BackgroundTask,
+	fields: Partial<Task>,
+	retryOnBusy = fields.done === 1,
+) {
 	try {
 		await withTaskLock(task.id, async () => {
 			let status = task.initialStatus;
@@ -788,6 +793,11 @@ async function writeStatus(state: AutoBgState, task: BackgroundTask, fields: Par
 		});
 		if (!task.session.closed) state.statusWriteFails = 0;
 	} catch (e) {
+		// No more refreshes follow exit. Retry once without delaying the notification.
+		if (retryOnBusy && e instanceof TaskLockBusyError) {
+			setTimeout(writeStatus, FINAL_WRITE_RETRY_MS, state, task, fields, false);
+			return;
+		}
 		if (task.session.closed) return;
 		state.statusWriteFails++;
 		if ((fields.done === 1 || state.statusWriteFails >= 3) && !state.statusFailAnnounced) {
@@ -979,6 +989,7 @@ if (bashSetting !== undefined && bashSetting !== "off") {
 }
 
 // Background task progress and logs
+const FINAL_WRITE_RETRY_MS = 1000;
 const TOUCH_S = envNum("PI_AUTOBG_TOUCH_S", 30, 10, 600);
 // Warn once per silent period. A log size change starts a new period.
 const BG_STUCK_S = envNum("PI_AUTOBG_BG_STUCK_S", 1800, 60, 86400);
