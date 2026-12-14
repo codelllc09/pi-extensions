@@ -1,7 +1,7 @@
 {
   "name": "pi-img-paste",
   "version": "0.1.0",
-  "description": "Image paste for Pi: the editor shows [fig1], sent messages get figure chips and thumbnails, click to view inside the terminal",
+  "description": "Image paste for Pi: the editor shows [fig1] and draft thumbnails above it, sent messages get figure chips and thumbnails, click to view inside the terminal",
   "license": "MIT",
   "author": "codelllc09",
   "keywords": [

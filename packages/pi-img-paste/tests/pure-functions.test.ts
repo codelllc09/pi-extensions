@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { setCellDimensions } from "@earendil-works/pi-tui";
-import { figureLabelAtColumn, figureViewport, upgradePastePaths } from "../img-paste";
+import { draftFigureNumbers, figureLabelAtColumn, figureViewport, upgradePastePaths } from "../img-paste";
 
 const TMP = "/tmp";
 const U = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
@@ -56,6 +56,14 @@ describe("figureLabelAtColumn", () => {
 		expect(figureLabelAtColumn(renderedDraft, 8)).toEqual({ number: 1, column: 3 });
 		expect(figureLabelAtColumn(renderedDraft, 9)).toBeUndefined();
 		expect(figureLabelAtColumn(renderedDraft, 10)).toEqual({ number: 2, column: 10 });
+	});
+});
+
+describe("draftFigureNumbers", () => {
+	it("keeps first appearance order, dedups, and ignores unknown figure numbers", () => {
+		expect(draftFigureNumbers("See [fig2] and [fig1] then [fig2] and [fig9]", 2)).toEqual([2, 1]);
+		expect(draftFigureNumbers("no labels [fig0] [fig10]", 2)).toEqual([]);
+		expect(draftFigureNumbers("", 3)).toEqual([]);
 	});
 });
 

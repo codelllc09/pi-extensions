@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Draft figures show bordered Kitty thumbnails above the editor, packed by
+  actual image columns, with hover preview and click-to-view.
+- Session figure entries store `{ path, number }`; draft entries add
+  `draft: true`. Legacy path strings and pi-look entries still replay.
+
+### Changed
+
+- Figure numbers are pinned on submit/send; unsent figures deleted from the
+  draft release their numbers for reuse.
+- Editor wrapping waits for other `session_start` handlers, and draft text is
+  read from the active editor so other editor-replacing extensions coexist.
+
 ## 0.1.0 (2026-11-26)
 
 ### Added

@@ -68,6 +68,20 @@ export function figureLabelAtColumn(line: string, column: number): { number: num
 	}
 }
 
+/** Figure numbers referenced by the draft, in reading order and bounded by known paths. */
+export function draftFigureNumbers(text: string, count: number): number[] {
+	const numbers: number[] = [];
+	const seen = new Set<number>();
+	for (const match of text.matchAll(FIGURE_LABEL)) {
+		const number = Number(match[1]);
+		if (number <= count && !seen.has(number)) {
+			seen.add(number);
+			numbers.push(number);
+		}
+	}
+	return numbers;
+}
+
 async function readFigure(path: string, options: Parameters<typeof resizeImage>[2]): Promise<ResizedImage | null> {
 	const mime = MIME_BY_EXT[path.split(".").pop() ?? ""];
 	const stat = await fs.promises.stat(path);
@@ -93,9 +107,199 @@ const CHIP_INDENT = 2;
 const CHIP_GAP = 3;
 const CHIP_IMAGE_GAP = 2;
 const CHIP_IMAGE_COLUMNS = 6;
+const DRAFT_FIGURES_WIDGET = "pi-img-paste:draft-figures";
+const DRAFT_GAP = 1;
+const DRAFT_BORDER_WIDTH = 2;
+
+interface DraftFigurePreview {
+	hoverThumbnail(number: number, path: string, row: number, column: number): void;
+	openThumbnail(number: number, path: string): void;
+	dismiss(): void;
+	hasOverlay(): boolean;
+}
+
+interface DraftHit {
+	number: number;
+	path: string;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+
+function draftThumbnails(
+	readDraft: () => string, tui: TUI, paths: readonly (string | undefined)[], showImages: () => boolean,
+	preview?: DraftFigurePreview,
+): Component & { dispose(): void } {
+	let active = true;
+	let wanted: number[] = [];
+	let hits: DraftHit[] = [];
+	const thumbnails = new Map<string, ResizedImage | null>();
+	const images = new Map<string, { data: ResizedImage; component: Image }>();
+	const queued = new Set<string>();
+	let loading = Promise.resolve();
+	const supported = () => tui.mode === "fullscreen" && getCapabilities().images === "kitty" && showImages();
+	const queue = (path: string) => {
+		if (queued.has(path) || thumbnails.has(path)) return;
+		queued.add(path);
+		loading = loading.then(async () => {
+			try {
+				if (!active || thumbnails.has(path) || !wanted.some((number) => paths[number - 1] === path)) return;
+				if (thumbnails.size >= 64) {
+					const evict = [...thumbnails.keys()].find((cachedPath) => !wanted.some((number) => paths[number - 1] === cachedPath));
+					if (evict === undefined) {
+						thumbnails.set(path, null);
+						return;
+					}
+					thumbnails.delete(evict);
+					images.delete(evict);
+				}
+				const image = await readFigure(path, { maxWidth: 128, maxHeight: 96, maxBytes: 32 * 1024 })
+					.catch(() => null);
+				if (!active) return;
+				thumbnails.set(path, image);
+				if (wanted.some((number) => paths[number - 1] === path)) tui.requestRender();
+			} finally {
+				queued.delete(path);
+			}
+		}).catch(() => {});
+	};
+	return {
+		invalidate() {
+			for (const { component } of images.values()) component.invalidate();
+		},
+		dispose() {
+			active = false;
+			hits = [];
+			queued.clear();
+			thumbnails.clear();
+			images.clear();
+		},
+		handleMouse(event) {
+			if (!active) return undefined;
+			const hit = hits.find((item) => event.x >= item.x && event.x < item.x + item.width &&
+				event.y >= item.y && event.y < item.y + item.height);
+			if (event.type === "move") {
+				if (!hit) {
+					preview?.dismiss();
+					return undefined;
+				}
+				const originX = event.screenX - event.x;
+				const originY = event.screenY - event.y;
+				preview?.hoverThumbnail(hit.number, hit.path, originY + hit.y, originX + hit.x);
+				return { handled: true, render: false };
+			}
+			if (event.type === "press") {
+				if (!hit || event.button !== "left" || event.shift || event.alt || event.ctrl) return undefined;
+				preview?.dismiss();
+				return { handled: true, render: false };
+			}
+			if (event.type === "click" && hit && event.button === "left" && !event.shift && !event.alt && !event.ctrl) {
+				preview?.openThumbnail(hit.number, hit.path);
+				return { handled: true };
+			}
+			return undefined;
+		},
+		render(width) {
+			if (!active || !supported()) {
+				hits = [];
+				return [];
+			}
+			wanted = draftFigureNumbers(readDraft(), paths.length);
+			if (!wanted.length) {
+				hits = [];
+				return [];
+			}
+			const maxImageColumns = Math.min(CHIP_IMAGE_COLUMNS, width - CHIP_INDENT - DRAFT_BORDER_WIDTH);
+			if (maxImageColumns < 1) {
+				hits = [];
+				return [];
+			}
+			const entries: { number: number; path: string; line: string; columns: number }[] = [];
+			for (const number of wanted) {
+				const path = paths[number - 1];
+				if (!path) continue;
+				if (!thumbnails.has(path)) {
+					queue(path);
+					continue;
+				}
+				const data = thumbnails.get(path);
+				if (!data) continue;
+				let image = images.get(path);
+				if (image?.data !== data) {
+					image = { data, component: new Image(data.data, data.mimeType, { fallbackColor: (text) => text }, {
+						maxWidthCells: CHIP_IMAGE_COLUMNS, maxHeightCells: 1,
+					}) };
+					images.set(path, image);
+				}
+				const line = image.component.render(maxImageColumns + 2)[0];
+				// Same one-row placement trick as message chips: text first, images after.
+				if (!line.startsWith("\x1b_G")) continue;
+				const controls = /\x1b_G([^;]*);/.exec(line)?.[1] ?? "";
+				const columns = Math.max(1, Math.min(maxImageColumns,
+					Number(/(?:^|,)c=(\d+)(?:,|$)/.exec(controls)?.[1] ?? maxImageColumns)));
+				entries.push({ number, path, line, columns });
+			}
+			if (!entries.length) {
+				hits = [];
+				return [];
+			}
+			const lines: string[] = [];
+			hits = [];
+			let band: { number: number; path: string; columns: number; start: number }[] = [];
+			let top = "";
+			let middle = "";
+			let bottom = "";
+			let placements = "";
+			let column = CHIP_INDENT;
+			const resetBand = () => {
+				top = " ".repeat(CHIP_INDENT);
+				middle = " ".repeat(CHIP_INDENT);
+				bottom = " ".repeat(CHIP_INDENT);
+				placements = "";
+				column = CHIP_INDENT;
+				band = [];
+			};
+			const flush = () => {
+				if (!band.length) return;
+				const y = lines.length;
+				lines.push(top, middle + placements, bottom);
+				for (const item of band) {
+					hits.push({ number: item.number, path: item.path, x: item.start, y,
+						width: item.columns + DRAFT_BORDER_WIDTH, height: 3 });
+				}
+				band = [];
+			};
+			resetBand();
+			for (const entry of entries) {
+				const boxWidth = entry.columns + DRAFT_BORDER_WIDTH;
+				if (band.length > 0 && column + DRAFT_GAP + boxWidth > width) {
+					flush();
+					resetBand();
+				}
+				if (band.length > 0) {
+					top += " ".repeat(DRAFT_GAP);
+					middle += " ".repeat(DRAFT_GAP);
+					bottom += " ".repeat(DRAFT_GAP);
+					column += DRAFT_GAP;
+				}
+				const start = column;
+				const inner = "─".repeat(entry.columns);
+				top += `┌${inner}┐`;
+				middle += `│${" ".repeat(entry.columns)}│`;
+				bottom += `└${inner}┘`;
+				placements += `\x1b[${start + 2}G${entry.line}`;
+				band.push({ number: entry.number, path: entry.path, columns: entry.columns, start });
+				column += boxWidth;
+			}
+			flush();
+			return lines;
+		},
+	};
+}
 
 function attachTranscriptChips(
-	tui: TUI, paths: readonly string[], showImages: () => boolean, isCovered: () => boolean,
+	tui: TUI, paths: readonly (string | undefined)[], showImages: () => boolean, isCovered: () => boolean,
 	captureFigures: CaptureMessageFigures,
 ): (() => void) | undefined {
 	const document = tui?.children?.[0];
@@ -131,7 +335,9 @@ function attachTranscriptChips(
 					if (oldestOffscreen === undefined) return;
 					thumbnails.delete(oldestOffscreen);
 				}
-				const image = await readFigure(paths[number - 1], { maxWidth: 128, maxHeight: 96, maxBytes: 32 * 1024 })
+				const path = paths[number - 1];
+				if (!path) return;
+				const image = await readFigure(path, { maxWidth: 128, maxHeight: 96, maxBytes: 32 * 1024 })
 					.catch(() => null);
 				if (active) {
 					thumbnails.set(number, image);
@@ -168,7 +374,9 @@ function attachTranscriptChips(
 					placements = "";
 				};
 				for (const number of numbers) {
-					const label = `▧ ${figureLink(number, paths[number - 1])}`;
+					const path = paths[number - 1];
+					if (!path) continue;
+					const label = `▧ ${figureLink(number, path)}`;
 					const labelWidth = visibleWidth(label);
 					const imageColumns = reserveImages
 						? Math.max(0, Math.min(CHIP_IMAGE_COLUMNS, width - CHIP_INDENT - labelWidth - CHIP_IMAGE_GAP)) : 0;
@@ -347,7 +555,7 @@ function figureViewer(tui: TUI, number: number, close: () => void) {
 }
 
 function attachFigurePreview(
-	editor: EditorComponent, tui: TUI, paths: readonly string[], showImages: () => boolean,
+	editor: EditorComponent, tui: TUI, paths: readonly (string | undefined)[], showImages: () => boolean,
 ) {
 	// getScreenLines is a public API of Pi's fullscreen renderer.
 	const screen = tui as Partial<TuiAltScreen>;
@@ -360,9 +568,10 @@ function attachFigurePreview(
 		const path = hit && paths[hit.number - 1];
 		if (!hit || !path) return;
 		if (transcript && getOsc8LinkAtColumn(line, column) !== pathToFileURL(path).href) return;
-		return { ...hit, row, path, transcript };
+		return { ...hit, row, path, transcript, thumbnail: false };
 	};
-	let hovered: ReturnType<typeof figureAt>;
+	type PreviewTarget = NonNullable<ReturnType<typeof figureAt>>;
+	let hovered: PreviewTarget | undefined;
 	let openTimer: ReturnType<typeof setTimeout> | undefined;
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
 	let overlay: OverlayHandle | undefined;
@@ -378,9 +587,9 @@ function attachFigurePreview(
 		overlay?.hide();
 		overlay = undefined;
 	};
-	const show = async (target: NonNullable<typeof hovered>) => {
+	const show = async (target: PreviewTarget) => {
 		const stillHere = () => hovered === target && supported() && showImages() && !tui.hasOverlay() &&
-			figureAt(target.column, target.row, target.transcript)?.path === target.path;
+			(target.thumbnail || figureAt(target.column, target.row, target.transcript)?.path === target.path);
 		if (!stillHere()) return;
 		const image = cached?.path === target.path ? cached.image : await readFigure(target.path, {
 			maxWidth: 384, maxHeight: 240, maxBytes: 256 * 1024,
@@ -390,8 +599,9 @@ function attachFigurePreview(
 
 		const { columns, rows } = tui.terminal;
 		const width = Math.min(40, columns);
+		const bandHeight = target.thumbnail ? 3 : 1;
 		const above = target.row;
-		const below = rows - target.row - 1;
+		const below = rows - target.row - bandHeight;
 		const available = Math.max(above, below);
 		if (width < 12 || available < 3) return;
 		const panel = new Container();
@@ -402,7 +612,7 @@ function attachFigurePreview(
 		const height = panel.render(width).length;
 		overlay = tui.showOverlay(panel, {
 			width,
-			row: above >= below ? above - height : target.row + 1,
+			row: above >= below ? above - height : target.row + bandHeight,
 			col: Math.min(target.column, columns - width),
 			nonCapturing: true,
 			visible: (w, h) => w === columns && h === rows,
@@ -412,7 +622,7 @@ function attachFigurePreview(
 		viewer?.hide();
 		viewer = undefined;
 	};
-	const openViewer = (target: NonNullable<typeof hovered>) => {
+	const openViewer = (target: PreviewTarget) => {
 		const { panel, setImage } = figureViewer(tui, target.number, closeViewer);
 		const handle = tui.showOverlay(panel, { width: "100%" });
 		viewer = handle;
@@ -426,15 +636,10 @@ function attachFigurePreview(
 			tui.requestRender();
 		});
 	};
-	const observe = (event: TuiMouseEvent, transcript: boolean) => {
-		const target = event.type === "move" && supported()
-			? figureAt(event.screenX, event.screenY, transcript) : undefined;
-		if (!target) {
-			dismiss();
-			return;
-		}
+	const activate = (target: PreviewTarget) => {
 		if (hovered?.path !== target.path || hovered.row !== target.row ||
-			hovered.column !== target.column || hovered.transcript !== transcript) {
+			hovered.column !== target.column || hovered.transcript !== target.transcript ||
+			Boolean(hovered.thumbnail) !== Boolean(target.thumbnail)) {
 			dismiss();
 			hovered = target;
 			openTimer = setTimeout(() => {
@@ -445,6 +650,24 @@ function attachFigurePreview(
 		clearTimeout(idleTimer);
 		// Pi dispatches moves inside the owning component only. Expire on idle.
 		idleTimer = setTimeout(dismiss, 3_000);
+	};
+	const hoverThumbnail = (number: number, path: string, row: number, column: number) => {
+		if (!supported() || !path) return;
+		activate({ number, column, row, path, transcript: false, thumbnail: true });
+	};
+	const openThumbnail = (number: number, path: string) => {
+		if (!supported() || !showImages() || !path) return;
+		dismiss();
+		openViewer({ number, column: 0, row: 0, path, transcript: false, thumbnail: true });
+	};
+	const observe = (event: TuiMouseEvent, transcript: boolean) => {
+		const target = event.type === "move" && supported()
+			? figureAt(event.screenX, event.screenY, transcript) : undefined;
+		if (!target) {
+			dismiss();
+			return;
+		}
+		activate(target);
 	};
 
 	// Pi mounts its transcript document as the first top-level component.
@@ -498,6 +721,8 @@ function attachFigurePreview(
 	editor.handleInput = handleInput;
 	return {
 		dismiss,
+		hoverThumbnail,
+		openThumbnail,
 		hasOverlay: () => Boolean(overlay || viewer),
 		dispose: () => {
 			dismiss();
@@ -542,7 +767,8 @@ export default function (pi: ExtensionAPI) {
 	const tmp = os.tmpdir();
 	const references = pasteReferences(tmp);
 	const figures = new Map<string, number>();
-	const paths: string[] = [];
+	const paths: (string | undefined)[] = [];
+	const pinned = new Set<string>();
 	let disposePreview: (() => void) | undefined;
 	let captureMessageFigures: ((numbers: number[]) => void) | undefined;
 	const withMessageFigures: CaptureMessageFigures = (render, capture) => {
@@ -554,6 +780,23 @@ export default function (pi: ExtensionAPI) {
 			captureMessageFigures = previous;
 		}
 	};
+	/** Assign the lowest free draft number (sent figures keep their pinned slots). */
+	const claimNumber = (path: string): number => {
+		const known = figures.get(path);
+		if (known !== undefined) return known;
+		let free = -1;
+		for (let index = 0; index < paths.length; index++) {
+			if (paths[index] === undefined) {
+				free = index;
+				break;
+			}
+		}
+		const number = free === -1 ? paths.length + 1 : free + 1;
+		if (free === -1) paths.push(path);
+		else paths[free] = path;
+		figures.set(path, number);
+		return number;
+	};
 	const remember = (path: string): number => {
 		const known = figures.get(path);
 		if (known !== undefined) return known;
@@ -561,24 +804,75 @@ export default function (pi: ExtensionAPI) {
 		figures.set(path, number);
 		return number;
 	};
-	const save = (path: string): number | undefined => {
-		if (!figures.has(path)) {
-			try {
-				pi.appendEntry(FIGURE_ENTRY, path);
-			} catch {
-				return undefined;
+	const rememberAt = (path: string, number: number): number => {
+		const known = figures.get(path);
+		if (known !== undefined) return known;
+		if (Number.isInteger(number) && number >= 1 && number <= 10_000) {
+			while (paths.length < number) paths.push(undefined);
+			const existing = paths[number - 1];
+			if (existing !== undefined) {
+				if (pinned.has(existing)) return claimNumber(path);
+				figures.delete(existing);
 			}
+			paths[number - 1] = path;
+			figures.set(path, number);
+			return number;
 		}
-		return remember(path);
+		return claimNumber(path);
+	};
+	const save = (path: string): number => {
+		const number = claimNumber(path);
+		if (!pinned.has(path)) {
+			try {
+				pi.appendEntry(FIGURE_ENTRY, { path, number });
+			} catch {
+				// Keep the figure usable for this session even if persistence fails.
+			}
+			pinned.add(path);
+		}
+		return number;
 	};
 	const rememberMessage = (content: string | (ImageContent | { type: "text"; text: string })[], record: (path: string) => void) => {
 		const text = typeof content === "string" ? content : content.flatMap((part) => part.type === "text" ? [part.text] : []).join("");
 		for (const path of findPastePaths(text, references)) record(path);
 	};
+	const rememberFigureEntry = (entry: { type: string; customType?: string; data?: unknown }): boolean => {
+		if (entry.type !== "custom" || entry.customType === undefined || !FIGURE_ENTRIES.includes(entry.customType)) return false;
+		const record = typeof entry.data === "object" && entry.data !== null
+			? entry.data as { path?: unknown; number?: unknown; draft?: unknown } : undefined;
+		const path = typeof entry.data === "string" ? entry.data : typeof record?.path === "string" ? record.path : undefined;
+		if (path === undefined || !findPastePaths(path, references).has(path)) return false;
+		if (record && typeof record.number === "number") rememberAt(path, record.number);
+		else remember(path);
+		if (record?.draft !== true) pinned.add(path);
+		return true;
+	};
 	const shortenDraft = (text: string) => text.replace(references, (reference, wrapped, bare) => {
-		const number = save(wrapped ?? bare);
-		return number === undefined ? reference : `[fig${number}]`;
+		const path = wrapped ?? bare;
+		const known = figures.get(path);
+		const number = claimNumber(path);
+		if (known === undefined) {
+			try {
+				pi.appendEntry(FIGURE_ENTRY, { path, number, draft: true });
+			} catch {
+				// Draft labels still work for this session if persistence fails.
+			}
+		}
+		return `[fig${number}]`;
 	});
+	const pruneDraft = (draftText: string) => {
+		const keep = new Set<number>();
+		for (const match of draftText.matchAll(FIGURE_LABEL)) {
+			const number = Number(match[1]);
+			if (paths[number - 1] !== undefined) keep.add(number);
+		}
+		for (const [path, number] of [...figures]) {
+			if (pinned.has(path) || keep.has(number)) continue;
+			figures.delete(path);
+			paths[number - 1] = undefined;
+		}
+		while (paths.length > 0 && paths[paths.length - 1] === undefined) paths.pop();
+	};
 	const expandFigures = (text: string, format: (path: string) => string) => text.replace(FIGURE_LABEL, (label, number) => {
 		const path = paths[Number(number) - 1];
 		return path === undefined ? label : format(path);
@@ -591,56 +885,120 @@ export default function (pi: ExtensionAPI) {
 			disposePreview = undefined;
 			figures.clear();
 			paths.length = 0;
+			pinned.clear();
 			if (ctx.mode !== "tui") return;
 			// Replay in session order, including draft aliases and other branches.
-			for (const entry of ctx.sessionManager.getEntries()) {
-				if (entry.type === "custom" && entry.customType !== undefined && FIGURE_ENTRIES.includes(entry.customType) && typeof entry.data === "string" &&
-					findPastePaths(entry.data, references).has(entry.data)) {
-					remember(entry.data);
-				} else if (entry.type === "message" && entry.message.role === "user") {
-					rememberMessage(entry.message.content, remember);
+			let entries = ctx.sessionManager.getEntries();
+			for (const entry of entries) {
+				if (!rememberFigureEntry(entry) && entry.type === "message" && entry.message.role === "user") {
+					rememberMessage(entry.message.content, (path) => {
+						pinned.add(path);
+						remember(path);
+					});
 				}
 			}
+			let syncedEntries = entries.length;
+			const syncFigureEntries = () => {
+				entries = ctx.sessionManager.getEntries();
+				for (let index = syncedEntries; index < entries.length; index++) rememberFigureEntry(entries[index]);
+				syncedEntries = entries.length;
+			};
 			if (!ctx.ui?.setEditorComponent) return;
-			const previous = ctx.ui.getEditorComponent?.();
-			ctx.ui.setEditorComponent((tui, theme, keybindings) => {
-				const editor = previous?.(tui, theme, keybindings) ?? new CustomEditor(tui, theme, keybindings, { embedWorkingStatus: true });
-				disposePreview?.();
-				const showImages = () => pi.getSettings?.().terminal?.showImages !== false;
-				const preview = attachFigurePreview(editor, tui, paths, showImages);
-				// Pi composites over text rows. Let our overlays cover the entire message while open.
-				const detachChips = attachTranscriptChips(tui, paths, showImages, () => Boolean(preview?.hasOverlay()), withMessageFigures);
-				disposePreview = () => {
-					preview?.dispose();
-					detachChips?.();
-				};
-				const insert = editor.insertTextAtCursor?.bind(editor);
-				if (insert) {
-					editor.insertTextAtCursor = (text) => {
-						preview?.dismiss();
-						const image = findPastePaths(text, references).has(text);
-						insert(image && !isCommandDraft(editor.getText()) ? shortenDraft(text) : text);
+			let installTimer: ReturnType<typeof setTimeout> | undefined;
+			disposePreview = () => {
+				if (installTimer !== undefined) clearTimeout(installTimer);
+				installTimer = undefined;
+			};
+			// Other extensions (for example pi-cc-extensions) replace the editor in
+			// their own session_start handlers. Wrap the final editor after them.
+			installTimer = setTimeout(() => {
+				installTimer = undefined;
+				if (!ctx.ui?.setEditorComponent) return;
+				const previous = ctx.ui.getEditorComponent?.();
+				ctx.ui.setEditorComponent((tui, theme, keybindings) => {
+					const editor = previous?.(tui, theme, keybindings) ?? new CustomEditor(tui, theme, keybindings, { embedWorkingStatus: true });
+					disposePreview?.();
+					const showImages = () => pi.getSettings?.().terminal?.showImages !== false;
+					let syncedDraft: string | undefined;
+					const readDraft = () => {
+						const text = ctx.ui.getEditorText?.() ?? editor.getText();
+						if (text !== syncedDraft) {
+							syncedDraft = text;
+							if (draftFigureNumbers(text, Number.MAX_SAFE_INTEGER).some((number) => paths[number - 1] === undefined)) syncFigureEntries();
+						}
+						return text;
 					};
-				}
-				const setText = editor.setText.bind(editor);
-				let submitWired = false;
-				editor.setText = (text) => {
-					preview?.dismiss();
-					// Pi installs onSubmit before handing the editor its draft.
-					// Commands bypass input hooks, so restore bare paths there.
-					const submit = editor.onSubmit?.bind(editor);
-					if (!submitWired && submit) {
-						editor.onSubmit = (value) => submit(isCommandDraft(value) ? expandFigures(value, (path) => path) : value);
-						submitWired = true;
+					const preview = attachFigurePreview(editor, tui, paths, showImages);
+					// Pi composites over text rows. Let our overlays cover the entire message while open.
+					const detachChips = attachTranscriptChips(tui, paths, showImages, () => Boolean(preview?.hasOverlay()), withMessageFigures);
+					disposePreview = () => {
+						preview?.dispose();
+						detachChips?.();
+						if (typeof ctx.ui?.setWidget === "function") ctx.ui.setWidget(DRAFT_FIGURES_WIDGET, undefined);
+					};
+					const insert = editor.insertTextAtCursor?.bind(editor);
+					if (insert) {
+						editor.insertTextAtCursor = (text) => {
+							preview?.dismiss();
+							const image = findPastePaths(text, references).has(text);
+							const draftText = readDraft();
+							if (image && !isCommandDraft(editor.getText())) {
+								pruneDraft(draftText);
+								insert(shortenDraft(text));
+							} else {
+								insert(text);
+							}
+						};
 					}
-					setText(isCommandDraft(text) ? text : shortenDraft(text));
-				};
-				return editor;
-			});
+					if (typeof ctx.ui?.setWidget === "function") {
+						ctx.ui.setWidget(DRAFT_FIGURES_WIDGET,
+							(widgetTui) => draftThumbnails(readDraft, widgetTui, paths, showImages, preview), { placement: "aboveEditor" });
+					}
+					const addToHistory = editor.addToHistory?.bind(editor);
+					if (addToHistory) {
+						editor.addToHistory = (text) => {
+							for (const match of text.matchAll(FIGURE_LABEL)) {
+								const path = paths[Number(match[1]) - 1];
+								if (path !== undefined) save(path);
+							}
+							addToHistory(text);
+						};
+					}
+					const setText = editor.setText.bind(editor);
+					let submitWired = false;
+					editor.setText = (text) => {
+						preview?.dismiss();
+						// Pi installs onSubmit before handing the editor its draft.
+						// Commands bypass input hooks, so restore bare paths there.
+						const submit = editor.onSubmit?.bind(editor);
+						if (!submitWired && submit) {
+							editor.onSubmit = (value) => {
+								if (isCommandDraft(value)) {
+									submit(expandFigures(value, (path) => path));
+									return;
+								}
+								for (const match of value.matchAll(FIGURE_LABEL)) {
+									const path = paths[Number(match[1]) - 1];
+									if (path !== undefined) save(path);
+								}
+								submit(value);
+							};
+							submitWired = true;
+						}
+						if (isCommandDraft(text)) {
+							setText(text);
+						} else {
+							if (text !== "") pruneDraft(text);
+							setText(shortenDraft(text));
+						}
+					};
+					return editor;
+				});
+			}, 0);
 		});
 		pi.on("message_start", (event, ctx) => {
 			if (ctx.mode === "tui" && event.message.role === "user") {
-				rememberMessage(event.message.content, (path) => save(path) ?? remember(path));
+				rememberMessage(event.message.content, (path) => save(path));
 			}
 		});
 		pi.registerMarkdownTransformer((markdown, { messageType }) => {
@@ -660,7 +1018,12 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("input", async (event, ctx) => {
 		if (event.source === "extension") return;
-		const text = event.source === "interactive" ? expandFigures(event.text, (path) => `[image: ${path}]`) : event.text;
+		const text = event.source === "interactive"
+			? expandFigures(event.text, (path) => {
+				save(path);
+				return `[image: ${path}]`;
+			})
+			: event.text;
 		const expanded = text === event.text ? undefined : { action: "transform" as const, text };
 		const m = ctx.model;
 		if (!m || !Array.isArray(m.input) || !m.input.includes("image")) return expanded;
