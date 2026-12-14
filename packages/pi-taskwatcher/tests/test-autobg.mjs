@@ -1,11 +1,4 @@
-// test-autobg.mjs — autobg module: bash auto-detach + generic stall watch
-//
-// Real child processes (sleep/echo); no fake timers.
-// (stall floor 30 s, abort floor 60 s — parallel windows keep it bounded):
-//   A 125 s  approval wait, then stall notice + first auto-abort (hung_tool)
-//   B 62 s  cap enforcement (hung_tool again) ∥ never-abort whitelist
-//   C 41 s  update re-arm ∥ skip list
-//   + demote floor 10 s, sync abort, shutdown, zombie guard
+// Test bash handoff, tool silence and shutdown with real processes and timers.
 import { mkdirSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { ok as rawOk } from "node:assert/strict";
@@ -23,7 +16,7 @@ process.env.PI_AUTOBG_TICK_MS = "1000";
 process.env.PI_AUTOBG_MAX_AUTO_ABORTS = "1"; // cap exercised in one extra window
 process.env.PI_AUTOBG_NEVER_ABORT = "never_tool";
 process.env.PI_AUTOBG_BG_STUCK_S = "60";
-process.env.PI_AUTOBG_WAKE_BATCH_MS = "100"; // window at its floor: §2 checks the wake 1.5 s after exit
+process.env.PI_AUTOBG_WAKE_BATCH_MS = "100"; // Flush soon after the command exits.
 
 const mod = await import("../autobg.ts");
 const sent = [];
@@ -86,8 +79,7 @@ ok(await listing() === "No backgrounded commands running.", "empty /autobg list"
 	ok(wake[0].includes("exit 0"), "wake carries exit code");
 	ok(wake[0].includes("post"), "wake carries output tail");
 	{
-		// queue delay is unbounded; every wake must carry a parseable build-time
-		// stamp with an explicit timezone so the agent can judge its age
+		// Check when the notice was built, including the time zone.
 		const m = /\(sent (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2})\)/.exec(wake[0]);
 		ok(!!m && Math.abs(Date.now() - Date.parse(m[1])) < 120_000, "wake carries sent-stamp with explicit timezone");
 	}
@@ -134,7 +126,7 @@ ok(sent.some(([m]) => m.includes("judged hung") && m.includes("auto-aborted")), 
 await handlers.tool_execution_end({ toolCallId: "w1" }, uiCtx);
 ok(!sent.some(([m]) => m.includes("despite an earlier stall")), "A: aborted settle sends no retrospective (abort notice covers it)");
 
-// ── window B: cap reached (2nd hang, MAX=1 → notify only) ∥ never-abort ──
+// B. Check the abort cap and a tool exempt from automatic aborts.
 sent.length = 0;
 notes.length = 0;
 const abortsBeforeB = aborts;
@@ -166,7 +158,7 @@ ok(!notes.some(([m]) => m.includes("read")), "C: builtin read is on the skip lis
 await handlers.tool_execution_end({ toolCallId: "w5" }, uiCtx);
 await handlers.tool_execution_end({ toolCallId: "r1" }, uiCtx);
 
-// ── window E: deferred retrospective — outcome-specific, budget-aware ──
+// E. Only a successful call gets a follow-up after a stall warning.
 sent.length = 0;
 notes.length = 0;
 await handlers.tool_execution_start({ toolCallId: "e1", toolName: "slow_tool", args: {} }, uiCtx);
@@ -189,16 +181,14 @@ ok(retros === 1, `E: failed settle sends no retrospective (result already in con
 	const r = await run({ command: "sleep 200" });
 	ok(r.content[0].text.includes("[autobg]"), "D: demoted at 10 s");
 	ok(r.content[0].text.includes("sanity-check now"), "D: sanity-check line present");
-	await sleep(70000); // demote at 10s + stuck threshold 60s
+	await sleep(70000); // Give the log check time to detect 60 seconds of silence.
 	const stuck = sent.find(([m]) => m.includes("no log output for"));
 	ok(stuck, "D: stuck check-up wake sent to model");
 	ok(stuck[0].includes("sleep 200"), "D: wake carries the command");
 	ok(notes.some(([m, k]) => k === "warning" && m.includes("still running")), "D: user notified too");
 	ok(sent.filter(([m]) => m.includes("no log output for")).length === 1, "D: exactly one notice per silent period");
-	// clean up: kill the detached sleeper so later windows start clean.
-	// NOTE: parse the pid from the demote notice — pgrep -f would self-match
-	// the hosting bash (pi runs `bash -c '<full command>'`, whose cmdline
-	// contains this very "sleep 200" literal) and SIGKILL the whole test tree.
+	// Stop only the process group named in the handoff notice.
+	// Matching command text could also select the shell running this test.
 	const pidm = r.content[0].text.match(/pid (\d+)/);
 	try {
 		if (pidm) process.kill(-Number(pidm[1]), "SIGKILL");
@@ -208,7 +198,7 @@ ok(retros === 1, `E: failed settle sends no retrospective (result already in con
 	ok(obit && obit[0].includes("exit 137"), "D: signal-killed bg task reports exit 137, not null");
 }
 
-// ── artifact cleanup sweep (pure function, retention by env defaults) ───
+// Check which old status files and logs the cleanup pass deletes.
 {
 	const { scanBgArtifacts } = await import("../autobg.ts");
 	const { writeFileSync, utimesSync, existsSync } = await import("node:fs");
@@ -230,7 +220,7 @@ ok(retros === 1, `E: failed settle sends no retrospective (result already in con
 	ok(existsSync(`${DIR}/bg/fresh.log`), "cleanup: fresh log kept");
 }
 
-// ── session shutdown: no more wakes ─────────────────────────────────────
+// A task that finishes after shutdown must not send a completion notice.
 {
 	sent.length = 0;
 	await handlers.session_shutdown?.();
@@ -240,12 +230,12 @@ ok(retros === 1, `E: failed settle sends no retrospective (result already in con
 	ok(!sent.some(([m]) => m.includes("Background command finished")), "no wake after session shutdown");
 }
 
-// ── zombie guard: detached children and unref()ed timers never pin loop ─
-const p = run({ command: "sleep 11" }); // demotes; child outlives the test
+// Leave the last command unawaited. The process should exit after the shell finishes.
+const p = run({ command: "sleep 11" });
 await sleep(12000);
 ok(existsSync(`${DIR}/bg`), "bg log dir exists");
 void p;
 
 console.log(`${passed} passed, 0 failed`);
 rmSync(DIR, { recursive: true, force: true });
-// If the process exits after this print, the zombie guard holds.
+// A leaked timer that keeps the process alive would hang the test here.

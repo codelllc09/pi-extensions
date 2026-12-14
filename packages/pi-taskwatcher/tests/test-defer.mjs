@@ -1,21 +1,6 @@
 #!/usr/bin/env node
-/**
- * test-defer.mjs — defer-mode (PI_AUTOBG_BASH=off) tests. Design: docs/defer-mode.md.
- *
- * Cases (each in a spawned child so module-level env state stays isolated):
- *   off        — §1 skipped (no bash registration), notice exactly once
- *   argv-flag  — pi --gondolin implies defer: same §1 skip, notice credits the flag
- *   unset      — default behavior unchanged (bash registered, no notices)
- *   garbage    — invalid value → takeover kept + envIssues announcement
- *   slow-off   — end-to-end: adopted bash gets the stall note at STALL_S (30 s)
- *   slow-unset — differential control: same event, no stall note ever
- *
- * The slow pair runs in parallel (~35 s wall) and is the real proof that
- * §2 adopts bash (SKIP_WATCH.delete) — unref timers are invisible to
- * process._getActiveHandles(), so no cheap handle-count proxy exists.
- *
- * Run: node tests/test-defer.mjs
- */
+// Load each configuration in a separate child process.
+// Compare silent bash calls with and without the plugin's bash override.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,7 +44,7 @@ if (process.argv[2] === "--child") {
 
 	const theCase = process.argv[3];
 
-	// session_start first (mirrors real order; cleanup timers join the baseline)
+	// Start the session before checking startup messages.
 	await handlers.session_start({}, uiCtx);
 	const bashRegistered = hasBash();
 
@@ -81,8 +66,7 @@ if (process.argv[2] === "--child") {
 			await handlers.session_start({}, uiCtx); // re-entry
 			ok(noticeCount(deferNeedle) === 1, `${theCase}: defer notice still exactly once after re-entry`);
 			ok(noticeCount("ignored invalid env") === 0, `${theCase}: no invalid-env notice`);
-			// §2 smoke: event kinds the adoption path must tolerate (real proof
-			// is the slow pair — unref timers defeat cheap handle counting)
+			// Check event handling here. The timed cases below check the stall warning.
 			let threw = false;
 			try {
 				await handlers.tool_execution_start({ toolName: "bash", toolCallId: "t1" }, uiCtx);

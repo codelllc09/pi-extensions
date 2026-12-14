@@ -12,8 +12,9 @@
 
 ## 约定
 
-`~/.pi/agent/status/<id>.json`，每 5 秒轮询。建议原子写（临时文件 + rename）；
-半截 JSON 会被容错跳过。
+pi 默认每 5 秒读取一次 `~/.pi/agent/status/<id>.json`。建议先写临时文件再重命名。
+默认隔离模式下，新文件若没有 `owner`，需在发起任务的会话中用
+`/task-status claim <id>` 认领，底栏才会显示。
 
 ```json
 {"id":"asr","label":"Transcribe","done":16,"total":153,"note":"3.4h left","updated":1761234567}
@@ -26,13 +27,14 @@ echo '{"id":"x","label":"L","done":1,"total":10,"updated":'$(date +%s)'}' \
 
 ## CLI
 
-`scripts/task_status.py` 封装以上约定：
+以下示例在插件目录下运行，需已设置 `PI_SESSION_ID`。创建任务时传入会话 ID。
+后续 CLI 更新保留归属。使用 `sync` 前，先为任务设置归属。
 
 ```bash
-task_status.py bump --id asr --label Transcribe --total 153   # 每单元 +1
-task_status.py set  --id asr --done 16 --total 153 --note "剩3.4h"
-task_status.py sync --id asr --total 153 --done-file out/_done.json
-task_status.py done --id asr      # 还有：rm / ls
+python3 scripts/task_status.py bump --id asr --label Transcribe --total 153 --owner "$PI_SESSION_ID"
+python3 scripts/task_status.py set  --id asr --done 16 --total 153 --note "剩3.4h"
+python3 scripts/task_status.py sync --id asr --total 153 --done-file out/_done.json
+python3 scripts/task_status.py done --id asr
 ```
 
 ID 须匹配 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`。`bump --by 0` 保持计数不变。
@@ -44,139 +46,100 @@ CLI 通过状态目录下的 `.task_status.lock` 串行写入。插件和直接�
 
 ## 规则
 
-`✓` 完成 · `◆` 进行中 · 180 秒无更新标 `stale` · 30 分钟无更新隐藏 · 最多
-3 个任务（新的在前）。`/task-status` 列全部（含隐藏与问题文件）；
-`/task-status clear` 清空。
+底栏默认显示最近更新的 3 个任务。打勾表示已完成。未完成任务 180 秒无更新时标记
+`stale`，任务 30 分钟无更新后隐藏。`/task-status` 列出扫描范围内的任务（含隐藏项）
+和问题文件。`/task-status clear` 会删除状态目录中所有会话的 JSON 文件。
 
 ## Agent 工具
 
-扩展注册了 `task_progress` 工具（set/bump/done/remove），agent 可以自己
-创建并驱动任务。`set` 的返回里嵌入脚本侧接线指南；系统提示还会加一条
-准则，让 agent 在启动长任务前主动调用它——不需要你提醒。
+agent 可通过 `task_progress` 创建、递增、完成、删除、认领或释放任务。
+`set` 的返回结果包含在脚本中更新进度的示例。
 
 ## 对话隔离
 
-状态目录机器级全局，但任务归属创建它的对话：工具写入打上
-`owner=<sessionId>`（只在创建路径盖章——绝不隐式收养），footer 与
-看门狗**只看本对话的任务**。未标记文件（旧代码写的）这里不显示、
-不唤醒，但绝不静默：**活着的**首次出现公告一次并附认领方法
-（`/task-status claim <id>` 或 `task_progress {action:"claim"}`）；
-已结束或早已过期的“幽灵”不公告，只在 `/task-status` 列为
-`[ownerless]`（清理：`task_progress {action:"remove"}`）。
-`PI_TASK_SHOW_OWNERLESS=1` 恢复旧行为；`PI_TASK_ISOLATION=0` 彻底关闭
-隔离。脚本侧用 `--owner`（CLI）或 JSON 的 `owner` 字段保持归属。
+能获取会话 ID 时，底栏和看门狗默认只看本会话的任务。`set` 创建或替换任务时写入
+当前会话 ID，`bump` 仅在新建任务时写入。直接更新 JSON 时需保留 `owner`。
+
+活跃的无主任务会触发认领提示，已完成或已过期的任务只列在 `/task-status` 中。
+可用 `/task-status claim <id>` 或 `task_progress` 的 `claim` 操作认领自己的任务。
+`PI_TASK_SHOW_OWNERLESS=1` 会纳入无主任务，并在提醒前尝试认领。
+`PI_TASK_ISOLATION=0` 关闭归属过滤。
 
 ## 看门狗
 
-可见任务超过 `PI_TASK_WAKE_MIN` 分钟（默认 5）无更新，会被唤醒**一次**（每个
-进度级别仅一次）：扩展向会话注入唤醒消息（`followUp`，排队等待、绝不打断
-正在跑的轮次），告诉 agent 什么任务卡住了、怎么处理。有真进展后重新武装。
-卡住的任务自己会浮出水面。
+看门狗检查带有 `updated` 时间戳的未完成任务，包括底栏已隐藏的任务。
+连续 `PI_TASK_WAKE_MIN` 分钟（默认 5 分钟）无更新时，发送一次 `followUp` 提醒。
+时间戳变化后才会再次提醒。`kind:"bg"` 任务由 autobg 单独检查。
 
 每条排队通知（stale 唤醒、wake、autobg）都携带构建时刻的时间戳
 （本地时钟 + 显式 UTC 偏移）：排队消息可能延迟很久才送达，时间戳
 让 agent 能判断消息里“N 分钟无进展”这类数字到底有多旧。
 
-排队通知的投递方式由 Pi 的 `followUpMode` 控制，默认 `"one-at-a-time"`
-逐条投递：三个任务完成就是三次独立唤醒、各自触发一轮响应。若想合并
-投递，在 `~/.pi/agent/settings.json` 里设置 `"followUpMode": "all"`——
-它是 `steeringMode` 的姊妹设置：后者只管插话（steer），管不到这些
-followUp 消息。
+Pi 用 `followUpMode` 控制排队的 followUp 消息，默认 `"one-at-a-time"` 逐条投递。
+在 `~/.pi/agent/settings.json` 中设置 `"followUpMode": "all"` 可一起投递。
+`steeringMode` 控制 steer 消息。
 
-agent 空闲时没有队列可合并，所以 autobg 自己再合一步：followUp 通知
-先压 `PI_AUTOBG_WAKE_BATCH_MS`（默认 2 秒），窗口内陆续到达的几条作为
-一条消息发出——一次模型调用，而不是每条一轮。每条仍带各自的构建
-时间戳；某个 turn 结束时若有用户消息在排队，待发的也会立即送出，与它们
-同车而不必自己多占一轮；会话关闭时同样立即送出；steer 提醒从不等待。
+autobg 在 `PI_AUTOBG_WAKE_BATCH_MS` 窗口内合并 followUp 通知（默认 2 秒）。
+加入下一条会超过 12000 字符时，先发出已有通知。会话关闭或轮次结束时有消息
+排队，也会立即发出已有通知。steer 消息直接发送。
 
-自 v0.4.0 起唤醒集是**全部本会话任务**，不再只是渲染集中的：
-`PI_TASK_HIDE_MIN` 只淡出 chip，绝不把任务移出唤醒候选——挂了 35 分钟的
-任务和挂了 6 分钟的一样会被提醒（旧行为：挂得越久越没人提醒）。
-`kind:"bg"` 任务跳过 stale 唤醒：autobg 自带完成唤醒。脚本若直写状态
-文件，必须读-改-写（`jq` 或 CLI 的 `--owner`）：部分覆盖式直写会静默
-丢 `owner`，任务随即从本会话的看门狗里消失。
+## Autobg
 
-## Autobg（v0.4.0）— 长跑工具调用不再卡死 agent
+bash 命令先在前台运行，达到 `PI_AUTOBG_DEMOTE_MS`（默认 120 秒）或更短的显式
+超时时间后转入后台。前台可按 Esc 中止。转入后台后的输出写入
+`~/.pi/agent/bg/<id>.log`。命令结束时，原会话若仍打开，会收到退出码、用时和日志
+末尾内容。即使会话已关闭，仍会写入最终状态。
 
-**bash 自动降级。** 命令照常同步执行；超过 `PI_AUTOBG_DEMOTE_MS`（默认
-120 秒）**进程不杀**，输出转写 `~/.pi/agent/bg/<id>.log`，工具立即返回
-说明，模型拿回控制权；结束时 `followUp` 消息唤醒模型（exit code + 用时 +
-日志尾部），footer 同步显示 `kind:"bg"` 状态 chip。同步期 Esc 照杀进程树；
-降级后任务独立。
+会话期间，autobg 检查日志大小。连续 `PI_AUTOBG_BG_STUCK_S`（默认 30 分钟）
+没有变化时提醒一次。文件大小变化后可再次提醒。
 
-降级通知会让模型做一次性质核查（它最清楚这条命令本该早就跑完），另有
-**卡死观察**守着降级任务：仍在跑且日志 `PI_AUTOBG_BG_STUCK_S`（默认
-30 分钟）无增长 → 每个静默期一次检查唤醒（预期的安静长跑被告知忽略；
-真卡死的拿到 pid 可杀）。
+**工具静默。** 受监视的工具每次报告进度都会重新计时。静默达到
+`PI_AUTOBG_STALL_S`（默认 180 秒）时，autobg 提醒用户并发送 steer 消息。
+达到 `PI_AUTOBG_ABORT_S`（默认 600 秒）时，请求 pi 中止本轮运行。
+`PI_AUTOBG_NEVER_ABORT` 指定免于自动中止的工具。每种工具分别限制静默提醒次数
+（`PI_AUTOBG_MAX_STALL_NOTES`，默认 2）和尝试中止次数（`PI_AUTOBG_MAX_AUTO_ABORTS`，默认 2）。
 
-**通用静默观察（MCP 工具、其他扩展）。** 只有 bash 有执行层接缝，其他工具
-挂死只能"检测+解脱"：静默 `PI_AUTOBG_STALL_S`（180 秒）→ 提示用户，并向模型
-发 **steer** 插队提示——busy 的 agent 困在连环工具调用里时 followUp 要到
-它彻底停下才投递，而 steer 在下一决策点之前送达；静默
-`PI_AUTOBG_ABORT_S`（600 秒）→ 中止 run（被挂死工具阻塞的模型唯一的解脱
-通道）并附说明让模型换法重试。静默提示按工具限预算
-（`PI_AUTOBG_MAX_STALL_NOTES`，默认 2）：单次调用本就要几分钟的工具（如
-单次长 VLM 请求）否则每次调用都会被重复教育——第二条提示附静默预告，
-之后不再提示，自动中止保险丝始终在。静默过的调用结束时只有一种结局
-追加消息：正常完成发一条简短"建议分步/后台化"回顾（followUp）；中止
-有自己的说明，失败的结果本身就在上下文里。每工具自动中止上限（默认
-2 次）防重试死循环；`PI_AUTOBG_NEVER_ABORT` 白名单豁免合法慢工具。未显式配
-timeout 的 MCP server 启动时提示（info 级）：这类 server 走 pi 的 60 秒默认
-值，合法慢调用可能在完成前被中断；在注册处（扩展配置或 `mcp.json` 条目）配上
-timeout 可让它跑完。
+会话启动或 MCP 注册表变化时，autobg 检查服务配置。对未显式指定 `config.timeout`
+的服务，每个插件实例按服务名提示一次。Pi 1.10.0 的默认值为 60 秒。
 
 宿主支持 `ui_prompt_start` 和 `ui_prompt_end` 时，`ctx.ui` 弹窗会暂停所有受监视工具的
 停滞提醒和自动中止，关闭后重新计算静默时间。后台 bash 检查和 MCP 超时不受影响。
 
-**让位模式（`PI_AUTOBG_BASH=off` 或 `pi --gondolin`）。** 沙箱类扩展（如 gondolin）同样以同名
-注册接管 bash 时，二者无法共存（pi 对同名工具冲突直接拒启）。设为 `off`
-或以 `pi --gondolin` 启动（gondolin-launcher 扩展，argv 信号隐含让位）时
-§1 整体跳过（bash 归沙箱或内建），§2 **收编** bash 进入静默看护
-（提醒 + steer + 自动中止——中止杀整个 run，连带沙箱内进程；无降级，
-见 docs/defer-mode.md），§3 不变；会话启动公告一次。任意其他值视为无效：
-接管照旧并进 env 报告。
+**让位模式。** 设置 `PI_AUTOBG_BASH=off` 或使用 `pi --gondolin` 时，bash 由 pi
+或其他扩展执行。autobg 仍检查静默情况，不接管命令转后台。MCP 超时提示照常。
 
-## Wake（v0.5.0）— 一次性闹钟，由你设定
+## Wake
 
-看门狗家族都在**条件**触发（任务停滞、工具挂死、后台命令退出），`/wake`
-补上缺的那根轴：**时间**，由用户指定。一次性设计——没有循环税；"这次唤醒值
-不值这些 token"的判断权留给设闹钟的人。
+用 `/wake` 在当前会话中设置一次性提醒。
 
 ```text
-/wake 30m 检查构建结果        # 相对时间:30s|30m|2h
-/wake 14:00 看看测试跑完没有  # 绝对 HH:MM;已过则明天
+/wake 30m 检查构建结果        # 按秒、分钟或小时指定延迟
+/wake 14:00 看看测试跑完没有  # 本地时间
 /wake list                    # 查看待触发列表
 /wake cancel w1               # 取消
 ```
 
-`/wake` 是 v0.5.1 起的名称——动词不带介词，两种时间格式都读得通
-（"at" 只匹配绝对时刻形式）。旧名 `/wake-at` 已直接移除：
-包没有需要兼容的外部用户。
-
-投递走与 stale 唤醒相同的 followUp 通道：空闲立即唤醒，忙时排队——绝不
-打断；消息自带"可能已过时"提示。落在 `PI_WAKE_MIN_S` 下限窗口内的绝对
-时刻顺延到明天（闹钟永远绕不过下限）。闹钟**会话内、纯内存**：随会话结束作废
-（会公告丢弃数，绝不静默），不落盘。跨会话调度是 cron 的活——写个状态
-文件，footer/看门狗自会接手。延迟下限 `PI_WAKE_MIN_S`（60 秒）、上限 24
-小时；每会话最多 `PI_WAKE_MAX`（5）个待触发闹钟。
+相对延迟最短为 `PI_WAKE_MIN_S`（默认 60 秒），最长为 24 小时。指定本地时刻时，
+若该时刻已过或距现在不超过最短延迟，则顺延至明天。提醒只保存在内存中，
+最多同时等待 `PI_WAKE_MAX` 个（默认 5 个）。会话结束时取消待触发的提醒并报告数量。
 
 ## 环境变量
 
 `PI_TASK_STATUS_DIR` · `PI_TASK_MAX` · `PI_TASK_REFRESH_MS`（下限 500ms）·
 `PI_TASK_HIDE_MIN` · `PI_TASK_STALE_SEC` · `PI_TASK_WAKE`（"0" 关闭看门狗）·
-`PI_TASK_WAKE_MIN` · `PI_TASK_MAX_FILE_KB` · `PI_TASK_MAX_FILES` · `PI_TASK_ISOLATION` · autobg: `PI_AUTOBG_DEMOTE_MS` · `PI_AUTOBG_STALL_S` · `PI_AUTOBG_ABORT_S`(0 关闭) · `PI_AUTOBG_MAX_AUTO_ABORTS` · `PI_AUTOBG_NEVER_ABORT`(逗号列表) · `PI_AUTOBG_MAX_STALL_NOTES`(每工具静默
-提示预算，默认 2) · `PI_AUTOBG_BG_STUCK_S`(0 关闭) · `PI_AUTOBG_WAKE_BATCH_MS`(followUp 合并窗口，下限 100 ms) · `PI_AUTOBG_BASH`("off" —
-让位模式：跳过 §1 的 bash 接管，§2 收编 bash 做静默看护；见
-docs/defer-mode.md) · `PI_AUTOBG_DIR` · wake: `PI_WAKE_MAX`(5) · `PI_WAKE_MIN_S`(60)
+`PI_TASK_WAKE_MIN` · `PI_TASK_MAX_FILE_KB` · `PI_TASK_MAX_FILES` · `PI_TASK_ISOLATION` ·
+autobg: `PI_AUTOBG_DEMOTE_MS` · `PI_AUTOBG_STALL_S` · `PI_AUTOBG_ABORT_S` ·
+`PI_AUTOBG_MAX_AUTO_ABORTS` · `PI_AUTOBG_NEVER_ABORT`（工具名用逗号分隔）·
+`PI_AUTOBG_MAX_STALL_NOTES` · `PI_AUTOBG_BG_STUCK_S` · `PI_AUTOBG_WAKE_BATCH_MS`（下限 100 ms）·
+`PI_AUTOBG_BASH` · `PI_AUTOBG_DIR` · wake: `PI_WAKE_MAX`（5）· `PI_WAKE_MIN_S`（60）
 
-所有值都经消毒：垃圾值/零/负数回退到默认值，并在会话启动时报告被忽略的值。
+`PI_AUTOBG_ABORT_S` 和 `PI_AUTOBG_BG_STUCK_S` 的下限都是 60 秒。
+设为 0 时，插件会在启动时提示，并分别恢复为 600 秒和 1800 秒。
 
 ## 保证
 
-- **绝不阻塞** —— 全部文件访问异步；状态目录慢/巨大也不会卡住 TUI 事件循环
-  （单文件大小上限 + 单轮文件数上限）。
-- **绝不自旋、绝不泄漏** —— 自重排 unref 定时器；连续失败退避到 30 秒；
-  泄漏的定时器永远不会拖住进程不退出。
+- 轮询异步读取状态文件，限制单文件大小和每轮读取数量。
+- 每次刷新结束后再安排下一次轮询。轮询定时器本身不会阻止进程退出。
 - **绝不静默失败** —— 问题文件（持续损坏、超大、格式错误）被计数、公告一次、
   并列在 `/task-status`；刷新失败与看门狗投递失败会公告；无效环境变量会报告；
   CLI 误用（如 bump 不存在的任务）非零退出并带错误信息。
@@ -190,8 +153,7 @@ pi install npm:pi-taskwatcher
 ## 测试
 
 ```bash
-npm test   # 199 项断言：工具往返、看门狗生命周期、防冻结、
-           # 环境消毒、僵尸进程防护、失败暴露、wake 闹钟
+npm test
 ```
 
 ## 许可证

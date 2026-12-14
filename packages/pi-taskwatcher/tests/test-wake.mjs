@@ -55,7 +55,7 @@ const NOW = new Date(2026, 0, 15, 10, 0, 0).getTime();
 	ok(!("error" in p) && p.atMs === NOW + 7200_000, "2h → +7200s");
 	p = parse("14:30", NOW, 60);
 	ok(!("error" in p) && new Date(p.atMs).getHours() === 14 && new Date(p.atMs).getMinutes() === 30, "14:30 today (future)");
-	p = parse("09:00", NOW, 60); // already past 10:00 → tomorrow
+	p = parse("09:00", NOW, 60); // 09:00 has already passed today.
 	ok(!("error" in p) && p.atMs > NOW + 20 * 3600_000, "09:00 past → tomorrow");
 	p = parse("10:00", NOW, 60); // inside the 60s floor window → tomorrow
 	ok(!("error" in p) && p.atMs > NOW, "10:00 now → tomorrow (never immediate)");
@@ -90,10 +90,7 @@ ok(sends[0]?.[1]?.deliverAs === "followUp", "delivered as followUp");
 ok(sends[0]?.[0]?.includes("hello world"), "message text carried");
 ok(sends[0]?.[0]?.includes("stale"), "stale-queue hint included");
 {
-	// queue delay is unbounded; the fire stamp must carry an explicit
-	// timezone and be parseable so the agent can judge the notice's age.
-	// Two numbers: the queue stamp (parseable, explicit timezone — the model
-	// diffs it against arrival time to gauge staleness) and a compound wait.
+	// Check the queue timestamp and elapsed time since the alarm was set.
 	const m = /queued at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}), \d+[smh][\dms]* after it was set\./.exec(sends[0]?.[0] ?? "");
 	ok(!!m, "fire message: queue stamp + compound wait, nothing else");
 	ok(!!m && Math.abs(Date.now() - Date.parse(m[1])) < 120_000, "queue stamp parses and is near-now (explicit timezone)");

@@ -1,6 +1,4 @@
-/** 模块纪律规则 — pi-taskwatcher 强制层
- * 运行：npm run check:arch（手动；pre-commit 只跑隐私门禁）
- * 规则含义见根 AGENTS.md「共享规则」 */
+// Run npm run check:arch to check the three extension entry points.
 const ENTRIES = '(^|/)(taskwatcher|autobg|wake)\\.ts$';
 module.exports = {
 	forbidden: [

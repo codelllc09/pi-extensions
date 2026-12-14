@@ -1,9 +1,6 @@
 #!/usr/bin/env node
-/**
- * test-hardening.cjs — anti-freeze & no-silent-failure tests.
- * Each case spawns a child process (env is read at module load), drives the
- * extension through a mock, and asserts on observable behavior.
- */
+// Run the extension in child processes so each case loads its own settings.
+// The tests recreate the scratch directory before each case.
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 
@@ -16,7 +13,7 @@ function scratch() {
 	mkdirSync(DIR, { recursive: true });
 }
 
-/** Run a child script with env; collect stdout JSON the script prints. */
+// Capture the child process output, exit status and signal.
 function runChild(body, env = {}, timeoutMs = 15000) {
 	return new Promise((resolve) => {
 		const child = spawn(process.execPath, ["--input-type=module", "-e", body], {

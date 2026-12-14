@@ -1,15 +1,6 @@
 #!/usr/bin/env node
-/**
- * test-e2e.mjs — end-to-end acceptance battery.
- *
- * Replicates the manual live acceptance flow against the real extension
- * module + real files, with only the Pi host mocked (ui + sendUserMessage):
- *   1. chip rendering content (via setStatus capture): ◆/✓/· stale/hidden
- *   2. mixed-writer interop: external process writes JSON → poll loop renders it
- *   3. educator text: resolved CLI path + JSON recipe in the set result
- *   4. /task-status command: listing incl. problem files, and clear
- *   5. CLI roundtrip: set/bump/done/sync/ls/rm in a scratch dir
- */
+// Exercise the footer, reminders, status commands and CLI with a mock pi host
+// and real files in a temporary directory.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -62,7 +53,7 @@ await call({ action: "bump", id: "e2e", n: 2 });
 ok(lastLine().includes("E2E 2/5 40%"), `bump re-renders: "${lastLine()}"`);
 
 console.log("2. mixed-writer interop: external process → poll loop renders");
-// simulate the batch script writing JSON directly (the documented shell recipe)
+// Simulate a script updating the status file directly.
 writeFileSync(`${DIR}/e2e.json`, `{"id":"e2e","label":"E2E","done":4,"total":5,"updated":${Math.floor(Date.now() / 1000)}}`);
 statusLines.length = 0;
 await sleep(1200); // poll tick must pick up the external write on its own
@@ -84,10 +75,7 @@ writeFileSync(`${DIR}/hidden1.json`, JSON.stringify({ id: "hidden1", label: "H1"
 await call({ action: "remove", id: "edu" }); // trigger a refresh via tool
 ok(lastLine().includes("S1 1/9") && lastLine().includes("stale"), `stale marker shown: "${lastLine()}"`);
 ok(!lastLine().includes("H1"), "hidden task not rendered");
-// watchdog: S1 and H1 both qualify under v0.4.0 semantics — waking is
-// decoupled from rendering: HIDE_AFTER_S fades the chip but a hung task
-// stays a nudge candidate (the longer it hung, the louder it must get).
-// e2e is not yet stale. (v0.4.0: hidden-but-own stale tasks ARE nudged.)
+// S1 and H1 both qualify for reminders, even though the footer hides H1.
 await sleep(700);
 ok(sent.some(([m]) => m.includes('"S1" 1/9')), "watchdog nudged the visible stale task");
 ok(sent.some(([m]) => m.includes('"H1" 1/9')), "hidden stale task still nudged (wake ≠ render)");

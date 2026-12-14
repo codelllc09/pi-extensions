@@ -1,6 +1,4 @@
-// test-stuck-enolog.mjs — stuck watch must survive a missing log (ENOENT → size 0)
-// A bg task whose log creation failed is exactly the one that needs watching;
-// before the fix, every stat() throw silently killed the watch for that task.
+// A missing log counts as silence. The task should still trigger a warning.
 import { mkdirSync, rmSync, existsSync } from "node:fs";
 import { ok } from "node:assert/strict";
 
@@ -28,8 +26,7 @@ const uiCtx = { ui: { notify: () => {} }, sessionManager: { getSessionId: () => 
 const r = await bashTool.execute("t", { command: "sleep 90" }, undefined, undefined);
 ok(r.content[0].text.includes("[autobg]"), "demoted at 10 s");
 
-// simulate log-creation failure: the file vanishes → every stat() is ENOENT
-// createWriteStream opens asynchronously after demotion. Wait for this task’s log.
+// Wait for the log to open before removing it to simulate a missing file.
 const id = /task id: (\S+)/.exec(r.content[0].text)?.[1];
 ok(id, "demote notice names the task");
 const log = `${DIR}/bg/${id}.log`;

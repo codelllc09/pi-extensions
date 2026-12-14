@@ -1,112 +1,6 @@
-/**
- * taskwatcher.ts — generic background-task progress chips for Pi's footer
- *
- * ─────────────────────────────────────────────────────────────
- * 1. Data convention (any process can report; no pi-side wiring)
- *
- *    ~/.pi/agent/status/<id>.json
- *    {
- *      "id":      "asr-batch",        // unique id (= filename, overwrites)
- *      "label":   "Transcribe batch", // footer display name (≤10 chars advised)
- *      "done":    16,                 // completed units
- *      "total":   153,                // total units
- *      "note":    "RTF 0.06 · 3.4h left",  // optional suffix (≤24 chars advised)
- *      "updated": 1761234567          // unix seconds; missing = never expires
- *    }
- *
- *    Writers (any of these):
- *      python: json.dump({...}, open(path, "w"))
- *      shell:  echo '{"id":"x","label":"L","done":1,"total":10,"updated":'$(date +%s)'}' > path
- *    Atomic writes recommended (tmp + rename); transient half-written JSON is
- *    tolerated for a few ticks, then surfaced (see §7).
- *    A companion CLI ships in scripts/task_status.py (set/bump/done/sync/rm/ls).
- *
- * ─────────────────────────────────────────────────────────────
- * 2. Rendering rules
- *
- *    ✓  green   done >= total
- *    ◆  accent  in progress
- *    ·  yellow  "stale": no update for STALE_AFTER_S seconds and not done
- *    auto-hide: no update for HIDE_AFTER_S seconds (default 30 min)
- *    at most MAX_TASKS chips, newest first
- *
- * ─────────────────────────────────────────────────────────────
- * 3. Command
- *
- *    /task-status           refresh + list all tasks (incl. hidden) + problem files
- *    /task-status clear     delete every status file
- *
- * ─────────────────────────────────────────────────────────────
- * 4. Environment overrides (all sanitized: garbage/0/negative fall back to
- *    the default, and the ignored value is reported once at session start —
- *    a bad PI_TASK_REFRESH_MS can never spin the loop at 0 ms)
- *
- *    PI_TASK_STATUS_DIR     status dir (default ~/.pi/agent/status)
- *    PI_TASK_MAX            max chips shown (default 3, min 1, max 20)
- *    PI_TASK_REFRESH_MS     poll interval ms (default 5000, min 500, max 600000)
- *    PI_TASK_HIDE_MIN       hide threshold minutes (default 30)
- *    PI_TASK_STALE_SEC      stale threshold seconds (default 180)
- *    PI_TASK_WAKE           "0" disables the watchdog (default on)
- *    PI_TASK_WAKE_MIN       nudge threshold minutes (default 5)
- *    PI_TASK_MAX_FILE_KB    per-file size cap before flagging (default 64)
- *    PI_TASK_MAX_FILES      max status files read per tick (default 200)
- *
- * ─────────────────────────────────────────────────────────────
- * 5. Agent tool `task_progress` (set | bump | done | remove)
- *
- *    Registered via registerTool so the agent can drive the same status
- *    files without knowing the CLI path. The "set" result embeds the wiring
- *    recipe (script-side bump / direct JSON writes) — point-of-use
- *    education, not just a confirmation. promptGuidelines adds one bullet
- *    to the system prompt so batch tasks surface the tool unprompted.
- *
- * ─────────────────────────────────────────────────────────────
- * 6. Stale wakeup — the watchdog half of the loop
- *
- *    A visible task with no update for PI_TASK_WAKE_MIN minutes (default 5)
- *    and not done gets ONE nudge per update-level: pi.sendUserMessage(...,
- *    {deliverAs:"followUp"}) wakes the idle agent (or queues behind a busy
- *    run — never interrupts) with the stalled facts + remediation hints.
- *    Progress on the task re-arms the nudge. This turns "check on stuck
- *    jobs" from model habit into extension behavior.
- *
- * ─────────────────────────────────────────────────────────────
- * 7. Conversation isolation (multi-session safety)
- *
- *    STATUS_DIR is machine-global, but tasks belong to the conversation
- *    that created them. The extension stamps owner=<sessionId> on every
- *    tool write (and the educator recipe teaches scripts to preserve it).
- *    STRICT isolation: the footer and watchdog consider only tasks owned
- *    by THIS conversation. Ownerless files (legacy writers, manual echoes)
- *    are ignored unless claimed (/task-status claim <id> — never adopted
- *    implicitly) or opted in globally with
- *    PI_TASK_SHOW_OWNERLESS=1 (legacy display + claim-then-nudge).
- *    Never silent, but only for the living: each LIVE ownerless task (not
- *    done, inside the render window) is announced once per session with the
- *    claim recipe. Finished or aged-out ownerless files are ghosts — there
- *    is nothing left to claim or watch — so they are NOT announced (a done
- *    file is never auto-deleted, and per-session memory would otherwise
- *    re-warn in every future conversation, forever); /task-status still
- *    lists them as [ownerless].
- *    /task-status still lists everything, marking foreign rows [other] and
- *    unowned rows [ownerless]. PI_TASK_ISOLATION=0 disables isolation
- *    entirely (also off when no session id is available, e.g. harnesses).
- *
- * ─────────────────────────────────────────────────────────────
- * 8. Hardening: never block, never spin, never fail silently
- *
- *    - All filesystem access is async (fs/promises): the TUI event loop is
- *      never blocked by a slow or networked STATUS_DIR.
- *    - The poll loop is a self-rescheduling setTimeout (never overlapping),
- *      timer.unref()'d (a leaked timer can never keep the process alive),
- *      and re-armed defensively on repeated session_start.
- *    - Per-file size cap and per-tick file-count cap bound worst-case work.
- *    - Repeated refresh failures back off to 30 s and notify the user on
- *      every 3rd consecutive failure.
- *    - Problem files (persistently unparseable, oversized, wrong schema)
- *      are counted per tick, listed by /task-status, and announced once.
- *    - Watchdog delivery failures are announced, not swallowed.
- */
+// pi calls the default export below to register the command, tool and session events.
+// Refresh reads the status files and shows recent tasks in the footer.
+// The watchdog also checks hidden tasks, but autobg handles its own reminders.
 
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
@@ -115,7 +9,7 @@ import * as path from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-// ── Config: sanitized env — garbage/0/negative would spin or kill semantics ──
+// Numeric settings below the minimum use the default. Larger values stop at the maximum.
 const envIssues: string[] = [];
 
 function envNum(name: string, def: number, min: number, max: number): number {
@@ -155,7 +49,7 @@ const WAKE_AFTER_S = envNum("PI_TASK_WAKE_MIN", 5, 1, 1440) * 60;
 const MAX_FILE_BYTES = envNum("PI_TASK_MAX_FILE_KB", 64, 1, 4096) * 1024;
 const MAX_FILES = envNum("PI_TASK_MAX_FILES", 200, 1, 10_000);
 
-const BAD_AFTER_TICKS = 5; // consecutive problem ticks before a file is announced
+const BAD_AFTER_TICKS = 5; // failed reads before a warning
 const FAIL_NOTIFY_EVERY = 3; // notify on every Nth consecutive refresh failure
 const BACKOFF_MS = 30_000; // refresh cadence while repeatedly failing
 const MAX_NUDGES_PER_TICK = 1; // watchdog flood control
@@ -168,13 +62,11 @@ type Task = {
 	total?: number;
 	note?: string;
 	updated?: number;
-	/** Owning conversation id (conversation isolation, §7); absent = ownerless */
+	/** Session ID of the owner, if known. */
 	owner?: string;
-	/** Producer module; "bg" = autobg-managed bash task: it has its own
-	 *  completion wake, so the stale-nudge skips it (§6). Unknown kinds are
-	 *  treated like plain tasks — the convention is additive. */
+	/** Skip stale reminders for "bg" tasks. autobg watches their logs. */
 	kind?: string;
-	/** Optional unit ("lec", "posts", "MB"); only shown by /task-status listing */
+	/** Optional unit displayed in the task listing. */
 	unit?: string;
 };
 
@@ -184,7 +76,7 @@ function nowSec(): number {
 	return Math.floor(Date.now() / 1000);
 }
 
-/** Completion percent (0-100; 0 when total = 0). */
+// Treat an unknown or nonpositive total as zero progress.
 function pctOf(t: Task): number {
 	const total = t.total ?? 0;
 	if (total <= 0) return 0;
@@ -201,10 +93,7 @@ function isStale(t: Task): boolean {
 	return nowSec() - t.updated > STALE_AFTER_S;
 }
 
-/** Local wall clock with explicit UTC offset (ISO 8601), e.g. 2026-02-10T14:30:05+08:00.
- *  Nudges are queued (deliverAs "followUp") and may reach the agent long after
- *  they are built; the stamp lets it measure a notice's true age. Duplicated in
- *  autobg.ts/wake.ts on purpose — the three modules share nothing at runtime. */
+// A queued reminder can arrive late. Include the local time and UTC offset.
 function stampNow(): string {
 	const d = new Date();
 	const p = (x: number) => String(x).padStart(2, "0");
@@ -232,19 +121,15 @@ function bumpBad(bad: Map<string, BadFile>, file: string, why: string): void {
 	}
 }
 
-/**
- * One async pass over STATUS_DIR. Never throws: directory-level errors
- * return an empty result (missing dir legitimately means "no tasks");
- * per-file problems are accumulated into `bad` with consecutive counts.
- */
+// A missing directory means no tasks. Report other directory errors to the caller.
+// Count repeated failures for each file until it reads correctly or disappears.
 async function readStatusDir(bad: Map<string, BadFile>): Promise<{ tasks: Task[]; truncated: number; dirError?: string }> {
 	const tasks: Task[] = [];
 	let names: string[];
 	try {
 		names = await fsp.readdir(STATUS_DIR);
 	} catch (e) {
-		// ENOENT is legitimate ("no tasks yet"); anything else (EACCES,
-		// ENOTDIR, EMFILE…) must surface — never fail silently (§8)
+		// The first task may not have created the directory yet.
 		const code = (e as NodeJS.ErrnoException)?.code ?? "";
 		if (code !== "ENOENT") return { tasks, truncated: 0, dirError: `${code || "ERR"}: ${String(e).slice(0, 80)}` };
 		bad.clear();
@@ -272,8 +157,7 @@ async function readStatusDir(bad: Map<string, BadFile>): Promise<{ tasks: Task[]
 				bumpBad(bad, n, "JSON lacks numeric done/total");
 			}
 		} catch {
-			// half-written file mid atomic-rename is normal; count and surface
-			// only when the problem persists (BAD_AFTER_TICKS consecutive ticks)
+			// A writer may still be writing the JSON. Warn only after repeated failures.
 			bumpBad(bad, n, "unreadable / invalid JSON");
 		}
 	}
@@ -306,7 +190,7 @@ function toolError(msg: string) {
 	return { content: [{ type: "text" as const, text: `ERROR: ${msg}` }], details: {}, isError: true };
 }
 
-/** Locate the companion CLI for the educator text (probe known installs). */
+// Check common CLI locations once when pi loads the extension.
 function resolveCli(): string {
 	const cands = [
 		path.join(os.homedir(), ".pi", "agent", "scripts", "task_status.py"),
@@ -321,37 +205,34 @@ function resolveCli(): string {
 			/* try next */
 		}
 	}
-	return cands[0]; // canonical path; the JSON recipe still works without it
+	return cands[0]; // Fallback path for the example in the tool result.
 }
 
 export default function (pi: ExtensionAPI) {
-	// ── loop state (all per-instance) ─────────────────────────────────────
+	// Each extension instance tracks its own refreshes and reminders.
 	let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 	let uiCtx: any;
 	let lastLine = "";
 	let inFlight = false;
 	let consecFails = 0;
-	let mySession: string | undefined; // owning conversation id (§7)
+	let mySession: string | undefined;
 	const badFiles = new Map<string, BadFile>();
 	const announcedBad = new Set<string>();
-	const announcedNoown = new Set<string>(); // un-attributed tasks already announced (§7)
+	const announcedNoown = new Set<string>(); // ownerless tasks already announced
 	const announcedTrunc = new Set<string>(); // single-element use: dir truncation
 	let announcedDirErr = false; // dir-level read failure: announce once per episode
 	const nudgedFor = new Map<string, number>(); // id → task.updated at nudge time
 	const wakeFailAnnounced = new Set<string>();
 	const cliPath = resolveCli();
 
-	// Conversation isolation (§7): off when no session id or opted out.
-	// STRICT by default: only this conversation's tasks are rendered/nudged;
-	// ownerless files need PI_TASK_SHOW_OWNERLESS=1 or an explicit claim.
+	// Without a session ID, or with isolation disabled, all tasks are eligible.
 	const isolationOn = () => !!mySession && (process.env.PI_TASK_ISOLATION ?? "1") !== "0";
 	const showOwnerless = () => (process.env.PI_TASK_SHOW_OWNERLESS ?? "0") === "1";
 	/** True when this session may display/nudge the task. */
 	const ownTask = (t: Task) =>
 		!isolationOn() || t.owner === mySession || (!t.owner && showOwnerless());
-	/** Stamp this session as owner on CREATION only — an existing un-stamped
-	 *  file may belong to another conversation (legacy writer) and must never
-	 *  be adopted implicitly; explicit adoption is /task-status claim. */
+	// Set the owner on creation, replacement or an automatic claim before a reminder.
+	// Updating an existing task with bump leaves its owner unchanged.
 	const stampOwner = (t: Task) => {
 		if (isolationOn() && !t.owner) t.owner = mySession;
 	};
@@ -364,7 +245,7 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
-	// ── render: pure, in-memory — zero filesystem work ────────────────────
+	// Build the footer from the most recently updated visible tasks.
 	const renderTasks = (ctx: any, visibleTasks: Task[]) => {
 		const tasks = visibleTasks.slice(0, MAX_TASKS);
 		if (tasks.length === 0) {
@@ -402,13 +283,8 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
-	// ── watchdog: one nudge per update-level, re-armed by progress, session-scoped ──
-	// Bugfix (v0.4.0): the nudge set is ALL own tasks, not the rendered set.
-	// isVisible() drops tasks silent > HIDE_AFTER_S (30 min), so a task hung
-	// longer than that silently left the nudge candidates — the longer it
-	// hung, the quieter it got. Rendering (footer) and waking are now
-	// decoupled: HIDE_AFTER_S only fades the chip, never the watchdog.
-	// kind:"bg" tasks are skipped: autobg sends its own completion wake.
+	// Check all eligible tasks, even those hidden by age or the footer limit.
+	// After a successful reminder, wait for the task's updated timestamp to change.
 	const wakeStale = async (ctx: any, ownTasks: Task[]) => {
 		if (!WAKE_ENABLED || typeof pi.sendUserMessage !== "function") return;
 		let sent = 0;
@@ -423,10 +299,9 @@ export default function (pi: ExtensionAPI) {
 			const idleS = nowSec() - t.updated;
 			if (idleS < WAKE_AFTER_S) continue;
 			if (nudgedFor.get(id) === t.updated) continue; // already nudged at this level
-			if (sent >= MAX_NUDGES_PER_TICK) continue; // next tick drains the rest
-			// Claim ownerless tasks before nudging: exactly one session wakes.
-			// Re-read after the write; losing the claim race means skip (tiny
-			// window, worst case one duplicate nudge — documented trade-off).
+			if (sent >= MAX_NUDGES_PER_TICK) continue; // leave other tasks for later refreshes
+			// With PI_TASK_SHOW_OWNERLESS=1, try to claim the task before sending.
+			// Another session can still race us between the write and the check.
 			if (isolationOn() && !t.owner) {
 				try {
 					stampOwner(t);
@@ -471,7 +346,7 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
-	// ── problem announcement: first sight only, bounded per tick ───────────
+	// Warn once per filename after repeated failures. Limit warnings per refresh.
 	const announceProblems = (ctx: any, truncated: number) => {
 		let announced = 0;
 		for (const [file, e] of badFiles) {
@@ -486,12 +361,8 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
-	// ── un-attributed tasks: hidden by default, but never silently — announce
-	//    once per file with the claim recipe (§7; user: “不能静默无视，需要提醒”).
-	//    LIVE tasks only: finished or aged-out ownerless files are ghosts —
-	//    claiming them is pointless, and announcedNoown is per-session memory,
-	//    so announcing dead files would haunt every future conversation forever
-	//    (done files are never auto-deleted). Ghosts stay listed in /task-status. ──
+	// Explain how to claim active ownerless tasks. Older and finished tasks
+	// stay in /task-status without triggering a warning.
 	const announceUnattributed = (ctx: any, allTasks: Task[]) => {
 		if (!isolationOn() || showOwnerless()) return;
 		let announced = 0;
@@ -502,8 +373,6 @@ export default function (pi: ExtensionAPI) {
 			if (t.owner) { present.add(id); continue; }
 			present.add(id);
 			if (announcedNoown.has(id) || announced >= MAX_ANNOUNCE_PER_TICK) continue;
-			// ghost guard: announce only tasks this conversation could
-			// meaningfully claim — in progress, with units, still renderable
 			if (isDone(t) || (t.total ?? 0) <= 0 || !isVisible(t)) continue;
 			announcedNoown.add(id);
 			announced++;
@@ -524,11 +393,11 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
-	// ── one async refresh pass: read once, feed render + watchdog + announce ──
+	// Use the same task list for the footer, reminders and warnings.
 	const refresh = async (ctx: any) => {
 		if (inFlight) return; // never overlap passes
 		inFlight = true;
-		;(globalThis as any).__taskStatusTestHook?.("refresh"); // test seam: cadence/failure observation
+		;(globalThis as any).__taskStatusTestHook?.("refresh"); // Tests count refresh attempts here.
 		try {
 			const { tasks, truncated, dirError } = await readStatusDir(badFiles);
 			consecFails = 0;
@@ -541,13 +410,13 @@ export default function (pi: ExtensionAPI) {
 					announcedDirErr = false; // recovered → re-arm for the next episode
 			}
 			announceUnattributed(ctx, tasks);
-			const ownTasks = tasks.filter(ownTask); // §7: own only (strict)
-			const visibleTasks = ownTasks.filter(isVisible); // hide only fades the chip
+			const ownTasks = tasks.filter(ownTask);
+			const visibleTasks = ownTasks.filter(isVisible);
 			announceProblems(ctx, truncated);
 			renderTasks(ctx, visibleTasks);
 			await wakeStale(ctx, ownTasks);
 		} catch (e) {
-			// readStatusDir is designed not to throw; this is a belt-and-braces net
+			// Unexpected refresh errors use the retry delay after repeated failures.
 			consecFails++;
 			if (consecFails % FAIL_NOTIFY_EVERY === 0) {
 				safeNotify(
@@ -561,7 +430,7 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
-	// ── self-rescheduling timer: no overlap possible, unref'd, re-arm-safe ──
+	// Schedule the next poll after this refresh finishes.
 	let stopped = false;
 	const schedule = (ctx: any, immediate = false) => {
 		if (stopped) return; // session_shutdown must be final — no zombie re-arm
@@ -579,7 +448,7 @@ export default function (pi: ExtensionAPI) {
 		try {
 			mySession = ctx?.sessionManager?.getSessionId?.();
 		} catch {
-			mySession = undefined; // isolation degrades to global (old behaviour)
+			mySession = undefined; // No session ID to filter by.
 		}
 		// Defensive re-arm: repeated session_start must not stack timers
 		schedule(ctx, true);
@@ -614,7 +483,7 @@ export default function (pi: ExtensionAPI) {
 						}
 					}
 				} catch {
-					/* dir missing: nothing to clear */
+					/* No files could be listed. */
 				}
 				badFiles.clear();
 				announcedBad.clear();
@@ -625,8 +494,7 @@ export default function (pi: ExtensionAPI) {
 				return;
 			}
 
-			// claim <id> / release <id>: adopt an ownerless task into this
-			// conversation (or give it back) — the chip appears only for the owner
+			// Claim sets the owner to this session. Release removes the owner.
 			if ((sub[0] === "claim" || sub[0] === "release") && sub[1]) {
 				const id = sub[1];
 				if (!ID_RE.test(id)) {
@@ -695,7 +563,7 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// ── 5. Agent tool: same status files, driven by the model ──────────────
+	// The model uses task_progress to read and update the same status files.
 	pi.registerTool({
 		name: "task_progress",
 		label: "Task Progress",
@@ -742,11 +610,10 @@ export default function (pi: ExtensionAPI) {
 			let prev: Task | undefined;
 			try {
 				const parsed = JSON.parse(await fsp.readFile(path.join(STATUS_DIR, `${id}.json`), "utf-8")) as Task;
-				// Schema-check: a corrupt/partial existing file must not leak garbage
-				// into bump/done math — treat it as absent (error paths handle it)
+				// Only use existing counts when both done and total are numbers.
 				if (typeof parsed.done === "number" && typeof parsed.total === "number") prev = parsed;
 			} catch {
-				prev = undefined; // absent task is normal, not an error
+				prev = undefined; // Treat missing or unreadable data as absent.
 			}
 			const fp = path.join(STATUS_DIR, `${id}.json`);
 			let text: string;
@@ -759,7 +626,7 @@ export default function (pi: ExtensionAPI) {
 					const done = Math.max(0, Math.min(params.done ?? prev?.done ?? 0, total));
 					const t: Task = { id, label, done, total, updated: nowSec() };
 					if (params.note) t.note = params.note;
-					stampOwner(t); // §7: this conversation owns tool-created tasks
+					stampOwner(t);
 					try {
 						await writeStatusAtomic(t);
 					} catch (e) {
@@ -872,9 +739,7 @@ export default function (pi: ExtensionAPI) {
 				default:
 					return toolError(`unknown action "${params.action}"`);
 			}
-			// Un-attributed hint: the owning conversation's agent knows it created the
-			// task and claims in one call; a foreign agent sees the same note and leaves
-			// it alone (guideline). Never stamped implicitly — §7.
+			// A bump or completion can leave a task ownerless. Offer an explicit claim.
 			if (
 				prev &&
 				!prev.owner &&

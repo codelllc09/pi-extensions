@@ -1,13 +1,5 @@
 #!/usr/bin/env node
-/**
- * test-mcp-timeout.mjs — §3 advisory: which MCP servers count as "no timeout".
- *
- * pi returns `{ name, config, extensionPath }` from `pi.getMcpServers()`; the
- * timeout lives in `config.timeout`. Reading a top-level `timeout` flagged
- * every extension-registered server (issue #2). Runtime ≈ 1 s.
- *
- * Run: node tests/test-mcp-timeout.mjs
- */
+// Check which MCP servers trigger the missing-timeout notice.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,7 +12,7 @@ const mod = await import("../autobg.ts");
 const handlers = {};
 const notes = [];
 
-// The registry pi 1.7.0+ exposes: timeout nested under config.
+// Match the registry shape. The timeout belongs to the server config.
 let servers = [];
 const pi = {
 	on: (ev, h) => (handlers[ev] = h),

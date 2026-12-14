@@ -1,9 +1,6 @@
 #!/usr/bin/env node
-/**
- * test-extension.cjs — functional tests for taskwatcher.ts
- * Tool roundtrip, error paths, watchdog lifecycle.
- * Run: node tests/test-extension.cjs   (expects PI_TASK_STATUS_DIR to a scratch dir)
- */
+// Test task_progress and watchdog reminders. Use a disposable status directory.
+// This test deletes PI_TASK_STATUS_DIR (or its fallback) before it starts.
 import { mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 
 const DIR = process.env.PI_TASK_STATUS_DIR ?? "/tmp/task-status-func";
@@ -87,15 +84,14 @@ ok(!r.isError, "cleanup junk");
 
 console.log("watchdog lifecycle");
 const now = Math.floor(Date.now() / 1000);
-// 10 min stale: past WAKE_AFTER_S (5 min) but inside HIDE_AFTER_S (30 min) — the nudge window
+// This task is old enough for a reminder and still visible in the footer.
 writeFileSync(`${DIR}/stuck.json`, JSON.stringify({ id: "stuck", label: "Stuck", done: 2, total: 10, updated: now - 600 }));
 await new Promise((r2) => setTimeout(r2, 1300));
 ok(toolCalls.sendUserMessage.length === 1, `stale task nudged exactly once (got ${toolCalls.sendUserMessage.length})`);
 ok(toolCalls.sendUserMessage[0]?.[0]?.includes('"Stuck" 2/10'), "nudge carries facts");
 ok(toolCalls.sendUserMessage[0]?.[1]?.deliverAs === "followUp", "nudge queued as followUp");
 {
-	// the "for N min" is measured at queue time; the stamp must carry an
-	// explicit timezone and be parseable so the agent can judge staleness later
+	// A queued reminder needs a timestamp with a time zone so the agent can tell its age.
 	const m = /as of (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2})/.exec(toolCalls.sendUserMessage[0]?.[0] ?? "");
 	ok(!!m && Math.abs(Date.now() - Date.parse(m[1])) < 120_000, "nudge stamps build time with explicit timezone");
 }

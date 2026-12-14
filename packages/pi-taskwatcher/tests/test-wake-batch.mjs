@@ -1,14 +1,5 @@
-// test-wake-batch.mjs — follow-up wakes: short merge window
-//
-// Real child processes; the 10 s demote floor keeps every case ≥ 10 s.
-// Runtime ≈ 140 s:
-//   A  pair finishing 0.7 s apart → ONE message, both notices in order
-//   B  lone notice is held (not sent at once); session_shutdown sends it
-//   B2 a turn ending with user messages queued sends it too (turn_end)
-//   C  flush failure is announced once and the buffer recovers
-//   D  size guard splits an oversized batch, nothing lost
-//   E  invalid PI_AUTOBG_WAKE_BATCH_MS is reported, the default stays
-//   F  a steer wake never waits for the window
+// Test follow-up batching, early delivery and recovery from send failures.
+// Steering messages bypass the batch timer.
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { ok as rawOk } from "node:assert/strict";
@@ -48,9 +39,8 @@ ok(!notes.some(([m]) => m.includes("PI_AUTOBG_WAKE_BATCH_MS")), "a valid window 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (args) => bashTool.execute("tc", args, undefined, undefined);
 const delivered = () => sent.filter(([, o]) => o?.deliverAs === "followUp");
-// The task behind a demote result has exited and been collected (finishBackground
-// writes done=1 right before the wake): proves a "held" notice is not just a
-// task that has not finished yet.
+// The task writes its final status before queuing the notice. Check that the
+// command has finished when we expect its notice to be waiting in the batch.
 const isDone = (r) => {
 	const id = /task id: (\S+)/.exec(r?.content?.[0]?.text ?? "")?.[1];
 	try {
@@ -109,7 +99,7 @@ const isDone = (r) => {
 	ok(isDone(rG), "B2: …although the task had already finished");
 	await handlers.turn_end?.({}, { hasPendingMessages: () => false });
 	ok(delivered().length === 0, "B2: a turn ending on an empty queue leaves the window alone");
-	await handlers.turn_end?.({}, { hasPendingMessages: () => true }); // pi drains the queue right after this
+	await handlers.turn_end?.({}, { hasPendingMessages: () => true });
 	const f = delivered();
 	ok(f.length === 1 && f[0]?.[0].includes("G-done"), "B2: a queued user message makes the turn end flush the notice");
 	ok(f[0]?.[1]?.deliverAs === "followUp", "B2: flushed as a followUp");
@@ -124,7 +114,7 @@ const isDone = (r) => {
 	sent.length = 0;
 	notes.length = 0;
 	await run({ command: "sleep 11; echo D-done" }); // flushed (and fails) at ~13 s
-	await run({ command: "sleep 11; echo E-done" }); // a second flush, fails at ~23.5 s
+	await run({ command: "sleep 11; echo E-done" }); // the next batch also fails
 	await sleep(3600);
 	const fails = () => notes.filter(([m, k]) => k === "error" && m.includes("wake for batch failed")).length;
 	ok(fails() === 1, "C: a failed flush is announced");
@@ -163,7 +153,7 @@ const isDone = (r) => {
 	const pH = run({ command: "sleep 31; echo H-done" }); // exits at 31 s → held until ≈33 s
 	await handlers.tool_execution_start({ toolCallId: "s1", toolName: "slow_tool", args: {} }, uiCtx); // stall note at 30 s (1 s ticks)
 	await pH; // demoted at 10 s
-	await sleep(21_500); // t≈31.5 s: the stall note has fired, the bg notice is still held
+	await sleep(21_500); // The stall warning should arrive before the completion notice.
 	const steer = sent.filter(([, o]) => o?.deliverAs === "steer");
 	ok(steer.length === 1 && steer[0]?.[0].includes("slow_tool") && steer[0][0].includes("silent"), "F: the stall note (steer) went out at once");
 	ok(delivered().length === 0, "F: …while the follow-up notice was still held");

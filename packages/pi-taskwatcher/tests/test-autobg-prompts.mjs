@@ -32,7 +32,7 @@ function setup(t, before = new Map()) {
 		runner, events, pending, ui: runner.createContext().ui,
 		start: (id) => runner.emit({ type: "tool_execution_start", toolCallId: id, toolName: id }),
 		advance(ms) {
-			// Step through each second so every interval observes its own timestamp.
+			// Advance one second at a time so each timer sees its own timestamp.
 			while (ms > 0) {
 				const step = Math.min(ms, 1000 - Date.now() % 1000);
 				mock.timers.tick(step);

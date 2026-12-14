@@ -1,35 +1,15 @@
 #!/usr/bin/env python3
-"""task_status.py — generic task-progress writer (companion to the pi-taskwatcher Pi extension)
+"""Write task progress for pi-taskwatcher.
 
-Design: any background job (transcription, downloads, batch conversion, …)
-calls this script periodically and the Pi TUI footer shows live progress
-chips. No extension code changes required.
+With session isolation enabled, the footer shows tasks owned by the session.
+Pass its ID when creating a task, or use /task-status claim <id> in pi.
+Later updates preserve the owner. For sync, set the owner on the task first.
 
-Subcommands
------------
-  set     write / update progress
-  bump    done += N (the common case: call once per completed unit)
-  done    mark complete (done = total)
-  sync    count progress from a done-file
-  rm      remove the status (task finished / abandoned)
-  ls      list all statuses
-
-Examples
---------
-  # after each audio file is transcribed:
-  task_status.py bump --id asr-batch --label "Transcribe" --total 153
-
-  # with a note:
-  task_status.py set --id asr --label "Transcribe" --done 16 --total 153 --note "RTF 0.06 3.4h left"
-
-  # count from a done-file (JSON object or array):
-  task_status.py sync --id asr --label "Transcribe" --total 153 --done-file out/_done.json
-
-  # finish:
-  task_status.py done --id asr
-
-Status file format (~/.pi/agent/status/<id>.json):
-  {"id","label","done","total","note","updated"}
+Run from the package directory with PI_SESSION_ID set.
+  python3 scripts/task_status.py set --id asr --label Transcribe --total 153 --owner "$PI_SESSION_ID"
+  python3 scripts/task_status.py bump --id asr
+  python3 scripts/task_status.py sync --id asr --done-file out/_done.json
+  python3 scripts/task_status.py done --id asr
 """
 from __future__ import annotations
 

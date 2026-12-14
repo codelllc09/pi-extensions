@@ -12,8 +12,9 @@ any machine, no Pi-side wiring: the job just writes a JSON file.
 
 ## Convention
 
-`~/.pi/agent/status/<id>.json`, polled every 5 s. Atomic writes (tmp +
-rename) recommended; partial JSON is tolerated.
+Pi polls `~/.pi/agent/status/<id>.json` every 5 s by default. Write a temporary
+file and rename it. With default isolation, new files without an `owner` need
+`/task-status claim <id>` in the originating session to appear in the footer.
 
 ```json
 {"id":"asr","label":"Transcribe","done":16,"total":153,"note":"3.4h left","updated":1761234567}
@@ -26,13 +27,15 @@ echo '{"id":"x","label":"L","done":1,"total":10,"updated":'$(date +%s)'}' \
 
 ## CLI
 
-`scripts/task_status.py` wraps the convention:
+Run these examples from the package directory with `PI_SESSION_ID` set.
+Pass the session ID when creating the task. Later CLI updates preserve it.
+For `sync`, set the owner on the task first.
 
 ```bash
-task_status.py bump --id asr --label Transcribe --total 153   # +1 per unit
-task_status.py set  --id asr --done 16 --total 153 --note "3.4h left"
-task_status.py sync --id asr --total 153 --done-file out/_done.json
-task_status.py done --id asr      # or: rm / ls
+python3 scripts/task_status.py bump --id asr --label Transcribe --total 153 --owner "$PI_SESSION_ID"
+python3 scripts/task_status.py set  --id asr --done 16 --total 153 --note "3.4h left"
+python3 scripts/task_status.py sync --id asr --total 153 --done-file out/_done.json
+python3 scripts/task_status.py done --id asr
 ```
 
 IDs must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. `bump --by 0` keeps the
@@ -46,139 +49,96 @@ report an error. `ls` still lists healthy tasks and exits nonzero on errors.
 
 ## Rules
 
-`✓` done · `◆` running · `stale` after 180 s silent · hidden after 30 min ·
-max 3 chips (newest first). `/task-status` lists all (incl. hidden and
-problem files); `/task-status clear` wipes.
+By default the footer shows up to three tasks, newest first. A check mark
+means complete. Unfinished tasks show `stale` after 180 s without updates.
+Tasks fade after 30 min. `/task-status` includes hidden tasks and problem
+files up to the scan limit. `/task-status clear` deletes JSON files across sessions.
 
 ## Agent tool
 
-The extension registers a `task_progress` tool (set/bump/done/remove), so
-the agent can create and drive tasks itself. The `set` result embeds the
-script-side wiring recipe, and a system-prompt guideline makes the agent
-reach for it before launching any long batch job — no user reminder needed.
+The agent can use `task_progress` to set, bump, complete, remove, claim or release
+a task. The `set` result includes examples for updating progress from a script.
 
 ## Conversation isolation
 
-`STATUS_DIR` is machine-global, but tasks belong to the conversation that
-created them: tool writes stamp `owner=<sessionId>` (creation only —
-never adopted implicitly), and the footer and watchdog consider **only
-this conversation's tasks**. Un-stamped files (legacy writers) are not
-shown or watched here, but never silent: each *live* one is announced
-once with the claim recipe (`/task-status claim <id>` or
-`task_progress {action:"claim"}`); finished or aged-out ones — ghosts —
-are not announced, just listed `[ownerless]` in `/task-status` (delete:
-`task_progress {action:"remove"}`). `PI_TASK_SHOW_OWNERLESS=1` restores
-legacy display; `PI_TASK_ISOLATION=0` disables isolation. Scripts keep
-ownership via `--owner` (CLI) or the `owner` JSON field.
+With a session ID and default settings, the footer and watchdog use this
+session's tasks. `set` stamps the session ID on a new or replacement task.
+`bump` sets it only when creating a task. Preserve `owner` in direct JSON updates.
+
+Active ownerless tasks trigger a claim hint. Finished or hidden ones stay in
+`/task-status` without a hint. Use `/task-status claim <id>` or `task_progress`
+with `action="claim"` for your own tasks. `PI_TASK_SHOW_OWNERLESS=1` includes
+ownerless tasks and attempts to claim them before sending a reminder.
+`PI_TASK_ISOLATION=0` disables filtering by owner.
 
 ## Watchdog
 
-A task owned by this conversation that stops updating for `PI_TASK_WAKE_MIN`
-minutes (default 5) is nudged exactly **once per update-level**: the extension
-injects a wake-up message into the session (`followUp`, queued behind a busy
-run, never interrupts) telling the agent what stalled and how to close it out.
-Progress re-arms the nudge. Stuck jobs surface themselves.
+The watchdog checks unfinished tasks with an `updated` timestamp, including
+tasks hidden from the footer. After `PI_TASK_WAKE_MIN` minutes without an
+update (default 5), it sends a `followUp` reminder. A new timestamp allows
+another reminder. Tasks marked `kind:"bg"` have their own checks in autobg.
 
 Every queued notice (stale nudge, wake, autobg) stamps its build time —
 local clock with an explicit UTC offset — because a queued message may reach
 the agent long after it was built; the stamp lets it judge how stale the
 "N min" figures in it really are.
 
-Queued notices are delivered by Pi's `followUpMode`, whose default
-`"one-at-a-time"` drains one notice per turn: three finished jobs wake the
-agent three separate times. Set `"followUpMode": "all"` in
-`~/.pi/agent/settings.json` to deliver the whole queue at once — note this
-is the companion of `steeringMode`, which only covers steering messages and
-does not affect these follow-ups.
+Pi's `followUpMode` controls how it drains queued follow-ups. The default is
+`"one-at-a-time"`. Set `"followUpMode": "all"` in `~/.pi/agent/settings.json`
+to deliver queued follow-ups together. `steeringMode` applies to steering messages.
 
-When the agent is idle there is no queue to merge, so autobg holds its
-follow-up notices for `PI_AUTOBG_WAKE_BATCH_MS` (default 2 s): several landing
-inside the window leave as one message — one model turn instead of one per
-notice. Each keeps its own build-time stamp; a held notice is also sent
-when a turn ends with user messages queued, so it rides along with them
-instead of costing a turn of its own, and at once on session shutdown;
-steering notes never wait.
+Autobg batches follow-ups for `PI_AUTOBG_WAKE_BATCH_MS` (default 2 s).
+It sends the current batch before another notice would push it past 12,000
+characters, on shutdown, or at turn end when messages are pending.
+Steering messages bypass batching.
 
-Since v0.4.0 the nudge set is **all own tasks**, not only the rendered ones:
-`PI_TASK_HIDE_MIN` fades the chip but never removes a task from the watchdog —
-a task hung for 35 min is nudged just like one hung for 6 min (previously the
-longer it hung, the quieter it got). Tasks stamped `kind:"bg"` are skipped:
-`autobg` delivers their completion wake itself. Scripts that update status
-files directly must read-modify-write (jq, or the CLI's `--owner`): a partial
-overwrite silently drops `owner` and the task falls out of this
-conversation's watchdog.
+## Autobg
 
-## Autobg (v0.4.0) — long-running tool calls never stall the agent
+Bash commands start in the foreground. A running command moves to the
+background after `PI_AUTOBG_DEMOTE_MS` (default 120 s) or an earlier explicit
+timeout. Esc can stop it in the foreground. After handoff, output goes to
+`~/.pi/agent/bg/<id>.log`. The original session receives the exit code, duration
+and log tail if still open. The final status is saved even after session shutdown.
 
-**bash auto-detach.** Commands run synchronously exactly like the built-in
-tool. Past `PI_AUTOBG_DEMOTE_MS` (default 120 s) the process is **not killed**:
-output switches to `~/.pi/agent/bg/<id>.log`, the tool returns immediately
-with an explanation, and the model gets control back. On exit a `followUp`
-message wakes it with the exit code, duration and output tail. A `kind:"bg"`
-status file shows the footer chip. Esc still kills during the synchronous
-phase; a detached task is independent.
+While the session is open, autobg checks the log size. If it stays unchanged
+for `PI_AUTOBG_BG_STUCK_S` (default 30 min), autobg sends one reminder.
+A change in size allows another reminder.
 
-The demote notice asks the model for a one-shot sanity check (it knows best
-whether this command should have finished long ago), and a **stuck watch**
-guards detached tasks: still running with no log growth for
-`PI_AUTOBG_BG_STUCK_S` (default 30 min) → one check-up wake per silent
-period (expected quiet runs are told to ignore it; stuck ones get the pid to
-kill).
+**Tool silence.** For watched tools, each progress update restarts the clock.
+After `PI_AUTOBG_STALL_S` (default 180 s) of silence, autobg warns the user
+and sends a steering message. After `PI_AUTOBG_ABORT_S` (default 600 s),
+it requests that pi abort the run. `PI_AUTOBG_NEVER_ABORT` exempts named tools
+from automatic aborts. Each tool has separate limits for stall warnings
+(`PI_AUTOBG_MAX_STALL_NOTES`, default 2) and abort attempts
+(`PI_AUTOBG_MAX_AUTO_ABORTS`, default 2).
 
-**Generic stall watch (MCP tools, other extensions).** Only bash exposes an
-execution seam, so a hung non-bash tool is detected, not fixed: silent for
-`PI_AUTOBG_STALL_S` (180 s) → the user is informed and the model gets a
-**steered** note — steer lands between turns of a running agent, before its
-next decision, because a busy agent inside a tool-call loop never drains
-followUps until it stops; silent for `PI_AUTOBG_ABORT_S` (600 s) → the run is
-aborted — the only channel that frees a model blocked on a hung tool — with
-an explanation so it can retry differently. Stall notes are budgeted per
-tool (`PI_AUTOBG_MAX_STALL_NOTES`, default 2): a tool that legitimately
-takes minutes per call (e.g. a single long VLM request) would otherwise
-re-educate the model on every invocation — the second note announces the
-mute, later ones are silent, and the abort fuse stays armed regardless.
-When a stalled call settles, only one outcome adds a message: completed
-gets a short "prefer stepwise/backgroundable" retrospective (followUp);
-an abort explains itself, and a failed call's result is already in context.
-Per-tool cap `PI_AUTOBG_MAX_AUTO_ABORTS` (2) prevents retry loops;
-`PI_AUTOBG_NEVER_ABORT` exempts legitimately slow tools. MCP servers
-configured without an explicit `timeout` are noted at startup (info level):
-they run on pi's 60 s default, so a call that legitimately needs longer may
-be cut off before it finishes. Setting `timeout` where the server is
-registered (extension config or an `mcp.json` entry) lets such a call run to
-the end.
+Autobg checks MCP servers at session start and when the registry changes.
+It reports each server missing an explicit `config.timeout` once per extension
+instance. Pi 1.10.0 defaults to 60 s.
 
 On hosts with `ui_prompt_start` and `ui_prompt_end`, an open `ctx.ui` prompt
 pauses stall notices and auto-abort for all watched tools. Silence is timed
 from dismissal. Background bash checks and MCP timeouts are unchanged.
 
-## Wake (v0.5.0) — one-shot alarms, set by you
+**Defer mode.** With `PI_AUTOBG_BASH=off` or `pi --gondolin`, pi or another
+extension runs bash. Autobg checks for silence without moving commands to the
+background. MCP timeout notices still apply.
 
-The watchdog family wakes the agent on *conditions* (stalled task, hung
-tool, exited bg command). `/wake` adds the missing axis: *time*,
-chosen by the user. One-shot by design — no loop tax; the "is this wake
-worth the tokens?" decision stays with the person who set it.
+## Wake
+
+Use `/wake` to schedule a one-time follow-up in the current session.
 
 ```text
-/wake 30m check the build result      # relative: 30s|30m|2h
-/wake 14:00 review the test run       # absolute HH:MM; tomorrow if past
+/wake 30m check the build result      # delay in seconds, minutes or hours
+/wake 14:00 review the test run       # local time
 /wake list                            # pending wakes
 /wake cancel w1                       # cancel
 ```
 
-`/wake` is the name since v0.5.1 — the bare verb fits both spec forms
-("at" only matched the absolute one). The old `/wake-at` name was
-removed outright: the package has no external users to carry.
-
-Delivery uses the same follow-up channel as the stale nudge: an idle
-agent wakes immediately, a busy one gets it queued — never interrupted;
-the message carries a may-be-stale hint. An absolute time inside the
-`PI_WAKE_MIN_S` floor window rolls to tomorrow (an alarm can never sneak
-past the floor). Wakes are **session-scoped and in-memory**: they die with
-the session (announced, never silently), and nothing touches disk.
-Cross-session scheduling is cron's job — write a status file and let the
-footer/nudge pick it up. Delays are floored at `PI_WAKE_MIN_S` (60 s) and
-capped at 24 h; at most `PI_WAKE_MAX` (5) wakes pending per session.
+Relative delays range from `PI_WAKE_MIN_S` (default 60 s) to 24 hours.
+A local time at or before now plus that minimum moves to tomorrow.
+The extension keeps up to `PI_WAKE_MAX` pending alarms (default 5) in memory.
+Session shutdown cancels them and reports how many were discarded.
 
 ## Env
 
@@ -186,25 +146,21 @@ capped at 24 h; at most `PI_WAKE_MAX` (5) wakes pending per session.
 `PI_TASK_HIDE_MIN` · `PI_TASK_STALE_SEC` · `PI_TASK_WAKE` ("0" disables the
 watchdog) · `PI_TASK_WAKE_MIN` · `PI_TASK_MAX_FILE_KB` · `PI_TASK_MAX_FILES` ·
 `PI_TASK_ISOLATION` · autobg: `PI_AUTOBG_DEMOTE_MS` · `PI_AUTOBG_STALL_S` ·
-`PI_AUTOBG_ABORT_S` (0 disables) · `PI_AUTOBG_MAX_AUTO_ABORTS` ·
-`PI_AUTOBG_NEVER_ABORT` (comma list) · `PI_AUTOBG_MAX_STALL_NOTES` (per-tool
-stall-note budget, default 2) · `PI_AUTOBG_BG_STUCK_S` (bg stuck watch, 0
-disables) · `PI_AUTOBG_WAKE_BATCH_MS` (follow-up merge window, floor 100 ms) · `PI_AUTOBG_BASH` ("off" — defer mode: skip the §1 bash takeover,
-§2 adopts bash for stall watch; `pi --gondolin` implies the same via argv;
-see docs/defer-mode.md) · `PI_AUTOBG_DIR` ·
-wake: `PI_WAKE_MAX` (5) · `PI_WAKE_MIN_S` (60)
+`PI_AUTOBG_ABORT_S` · `PI_AUTOBG_MAX_AUTO_ABORTS` ·
+`PI_AUTOBG_NEVER_ABORT` (comma-separated tool names) · `PI_AUTOBG_MAX_STALL_NOTES` ·
+`PI_AUTOBG_BG_STUCK_S` · `PI_AUTOBG_WAKE_BATCH_MS` (minimum 100 ms) ·
+`PI_AUTOBG_BASH` · `PI_AUTOBG_DIR` · wake: `PI_WAKE_MAX` (5) · `PI_WAKE_MIN_S` (60)
 
-All values are sanitized: garbage/zero/negative fall back to the default
-and the ignored value is reported at session start.
+Both `PI_AUTOBG_ABORT_S` and `PI_AUTOBG_BG_STUCK_S` require at least 60 seconds.
+Setting either to 0 triggers a startup warning and restores its default
+(600 and 1800 seconds respectively).
 
 ## Guarantees
 
-- **Never blocks** — all filesystem access is async; the TUI event loop
-  stays responsive even on a slow or huge status dir (per-file size cap,
-  per-tick file-count cap).
-- **Never spins, never leaks** — self-rescheduling unref'd timer; repeated
-  failures back off to 30 s; a leaked timer can never keep the process
-  alive.
+- Status polling uses asynchronous file access with limits on file size
+  and the number of files read per refresh.
+- The next poll is scheduled after the current refresh. The polling timer
+  alone cannot keep the process alive.
 - **Never fails silently** — problem files (persistently corrupt,
   oversized, wrong schema) are counted, announced once, and listed by
   `/task-status`; refresh failures and watchdog delivery failures are
@@ -220,8 +176,7 @@ pi install npm:pi-taskwatcher
 ## Tests
 
 ```bash
-npm test   # 199 assertions: tool roundtrip, watchdog lifecycle, anti-freeze,
-           # env sanitization, zombie-proof exit, failure surfacing, wake
+npm test
 ```
 
 ## License

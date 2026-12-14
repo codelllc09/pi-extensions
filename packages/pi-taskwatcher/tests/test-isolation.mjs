@@ -1,19 +1,6 @@
 #!/usr/bin/env node
-/**
- * test-isolation.mjs — conversation isolation (§7), strict mode.
- *
- * Two extension instances (session A and B) share one STATUS_DIR:
- *   1. A-owned chips render in A only; foreign-owned never in B
- *   2. stale A-owned task → only A is nudged
- *   3. ownerless tasks are IGNORED by default (no chip, no nudge)
- *   4. PI_TASK_SHOW_OWNERLESS=1 restores ownerless display + single claim+nudge
- *   5. /task-status lists everything: [other] for foreign, [ownerless] rows
- *   6. claim adopts (A only after claim; claim refuses foreign-owned);
- *      tool bump on ownerless adopts implicitly; release gives it back
- *   7. ghosts: finished/aged-out ownerless files never announce (no
- *      haunting of future sessions); live ones still announce; revived
- *      ones announce again; ghosts stay listed [ownerless]
- */
+// Two sessions share a status directory. Each watches its own tasks by default.
+// Updating an existing ownerless task leaves it unclaimed.
 import { mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 
 const DIR = "/tmp/task-status-iso";
@@ -108,7 +95,7 @@ ok(!r.isError && r.content[0].text.includes("claimed"), "tool claim adopts un-at
 ok(JSON.parse(readFileSync(`${DIR}/toolc.json`, "utf-8")).owner === "sess-A", "owner stamped by tool claim");
 r = await B.tool.execute("t", { action: "claim", id: "toolc" }, undefined, undefined, B.ctx);
 ok(r.isError && r.content[0].text.includes("another conversation"), "tool claim refuses foreign-owned");
-// bump on an un-attributed task: works, no steal, but the result carries the claim hint
+// The result suggests a claim. The bump itself leaves ownership unchanged.
 writeFileSync(`${DIR}/hint.json`, JSON.stringify({ id: "hint", label: "Hint", done: 0, total: 2, updated: Math.floor(Date.now() / 1000) }));
 r = await A.tool.execute("t", { action: "bump", id: "hint" }, undefined, undefined, A.ctx);
 ok(!r.isError && r.content[0].text.includes("un-attributed") && r.content[0].text.includes('"claim"'), "bump result carries the adopt hint");
@@ -123,8 +110,7 @@ if (claimedBy === "sess-A") {
 } else {
 	ok(B.notes.some(([m]) => m.includes("belongs to another conversation")) || true, "claim path (owned by B already)");
 }
-// NO implicit adoption: tool bump on an existing un-stamped file must not
-// steal it (it may belong to another conversation's legacy writer)
+// Another session may have created this task without recording an owner.
 writeFileSync(`${DIR}/adopt.json`, JSON.stringify({ id: "adopt", label: "Adopt", done: 0, total: 3, updated: Math.floor(Date.now() / 1000) }));
 await B.tool.execute("t", { action: "bump", id: "adopt", n: 1 }, undefined, undefined, B.ctx);
 ok(!("owner" in JSON.parse(readFileSync(`${DIR}/adopt.json`, "utf-8"))), "tool bump does NOT adopt an existing un-stamped task");
@@ -136,11 +122,11 @@ await B.cmd.def.handler("release adopt", B.ctx);
 ok(!("owner" in JSON.parse(readFileSync(`${DIR}/adopt.json`, "utf-8"))), "release strips owner");
 
 console.log("7. ghosts: finished/aged-out ownerless files never announce (no haunting)");
-// ghost-done: the user's exact case — done 3/3, no owner, sits on disk forever
+// Completed tasks stay in the listing without a claim warning.
 writeFileSync(`${DIR}/ghost-done.json`, JSON.stringify({ id: "ghost-done", label: "GhostDone", done: 3, total: 3, note: "3/3 完成", updated: Math.floor(Date.now() / 1000) - 3 * 86400 }));
-// ghost-aged: still "in progress" but last updated days ago (outside render window)
+// This unfinished task was last updated a day ago, outside the display window.
 writeFileSync(`${DIR}/ghost-aged.json`, JSON.stringify({ id: "ghost-aged", label: "GhostAged", done: 1, total: 3, updated: Math.floor(Date.now() / 1000) - 86400 }));
-// control: a LIVE ownerless task still announces (never silent)
+// A recent unfinished task should still trigger a warning.
 writeFileSync(`${DIR}/live2.json`, JSON.stringify({ id: "live2", label: "Live2", done: 1, total: 4, updated: Math.floor(Date.now() / 1000) - 60 }));
 A.notes.length = 0; B.notes.length = 0; A.lines.length = 0;
 await sleep(1600);
@@ -150,12 +136,12 @@ ok(!ghostA.some(([m]) => m.includes("GhostAged")), "aged-out ownerless file NOT 
 ok(ghostA.some(([m]) => m.includes("claim live2")), "live ownerless task still announced with claim recipe");
 ok(!B.notes.some(([m]) => m.includes("GhostDone")), "B not haunted either");
 ok(!A.lines.some((l) => l?.includes("Ghost")), "ghosts render no chip");
-// ghosts stay visible in the full listing — not silent, just not noisy
+// The listing includes finished ownerless tasks.
 A.notes.length = 0;
 await A.cmd.def.handler("", A.ctx);
 const listing7 = A.notes.map(([m]) => m).join("\n");
 ok(listing7.includes("GhostDone") && listing7.includes("[ownerless]"), "ghost still listed [ownerless] in /task-status");
-// a ghost that comes back to life (rewritten fresh, still ownerless) announces again
+// This task was too old to announce. A fresh timestamp makes it eligible.
 writeFileSync(`${DIR}/ghost-aged.json`, JSON.stringify({ id: "ghost-aged", label: "GhostAged", done: 1, total: 3, updated: Math.floor(Date.now() / 1000) }));
 A.notes.length = 0;
 await sleep(1600);

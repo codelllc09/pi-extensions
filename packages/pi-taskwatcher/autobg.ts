@@ -23,7 +23,7 @@ let deferAnnounced = false;
 // pi calls this default export when it loads the plugin.
 // pi.on saves a handler for pi to call later when the event occurs.
 export default function autobg(pi: ExtensionAPI) {
-	// In defer mode another extension owns bash. We only watch it for silence.
+	// In defer mode, pi or another extension runs bash. We watch for silence.
 	if (!BASH_TAKEOVER_OFF) registerBash(pi);
 	registerWatchdog(pi);
 
@@ -60,7 +60,7 @@ export default function autobg(pi: ExtensionAPI) {
 	});
 
 	pi.on("turn_end", (_event, ctx) => {
-		// Send pending notices with the user's messages to save a separate turn.
+		// Flush held follow-ups when pi already has messages pending.
 		if (ctx?.hasPendingMessages?.()) flushWakes(pi);
 	});
 
@@ -75,7 +75,7 @@ export default function autobg(pi: ExtensionAPI) {
 }
 
 function closeBashSession() {
-	// Drop the listing and reminders. The shells still write logs and final status.
+	// Stop listing and polling old tasks. Log and status writes can still finish.
 	bashSession.closed = true;
 	for (const task of tasks.values()) clearTimeout(task.refreshTimer);
 	tasks.clear();
@@ -92,7 +92,7 @@ function registerBash(pi: ExtensionAPI) {
 		},
 	});
 
-	// pi 1.10 adds these guidelines at runtime but leaves them out of its type.
+	// The tool can include prompt guidelines even when its return type omits them.
 	const original = tool as { promptGuidelines?: string[] };
 	pi.registerTool({
 		...tool,
@@ -171,7 +171,7 @@ function startShell(command: string, cwd: string, env?: NodeJS.ProcessEnv) {
 	return child;
 }
 
-// resolve ends the wait. The deadline and the shell compete to call it first.
+// The deadline hands off a running shell. An earlier exit cancels the deadline.
 async function waitInForeground(child: ChildProcess, options: BashOptions, foregroundMs: number) {
 	const result = Promise.withResolvers<"exited" | "background">();
 	let drainTimer: NodeJS.Timeout | undefined;
@@ -228,7 +228,7 @@ function killTree(pid: number) {
 		try {
 			process.kill(pid, "SIGKILL");
 		} catch {
-			/* Already gone. The child's exit handler reports the result. */
+			/* Both stop attempts failed. The process may already be gone. */
 		}
 	}
 }
@@ -471,7 +471,7 @@ let tickTimer: NodeJS.Timeout | undefined;
 // A delayed prompt start can arrive after its end. Keep the signed count.
 let promptBalance = 0;
 
-// pi sends start, update and end events for each tool call.
+// Track top-level tool calls. Each progress update resets the silence timer.
 function registerWatchdog(pi: ExtensionAPI) {
 	pi.on("ui_prompt_start", () => {
 		promptBalance++;
@@ -508,7 +508,7 @@ function registerWatchdog(pi: ExtensionAPI) {
 	pi.on("tool_execution_end", (event) => {
 		const call = watched.get(event.toolCallId);
 		watched.delete(event.toolCallId);
-		// Only a successful call needs a follow-up explaining the earlier warning.
+		// Follow up on a successful call if it was warned and never reached the abort decision.
 		if (call?.hadStallNotice && !call.abortDecided && !event.isError) {
 			wake(
 				pi,
@@ -578,7 +578,7 @@ function announceStall(pi: ExtensionAPI, call: Watch, silent: number, now: numbe
 			`(${formatDuration(silent)} with no progress). ${advice}${last}`,
 		"warning",
 	);
-	// Steer reaches a busy agent before its next decision.
+	// Send the warning as a steering message without waiting for the batch timer.
 	wake(
 		pi,
 		call.toolCallId,
@@ -654,7 +654,7 @@ let wakeTimer: NodeJS.Timeout | undefined;
 let pendingText = "";
 let pendingCount = 0;
 
-// Steer reaches the next decision. Follow-ups can wait and share one turn.
+// Send steering messages now. Collect follow-ups until the batch is flushed.
 export function wake(pi: ExtensionAPI, key: string, msg: string, mode: "followUp" | "steer" = "followUp") {
 	const text = `${msg}\n(sent ${stampNow()})`;
 	if (mode === "steer") {
@@ -670,7 +670,7 @@ export function wake(pi: ExtensionAPI, key: string, msg: string, mode: "followUp
 	pendingText += text;
 	pendingCount++;
 
-	// Keep pi alive until it has delivered the notice.
+	// Keep the timer referenced so pi can try to send the batch before exiting.
 	if (!wakeTimer) wakeTimer = setTimeout(flushWakes, WAKE_BATCH_MS, pi);
 }
 
@@ -690,7 +690,7 @@ export function flushWakes(pi: ExtensionAPI) {
 	sendWake(pi, "batch", body, "followUp");
 }
 
-// Warn only once for each failed delivery.
+// Warn once per key while this module is loaded. All follow-up batches share "batch".
 function sendWake(pi: ExtensionAPI, key: string, text: string, mode: "followUp" | "steer") {
 	try {
 		if (typeof pi.sendUserMessage !== "function") {
@@ -747,7 +747,7 @@ async function writeStatus(task: BackgroundTask, fields: Record<string, unknown>
 		try {
 			cur = JSON.parse(await fs.readFile(file, "utf-8"));
 		} catch {
-			// There is no previous status on the first write.
+			// Start from an empty status if the previous file cannot be read or parsed.
 		}
 		await fs.mkdir(STATUS_DIR, { recursive: true });
 		const tmp = `${file}.tmp`;
@@ -917,7 +917,7 @@ function envNum(name: string, def: number, min: number, max: number): number {
 
 // Bash execution and handoff
 const DEMOTE_MS = envNum("PI_AUTOBG_DEMOTE_MS", 120_000, 10_000, 36_000_000);
-const EXIT_GRACE_MS = 100; // sync finish: stdio wind-down (mirrors built-in)
+const EXIT_GRACE_MS = 100; // Wait for quiet output after foreground exit.
 const BG_EXIT_GRACE_MS = 500; // bg finish: let the log flush
 
 const bashSetting = process.env.PI_AUTOBG_BASH;
@@ -939,7 +939,7 @@ if (bashSetting !== undefined && bashSetting !== "off") {
 
 // Background task progress and logs
 const TOUCH_S = envNum("PI_AUTOBG_TOUCH_S", 30, 10, 600);
-// Warn once when a running task stops writing to its log.
+// Warn once per silent period. A log size change starts a new period.
 const BG_STUCK_S = envNum("PI_AUTOBG_BG_STUCK_S", 1800, 60, 86400);
 const TAIL_BYTES = 32_768;
 const BG_DIR = process.env.PI_AUTOBG_DIR
@@ -966,9 +966,10 @@ for (const name of (process.env.PI_AUTOBG_NEVER_ABORT ?? "").split(",")) {
 	if (name.trim()) NEVER_ABORT.add(name.trim());
 }
 const SKIP_WATCH = new Set(["bash", "powershell", "read", "write", "edit", "grep", "find", "ls"]);
-// When another extension owns bash, watch it like other external tools.
+// Watch bash when the built-in tool or another extension runs it.
 if (BASH_TAKEOVER_OFF) SKIP_WATCH.delete("bash");
 
 // Follow-up notices can share one model turn. Steer notices go out immediately.
 const WAKE_BATCH_MS = envNum("PI_AUTOBG_WAKE_BATCH_MS", 2000, 100, 30_000);
-const WAKE_BATCH_MAX_CHARS = 12_000; // one flushed message stays a readable size
+// Split before adding another notice. A single notice stays intact.
+const WAKE_BATCH_MAX_CHARS = 12_000;
