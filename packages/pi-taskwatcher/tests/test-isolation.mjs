@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Two sessions share a status directory. Each watches its own tasks by default.
 // Updating an existing ownerless task leaves it unclaimed.
-import { mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const DIR = "/tmp/task-status-iso";
-rmSync(DIR, { recursive: true, force: true });
-mkdirSync(DIR, { recursive: true });
+const DIR = mkdtempSync(join(tmpdir(), "task-status-iso-"));
+process.on("exit", () => rmSync(DIR, { recursive: true, force: true }));
 process.env.PI_TASK_STATUS_DIR = DIR;
 process.env.PI_TASK_REFRESH_MS = "500";
 process.env.PI_TASK_SHOW_OWNERLESS = "0";
@@ -101,14 +102,13 @@ r = await A.tool.execute("t", { action: "bump", id: "hint" }, undefined, undefin
 ok(!r.isError && r.content[0].text.includes("un-attributed") && r.content[0].text.includes('"claim"'), "bump result carries the adopt hint");
 ok(!("owner" in JSON.parse(readFileSync(`${DIR}/hint.json`, "utf-8"))), "bump still does not steal");
 await A.cmd.def.handler("claim noown", A.ctx); // noown now owned by whoever claimed in step 4
-const ownerNow = JSON.parse(readFileSync(`${DIR}/noown.json`, "utf-8")).owner;
-const claimedBy = ownerNow;
+const claimedBy = JSON.parse(readFileSync(`${DIR}/noown.json`, "utf-8")).owner;
 B.notes.length = 0;
 await B.cmd.def.handler("claim noown", B.ctx);
 if (claimedBy === "sess-A") {
 	ok(B.notes.some(([m]) => m.includes("belongs to another conversation")), "claim refuses foreign-owned task");
 } else {
-	ok(B.notes.some(([m]) => m.includes("belongs to another conversation")) || true, "claim path (owned by B already)");
+	ok(B.notes.some(([m, kind]) => kind === "info" && m.includes('claimed "noown"')), "the owner can claim again");
 }
 // Another session may have created this task without recording an owner.
 writeFileSync(`${DIR}/adopt.json`, JSON.stringify({ id: "adopt", label: "Adopt", done: 0, total: 3, updated: Math.floor(Date.now() / 1000) }));
@@ -120,6 +120,34 @@ await B.cmd.def.handler("claim adopt", B.ctx);
 ok(JSON.parse(readFileSync(`${DIR}/adopt.json`, "utf-8")).owner === "sess-B", "explicit claim adopts");
 await B.cmd.def.handler("release adopt", B.ctx);
 ok(!("owner" in JSON.parse(readFileSync(`${DIR}/adopt.json`, "utf-8"))), "release strips owner");
+
+// The command and the tool work on the same task, including fields written by scripts.
+const legacyPath = join(DIR, "legacy.json");
+const legacy = () => JSON.parse(readFileSync(legacyPath, "utf-8"));
+writeFileSync(legacyPath, JSON.stringify({ done: 1, total: 5, unit: "pages", extra: 42 }));
+await A.cmd.def.handler("claim legacy", A.ctx);
+ok(legacy().owner === "sess-A" && legacy().id === "legacy", "claim uses the filename when id is missing");
+r = await A.tool.execute("t", { action: "release", id: "legacy" });
+ok(!r.isError && !legacy().owner, "the tool can release a command claim");
+r = await B.tool.execute("t", { action: "claim", id: "legacy" });
+ok(!r.isError && legacy().owner === "sess-B", "another session can claim after release");
+await B.tool.execute("t", { action: "bump", id: "legacy", n: 2 });
+ok(legacy().done === 3 && legacy().owner === "sess-B", "bump preserves the new owner");
+ok(legacy().unit === "pages" && legacy().extra === 42, "updates preserve external fields");
+await B.cmd.def.handler("release legacy", B.ctx);
+ok(!legacy().owner, "the command can release a tool claim");
+
+// Make the temporary write fail without changing the source file.
+const blocked = legacyPath + "." + process.pid + ".tmp";
+mkdirSync(blocked);
+A.notes.length = 0;
+await A.cmd.def.handler("claim legacy", A.ctx);
+ok(A.notes.some(([message, kind]) => kind === "error" && message.includes("cannot write status file")),
+	"the command reports a failed ownership write");
+r = await A.tool.execute("t", { action: "claim", id: "legacy" });
+ok(r.isError && r.content[0].text.includes("cannot write status file"), "the tool reports the same failure");
+ok(!legacy().owner, "a failed claim leaves the original file intact");
+rmSync(blocked, { recursive: true });
 
 console.log("7. ghosts: finished/aged-out ownerless files never announce (no haunting)");
 // Completed tasks stay in the listing without a claim warning.

@@ -2,11 +2,15 @@
 // Run the extension in child processes so each case loads its own settings.
 // The tests recreate the scratch directory before each case.
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 let pass = 0, fail = 0;
 const ok = (cond, name) => { cond ? (pass++, console.log(`  ✓ ${name}`)) : (fail++, console.error(`  ✗ ${name}`)); };
-const DIR = "/tmp/task-status-hard";
+const root = mkdtempSync(join(tmpdir(), "task-status-hard-"));
+process.on("exit", () => rmSync(root, { recursive: true, force: true }));
+const DIR = join(root, "status");
 
 function scratch() {
 	rmSync(DIR, { recursive: true, force: true });

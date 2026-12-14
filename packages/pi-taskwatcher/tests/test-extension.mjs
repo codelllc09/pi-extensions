@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Test task_progress and watchdog reminders. Use a disposable status directory.
-// This test deletes PI_TASK_STATUS_DIR (or its fallback) before it starts.
-import { mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+// Test task_progress and watchdog reminders in a private status directory.
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const DIR = process.env.PI_TASK_STATUS_DIR ?? "/tmp/task-status-func";
-rmSync(DIR, { recursive: true, force: true });
-mkdirSync(DIR, { recursive: true });
+const DIR = mkdtempSync(join(tmpdir(), "task-status-func-"));
+process.on("exit", () => rmSync(DIR, { recursive: true, force: true }));
 process.env.PI_TASK_STATUS_DIR = DIR;
 process.env.PI_TASK_REFRESH_MS = "500";
 
@@ -104,14 +104,20 @@ writeFileSync(`${DIR}/fin.json`, JSON.stringify({ id: "fin", label: "Fin", done:
 await new Promise((r2) => setTimeout(r2, 1300));
 ok(!toolCalls.sendUserMessage.some(([m]) => m.includes('"Fin"')), "done tasks never nudged");
 
-console.log("shutdown is final: ticks stop, no zombie re-arm");
+console.log("polling stops at shutdown and resumes on the next start");
 await handlers.session_shutdown?.();
-const hookAfter = (globalThis.__taskStatusTestHookCalls ??= []);
 let afterCount = 0;
 globalThis.__taskStatusTestHook = (e) => { if (e === "refresh") afterCount++; };
 writeFileSync(`${DIR}/zombie.json`, JSON.stringify({ id: "zombie", label: "Z", done: 1, total: 9, updated: Math.floor(Date.now() / 1000) - 600 }));
 await new Promise((r2) => setTimeout(r2, 1400));
 ok(afterCount === 0, `no refresh after shutdown (got ${afterCount})`);
+await handlers.session_start({}, uiCtx);
+await handlers.session_start({}, uiCtx);
+await new Promise(resolve => setTimeout(resolve, 150));
+ok(afterCount === 1, "repeated starts schedule one immediate refresh");
+await new Promise(resolve => setTimeout(resolve, 600));
+ok(afterCount === 2, "one polling loop continues after restart");
+await handlers.session_shutdown();
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
