@@ -1,6 +1,6 @@
 // Fast checks for the handoff between the tool result and the shell's real exit.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir, constants } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -12,6 +12,7 @@ Object.assign(process.env, {
 	PI_TASK_STATUS_DIR: root,
 	PI_AUTOBG_DIR: join(root, "logs"),
 	PI_AUTOBG_WAKE_BATCH_MS: "100",
+	PI_AUTOBG_TOUCH_S: "10",
 	PI_AUTOBG_CLEANUP: "0",
 });
 const { default: autobg, AutoBgState, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts } = await import("../autobg.ts");
@@ -159,6 +160,50 @@ test("parallel sessions keep separate bash tasks, owners and output", { timeout:
 	assert.ok(fromFirst.includes(before) && fromFirst.includes("only-A"));
 	assert.ok(fromSecond.includes("only-B"));
 	assert.ok(!fromFirst.includes("only-B") && !fromSecond.includes("only-A") && !fromSecond.includes(before));
+});
+
+test("clearing a live task removes its status through refresh and exit", { timeout: 20000 }, async t => {
+	const session = openSession("clear");
+	t.after(session.close);
+	const id = await session.run("sleep 12; echo still-running");
+	const file = join(root, id + ".json");
+	assert.equal(JSON.parse(await readFile(file, "utf8")).owner, "clear");
+	const { default: register } = await import("../taskwatcher.ts");
+	let command;
+	register({ on() {}, registerTool() {}, registerCommand(_name, def) { command = def; } });
+	await command.handler("clear", { ui: { notify() {}, setStatus() {}, theme: {} } });
+	await assert.rejects(readFile(file), { code: "ENOENT" });
+	await sleep(10500);
+	assert.ok((await session.list()).includes(id));
+	await assert.rejects(readFile(file), { code: "ENOENT" });
+	for (let i = 0; i < 100 && !session.messages.length; i++) await sleep(50);
+	assert.match(session.messages.join(""), /exit 0/);
+	assert.match(await readFile(join(root, "logs", id + ".log"), "utf8"), /still-running/);
+	await assert.rejects(readFile(file), { code: "ENOENT" });
+});
+
+test("a finishing command waits for an ownership change before writing", { timeout: 5000 }, async t => {
+	const { withTaskLock, statusPath } = await import("../task-files.ts");
+	const session = openSession("first");
+	t.after(session.close);
+	const id = await session.run("sleep 0.4");
+	const file = statusPath(id);
+	await withTaskLock(id, async () => {
+		// Wait for the exit handler to try to acquire the same lock.
+		let waiting = false;
+		for (let i = 0; i < 200; i++) {
+			waiting = (await readdir(root)).some(name => name.startsWith(".task-lock-"));
+			if (waiting) break;
+			await sleep(10);
+		}
+		assert.ok(waiting, "the exit handler did not wait for the lock");
+		const status = JSON.parse(await readFile(file, "utf8"));
+		assert.equal(status.done, 0);
+		await writeFile(file, JSON.stringify({ ...status, owner: "second", extra: 42 }));
+	});
+	for (let i = 0; i < 40 && !session.messages.length; i++) await sleep(50);
+	const status = JSON.parse(await readFile(file, "utf8"));
+	assert.deepEqual([status.done, status.owner, status.extra], [1, "second", 42]);
 });
 
 test("a failed log directory is announced and the shell still completes", { timeout: 5000 }, async () => {

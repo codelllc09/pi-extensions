@@ -302,6 +302,8 @@ def mark_complete(status_dir: str, args: argparse.Namespace) -> int:
                 print("done needs a positive count or --total", file=sys.stderr)
                 return 1
         task["done"] = max(task["done"], task["total"])
+        if args.label:
+            task["label"] = args.label
         if args.note is not None:
             task["note"] = args.note
         if args.owner and not task.get("owner"):

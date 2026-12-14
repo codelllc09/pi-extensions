@@ -20,6 +20,8 @@ pi install npm:pi-taskwatcher
 The agent uses `task_progress` to create a task (`set`), advance it (`bump`),
 finish it (`done`) or delete its status file (`remove`). The `set` result shows
 how to report progress from a running script.
+With isolation enabled, `done` assigns a newly created task to the current session.
+Both the tool and the CLI accept a new label when marking a task complete.
 
 By default the footer shows this session's three most recently updated tasks.
 A check mark means complete. After 3 minutes without updates, unfinished tasks
@@ -78,6 +80,8 @@ trigger reminders.
 By default, bash commands move to the background after 2 minutes or when a
 shorter explicit timeout expires. Press Esc to stop a foreground command.
 For background tasks, use `/autobg` or read `~/.pi/agent/bg/<id>.log`.
+Removing a status file leaves the command running. Autobg keeps the log and
+completion notification and does not recreate the file.
 
 - If the log size stays unchanged for 30 minutes, the agent gets a reminder.
   On completion the original session receives the exit code, duration and log

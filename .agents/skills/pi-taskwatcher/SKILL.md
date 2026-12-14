@@ -8,6 +8,7 @@ description: 仅当任务提到 pi-taskwatcher 插件时读取（修改、排查
 ## 入口
 
 pi 加载 `package.json` 中的三个入口，分别调用默认导出注册事件、命令和工具。入口之间禁止互相 import。
+`task-files.ts` 供 taskwatcher 和 autobg 共用任务锁及原子写入，不注册为入口。
 
 - `taskwatcher.ts` 从 `taskwatcher(pi)` 读起。`TaskWatcher.start` 启动轮询，`refresh` 刷新底栏并检查停滞。`/task-status` 与 `task_progress` 共用归属和保存逻辑。
 - `autobg.ts` 负责 bash 转后台、日志和状态清理、工具静默检查及 MCP 超时提示。
@@ -26,8 +27,8 @@ pi 加载 `package.json` 中的三个入口，分别调用默认导出注册事�
 - `sync` 加锁后再读取普通结果文件，按最新内容计数，允许回退。CLI 与工具的 `bump` 仅在总量为正时限制正增量，递增和 `done` 均保留超额计数。总量未知时，`done` 取传入的正总量或已有完成数，均非正则报错并保留原件。
 - 目录扫描连续读取失败达到 `BAD_AFTER_TICKS` 次才公告，问题文件可在 `/task-status` 查看。新增失败路径要有可观察的反馈和测试。CLI 误用应写 stderr 并非零退出。
 - 默认按会话归属筛选底栏和提醒。无会话 ID 或 `PI_TASK_ISOLATION=0` 时不过滤。`/task-status` 跨会话列出任务，`clear` 跨会话删除状态目录内的 JSON 文件。
-- 隔离生效时，工具 `set` 创建或替换任务时写入当前归属，`bump` 只在新建时写入。`claim` 可重复认领自己的任务，拒绝其他会话的任务。
-- taskwatcher 与 CLI 共用同机任务锁 `.task-<id>.lock/writer-<pid>`，用目录重命名获取和释放锁。锁内重读、检查归属并写回，解锁后再刷新。仅回收确认已退出进程的锁。直接写 JSON 绕过锁。
+- 隔离生效时，工具 `set` 创建或替换任务时写入当前归属，`bump` 和 `done` 只在新建时写入。工具和 CLI 的 `done` 传入新名称时更新，未传则保留。`claim` 可重复认领自己的任务，拒绝其他会话的任务。
+- taskwatcher、autobg 与 CLI 共用同机任务锁 `.task-<id>.lock/writer-<pid>`，用目录重命名获取和释放锁。锁内重读、检查归属并写回，解锁后再刷新。仅回收确认已退出进程的锁。直接写 JSON 绕过锁。
 - 默认只对活跃无主任务提示认领。`PI_TASK_SHOW_OWNERLESS=1` 将无主任务纳入显示和检查。自动认领前复核进度，竞争失败或写入失败时不发提醒。
 - 隐藏只影响底栏。看门狗跳过已完成、缺少时间戳及 `kind: "bg"` 的任务，按任务 ID 和 `updated` 去重，每轮最多发送 `MAX_NUDGES_PER_TICK` 条。投递失败要告警。
 
@@ -41,6 +42,7 @@ pi 加载 `package.json` 中的三个入口，分别调用默认导出注册事�
 
 - 排队提醒标明生成时的本地时间和 UTC 偏移。autobg 合并 `followUp` 时把标题和分隔符计入长度。加入下一条会超过 `WAKE_BATCH_MAX_CHARS` 时先发送已有批次，不拆单条。轮次结束时若 pi 有待处理消息，也要发出已有批次。
 - 工具报告进度时重计静默时间。宿主支持弹窗事件时，弹窗期间暂停静默告警和自动中止，关闭后重新计时。后台日志检查与 MCP 超时不受影响。缺少显式 `config.timeout` 的 MCP 服务，每个实例按服务名提示一次。
+- 后台状态只在首次成功写入时创建。后续刷新和退出时在锁内重读，跳过已删除或已替换的任务，日志与通知照常处理。
 - 后台日志大小不变期间只提醒一次，大小变化后可再次提醒。命令退出时等在途更新结束再写最终状态，原会话已关闭则不再通知。
 - 清理在会话启动 30 秒后首次运行，此后每小时一次。状态目录只删过期、已完成且 `kind: "bg"` 的 `bg-*.json`，日志目录按修改时间清理所有过期 `.log`。
 
@@ -49,7 +51,7 @@ pi 加载 `package.json` 中的三个入口，分别调用默认导出注册事�
 在插件目录执行，测试包含真实定时等待。
 
 ```bash
-../../node_modules/.bin/tsc --noEmit --skipLibCheck --strict --target es2023 --module nodenext taskwatcher.ts autobg.ts wake.ts
+../../node_modules/.bin/tsc --noEmit --allowImportingTsExtensions --skipLibCheck --strict --target es2023 --module nodenext taskwatcher.ts autobg.ts wake.ts
 npm test
 npm run check:arch
 ```

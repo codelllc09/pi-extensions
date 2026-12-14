@@ -11,6 +11,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
+import { STATUS_DIR, statusPath, type Task, withTaskLock, writeStatusAtomic } from "./task-files.ts";
 
 // pi can reuse this module across sessions. Each command keeps its original session.
 interface BashSession {
@@ -178,6 +179,8 @@ export async function runBash(state: AutoBgState, command: string, cwd: string, 
 	// Keep the same shell running. Return now and report its exit code later.
 	const owner = options.env?.PI_SESSION_ID ?? session.id;
 	const task = trackBackgroundTask(state, session, child, command, startedAt, owner);
+	// Finish creating the status before the caller can remove it by ID.
+	await task.pendingUpdate;
 	const notice = detachNotice(task, foregroundMs);
 	options.onData(Buffer.from(notice));
 	return { exitCode: 0 };
@@ -287,6 +290,7 @@ interface BackgroundTask {
 	silentSince: number | undefined; // Cleared after a warning, reset by new output.
 	refreshTimer?: NodeJS.Timeout;
 	pendingUpdate?: Promise<void>;
+	initialStatus?: Task;
 }
 
 // Keep filenames distinct even when two sessions have the same ID prefix.
@@ -299,8 +303,10 @@ function trackBackgroundTask(
 	const prefix = (session.id ?? "x").slice(0, 4);
 	const timestamp = Date.now().toString(36).slice(-4);
 	const id = `bg-${prefix}${timestamp}-${++taskNumber}`;
+	const label = command.trim().split(/\s+/)[0].slice(0, 8) || "cmd";
 	const task: BackgroundTask = {
 		id, session, child, command, startedAt,
+		initialStatus: { id, label: `bg·${label}`, done: 0, total: 1, kind: "bg", owner: owner || undefined },
 		logPath: path.join(BG_DIR, `${id}.log`),
 		logSize: 0,
 		silentSince: Date.now(),
@@ -316,11 +322,7 @@ function trackBackgroundTask(
 	});
 	void redirectOutput(state, task);
 
-	// The footer reads this file. Only the first write sets the owner.
-	const label = command.trim().split(/\s+/)[0].slice(0, 8) || "cmd";
-	task.pendingUpdate = writeStatus(state, task, {
-		id, label: `bg·${label}`, done: 0, total: 1, note: "running", owner: owner || undefined,
-	});
+	task.pendingUpdate = writeStatus(state, task, { note: "running" });
 	scheduleUpdate(state, task);
 	return task;
 }
@@ -767,29 +769,32 @@ function stampNow(): string {
 
 // 6. Save task progress and read the end of a log
 
-// Merge fields to keep the owner. Rename the file only after writing all of it.
-async function writeStatus(state: AutoBgState, task: BackgroundTask, fields: Record<string, unknown>) {
+// Only the first successful write creates a file. Respect later removals and replacements.
+async function writeStatus(state: AutoBgState, task: BackgroundTask, fields: Partial<Task>) {
 	try {
-		const file = path.join(STATUS_DIR, `${task.id}.json`);
-		let cur: Record<string, unknown> = {};
-		try {
-			cur = JSON.parse(await fs.readFile(file, "utf-8"));
-		} catch {
-			// Start from an empty status if the previous file cannot be read or parsed.
-		}
-		await fs.mkdir(STATUS_DIR, { recursive: true });
-		const tmp = `${file}.tmp`;
-		await fs.writeFile(tmp, JSON.stringify({ ...cur, ...fields, kind: "bg", updated: Math.floor(Date.now() / 1000) }));
-		await fs.rename(tmp, file);
+		await withTaskLock(task.id, async () => {
+			let status = task.initialStatus;
+			if (!status) {
+				try {
+					status = JSON.parse(await fs.readFile(statusPath(task.id), "utf8")) as Task;
+				} catch (error) {
+					if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+					throw error;
+				}
+				if (status.kind !== "bg" || status.id !== task.id) return;
+			}
+			await writeStatusAtomic({ ...status, ...fields, updated: Math.floor(Date.now() / 1000) });
+			task.initialStatus = undefined;
+		});
 		if (!task.session.closed) state.statusWriteFails = 0;
 	} catch (e) {
 		if (task.session.closed) return;
 		state.statusWriteFails++;
-		if (state.statusWriteFails >= 3 && !state.statusFailAnnounced) {
+		if ((fields.done === 1 || state.statusWriteFails >= 3) && !state.statusFailAnnounced) {
 			state.statusFailAnnounced = true;
 			safeNotify(
 				state,
-				`[autobg] status writes keep failing (${String(e).slice(0, 120)}) ` +
+				`[autobg] cannot update ${task.id} (${String(e).slice(0, 120)}) ` +
 					"— footer chip may be stale; see /task-status",
 				"error",
 			);
@@ -862,13 +867,19 @@ async function sweepDirectory(directory: string, kind: "status" | "log", nowMs: 
 			if (kind === "status") {
 				if (!name.startsWith("bg-") || !name.endsWith(".json")) continue;
 				if (!(await isExpiredStatus(file, nowMs))) continue;
+				// A writer may have refreshed or replaced this file since the scan.
+				await withTaskLock(path.basename(name, ".json"), async () => {
+					if (!(await isExpiredStatus(file, nowMs))) return;
+					await fs.unlink(file);
+					removed++;
+				});
 			} else {
 				if (!name.endsWith(".log")) continue;
 				const { mtimeMs } = await fs.stat(file);
 				if (nowMs - mtimeMs <= KEEP_LOG_S * 1000) continue;
+				await fs.rm(file, { force: true });
+				removed++;
 			}
-			await fs.rm(file, { force: true });
-			removed++;
 		} catch (error) {
 			// Files can disappear or be partially written while a sweep is running.
 			if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") continue;
@@ -975,9 +986,6 @@ const TAIL_BYTES = 32_768;
 const BG_DIR = process.env.PI_AUTOBG_DIR
 	? process.env.PI_AUTOBG_DIR.replace(/^~/, os.homedir())
 	: path.join(os.homedir(), ".pi", "agent", "bg");
-const STATUS_DIR = process.env.PI_TASK_STATUS_DIR
-	? process.env.PI_TASK_STATUS_DIR.replace(/^~/, os.homedir())
-	: path.join(os.homedir(), ".pi", "agent", "status");
 
 // Artifact retention
 const KEEP_DONE_S = envNum("PI_AUTOBG_KEEP_DONE_MIN", 60, 1, 1440) * 60;
