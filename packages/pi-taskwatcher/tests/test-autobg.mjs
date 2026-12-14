@@ -30,10 +30,13 @@ const sent = [];
 const notes = [];
 let aborts = 0;
 let bashTool;
+let listTasks;
 const handlers = {};
 const pi = {
 	on: (ev, h) => (handlers[ev] = h),
-	registerCommand: () => {},
+	registerCommand: (name, command) => {
+		if (name === "autobg") listTasks = command.handler;
+	},
 	registerTool: (d) => (bashTool = d),
 	sendUserMessage: (text, opts) => sent.push([text, opts]),
 };
@@ -50,6 +53,12 @@ ok(bashTool.promptGuidelines.some((g) => g.includes("automatically detached")), 
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (args, signal) => bashTool.execute("tc", args, signal, undefined);
+const listing = async () => {
+	let message;
+	await listTasks("", { ui: { notify: (text) => (message = text) } });
+	return message;
+};
+ok(await listing() === "No backgrounded commands running.", "empty /autobg list");
 
 // ── 1. short command: synchronous, unchanged ────────────────────────────
 {
@@ -67,9 +76,13 @@ const run = (args, signal) => bashTool.execute("tc", args, signal, undefined);
 	ok(r.content[0].text.includes("[autobg]"), "demote notice in result");
 	ok(r.content[0].text.includes("pre"), "pre-detach output retained");
 	ok(!r.content[0].text.includes("post"), "post-detach output NOT in result");
+	const id = /task id: (\S+)/.exec(r.content[0].text)?.[1];
+	const running = await listing();
+	ok(id && running.includes(id) && running.includes(`${DIR}/bg/${id}.log`), "/autobg lists the running task and its log");
 	await sleep(4500); // command ends at t=13s; +500ms grace + margin
 	const wake = sent.find(([m]) => m.includes("Background command finished"));
 	ok(wake, "completion wake sent");
+	ok(await listing() === "No backgrounded commands running.", "finished task leaves /autobg");
 	ok(wake[0].includes("exit 0"), "wake carries exit code");
 	ok(wake[0].includes("post"), "wake carries output tail");
 	{

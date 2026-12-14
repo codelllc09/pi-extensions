@@ -443,11 +443,18 @@ export default function (pi: ExtensionAPI) {
 			const min = Math.max(1, Math.round(idleS / 60));
 			try {
 				pi.sendUserMessage(
-					`⚠️ [task-status] "${label}"${counts}${note} has shown no progress for ${min} min (as of ${stampNow()}). ` +
-						`NOTE: this notice was queued while the agent was busy and may be STALE — first re-check the current state ` +
-						`(read ${path.join(STATUS_DIR, `${id}.json`)} or run /task-status) before acting; if the task has since progressed or completed, ignore it and move on. ` +
-						`If genuinely stalled: check the process (ps aux | grep …) and its logs for the stall cause, then resume reporting with task_progress. ` +
-						`If it finished silently or was abandoned: close it out with task_progress {"action":"done"|"remove","id":"${id}"}.`,
+					`⚠️ [task-status] "${label}"${counts}${note} ` +
+						`has shown no progress for ${min} min (as of ${stampNow()}). ` +
+						"NOTE: this notice was queued while the agent was busy " +
+						"and may be STALE — first re-check the current state " +
+						`(read ${path.join(STATUS_DIR, `${id}.json`)} or run /task-status) ` +
+						"before acting; if the task has since progressed or completed, " +
+						"ignore it and move on. " +
+						"If genuinely stalled: check the process (ps aux | grep …) " +
+						"and its logs for the stall cause, " +
+						"then resume reporting with task_progress. " +
+						"If it finished silently or was abandoned: " +
+						`close it out with task_progress {"action":"done"|"remove","id":"${id}"}.`,
 					{ deliverAs: "followUp" },
 				);
 				nudgedFor.set(id, t.updated);
@@ -504,8 +511,11 @@ export default function (pi: ExtensionAPI) {
 			const note = t.note ? ` · ${t.note}` : "";
 			safeNotify(
 				ctx,
-				`[task-status] un-attributed task "${t.label ?? id}"${counts}${note} — not shown or watched in this session. ` +
-					`If it belongs here: /task-status claim ${id} · otherwise it's another conversation's (legacy writer). Full list: /task-status`,
+				`[task-status] un-attributed task "${t.label ?? id}"${counts}${note} ` +
+					"— not shown or watched in this session. " +
+					`If it belongs here: /task-status claim ${id} · ` +
+					"otherwise it's another conversation's (legacy writer). " +
+					"Full list: /task-status",
 				"warning",
 			);
 		}
@@ -690,19 +700,27 @@ export default function (pi: ExtensionAPI) {
 		name: "task_progress",
 		label: "Task Progress",
 		description:
-			"Live footer progress bar for long-running batch work (transcription, media conversion, " +
-			"downloads, multi-item loops). Call action=set BEFORE launching the job; per-unit updates " +
-			"must come from inside the running script (tools cannot fire mid-script) — the set result " +
-			"contains the exact wiring recipe; call action=done when finished.",
+			"Live footer progress bar for long-running batch work " +
+			"(transcription, media conversion, downloads, multi-item loops). " +
+			"Call action=set BEFORE launching the job; " +
+			"per-unit updates must come from inside the running script " +
+			"(tools cannot fire mid-script) — " +
+			"the set result contains the exact wiring recipe; " +
+			"call action=done when finished.",
 		promptSnippet: "task_progress — live footer progress bar for long-running batch tasks (set/bump/done/remove)",
 		promptGuidelines: [
-			"Before launching any long-running batch job (transcription, media conversion, batch downloads, " +
-				"multi-item processing loops), call task_progress with action=set so the user gets a live footer " +
-				"progress bar; wire per-unit updates into the script itself (task_status.py bump or direct JSON " +
-				"writes — recipe in the set result); call action=done when the job finishes.",
-			"Un-attributed tasks (no owner) are invisible in this session. If a task result notes a task is " +
-				"un-attributed and THIS conversation created or dispatches it (e.g. before an upgrade), adopt it " +
-				"with task_progress action=claim; never claim another conversation's task.",
+			"Before launching any long-running batch job " +
+				"(transcription, media conversion, batch downloads, " +
+				"multi-item processing loops), " +
+				"call task_progress with action=set so the user gets a live footer progress bar; " +
+				"wire per-unit updates into the script itself " +
+				"(task_status.py bump or direct JSON writes — recipe in the set result); " +
+				"call action=done when the job finishes.",
+			"Un-attributed tasks (no owner) are invisible in this session. " +
+				"If a task result notes a task is un-attributed " +
+				"and THIS conversation created or dispatches it " +
+				"(e.g. before an upgrade), adopt it with task_progress action=claim; " +
+				"never claim another conversation's task.",
 		],
 		parameters: Type.Object({
 			action: Type.Union(
@@ -865,8 +883,10 @@ export default function (pi: ExtensionAPI) {
 				(params.action === "bump" || params.action === "done")
 			) {
 				text +=
-					`\nNOTE: "${id}" is un-attributed in this session — its chip/watchdog are inactive here. ` +
-					`If THIS conversation created or dispatches it (e.g. pre-upgrade), adopt: task_progress {"action":"claim","id":"${id}"}.`;
+					`\nNOTE: "${id}" is un-attributed in this session ` +
+					"— its chip/watchdog are inactive here. " +
+					"If THIS conversation created or dispatches it (e.g. pre-upgrade), " +
+					`adopt: task_progress {"action":"claim","id":"${id}"}.`;
 			}
 			return { content: [{ type: "text" as const, text }], details: {} };
 		},

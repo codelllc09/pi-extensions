@@ -182,8 +182,10 @@ export default function (pi: any) {
 				// since setting (a sleep-resume overrun shows up here too — the wait
 				// balloons past the spec). Third person throughout: the reader is
 				// the model, the setter is the user — “you” would mismatch both.
-				`⏰ [wake] ${w.msg} — queued at ${stampNow()}, ${fmtDur(elapsedS)} after it was set. ` +
-					`If the agent was busy this was queued and may be stale — re-check the current state before acting.`,
+				`⏰ [wake] ${w.msg} — queued at ${stampNow()}, ` +
+					`${fmtDur(elapsedS)} after it was set. ` +
+					"If the agent was busy this was queued and may be stale — " +
+					"re-check the current state before acting.",
 				{ deliverAs: "followUp" },
 			);
 			hook("fire", { id: w.id, msg: w.msg });

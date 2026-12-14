@@ -75,6 +75,11 @@ console.log("announced once per server");
 	ok(mcpNotes().length === 1, "second session_start does not repeat the advisory");
 }
 
+pi.getMcpServers = () => { throw new Error("registry unavailable"); };
+await handlers.mcp_servers_change({}, uiCtx);
+ok(notes.some(([text, kind]) => kind === "warning" && text.includes("registry unavailable")),
+	"a failed registry check warns the user");
+await handlers.session_shutdown();
 rmSync(scratch, { recursive: true, force: true });
 console.log(fail === 0 ? `mcp-timeout: ${pass} passed` : `mcp-timeout: ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

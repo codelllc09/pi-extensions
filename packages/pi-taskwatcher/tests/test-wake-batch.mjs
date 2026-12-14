@@ -48,7 +48,7 @@ ok(!notes.some(([m]) => m.includes("PI_AUTOBG_WAKE_BATCH_MS")), "a valid window 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (args) => bashTool.execute("tc", args, undefined, undefined);
 const delivered = () => sent.filter(([, o]) => o?.deliverAs === "followUp");
-// The task behind a demote result has exited and been collected (bgFinish
+// The task behind a demote result has exited and been collected (finishBackground
 // writes done=1 right before the wake): proves a "held" notice is not just a
 // task that has not finished yet.
 const isDone = (r) => {
@@ -59,6 +59,18 @@ const isDone = (r) => {
 		return false;
 	}
 };
+
+// The notices fit individually and their sum fits, but the batch header would overflow.
+{
+	const { wake, flushWakes } = mod;
+	wake(pi, "first", "a".repeat(5940));
+	wake(pi, "second", "b".repeat(5940));
+	flushWakes(pi);
+	const messages = delivered().map(([text]) => text);
+	ok(messages.length === 2 && messages[0].startsWith("a") && messages[1].startsWith("b"),
+		"batch length includes the header and separator");
+	sent.length = 0;
+}
 
 // ── A. pair: completions 0.7 s apart → one message ───────────────────────
 {
