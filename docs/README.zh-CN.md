@@ -24,7 +24,7 @@
 | [`pi-web-access`](https://github.com/nicobailon/pi-web-access) | 网页搜索、抓取、PDF 提取、YouTube 与本地视频分析 |
 | [`pi-mcp-adapter`](https://github.com/nicobailon/pi-mcp-adapter) | MCP（Model Context Protocol）适配器 |
 | [`pi-subagents`](https://github.com/nicobailon/pi-subagents) | 单代理委派、脚本化多代理工作流 |
-| [`@agent-sh/computer-use-linux`](https://github.com/agent-sh/computer-use-linux) | Linux 桌面原生控制：AT-SPI 树、截图、窗口定位、输入 |
+| [`@avifen/computer-use-linux`](https://github.com/agent-sh/computer-use-linux) | Linux 桌面原生控制：AT-SPI 树、截图、窗口定位、输入 |
 | [`pi-cc-extensions`](https://github.com/minuque/pi-cc-extensions) | Claude Code 风格的 TUI 输出 |
 | [`pi-cc-steer`](https://github.com/panbergco/pi-cc-steer) | Claude Code 风格的中途转向 |
 | [`@narumitw/pi-usage`](https://github.com/narumiruna/pi-extensions) | 供应商用量、限额、重置时间、API 余额 |

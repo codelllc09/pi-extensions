@@ -28,7 +28,7 @@ pkgs=(
 	pi-web-access
 	pi-mcp-adapter
 	pi-subagents
-	@agent-sh/computer-use-linux
+	@avifen/computer-use-linux
 	pi-cc-extensions
 	pi-cc-steer
 	@narumitw/pi-usage
