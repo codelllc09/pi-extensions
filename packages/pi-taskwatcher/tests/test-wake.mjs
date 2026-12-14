@@ -145,6 +145,41 @@ ok(events.some(([e, d]) => e === "discard" && d === 1), "discard hooked");
 await sleep(1000);
 ok(!sends.some(([m]) => m.includes("survive?")), "discarded wake never fires after shutdown");
 
+console.log("two sessions loaded from the same module keep separate reminders");
+{
+	function openSession() {
+		const handlers = {};
+		const notes = [];
+		const ctx = { ui: { notify: message => notes.push(message) } };
+		let command;
+		mod.default({
+			on: (event, handler) => { handlers[event] = handler; },
+			registerCommand: (_name, definition) => { command = definition; },
+			sendUserMessage: () => {},
+		});
+		return {
+			start: () => handlers.session_start({}, ctx),
+			stop: () => handlers.session_shutdown(),
+			async run(args) {
+				await command.handler(args, ctx);
+				return notes.at(-1);
+			},
+		};
+	}
+
+	const a = openSession();
+	const b = openSession();
+	await a.start();
+	await b.start();
+	await a.run("30m only-A");
+	ok((await b.run("list")).includes("no pending"), "B cannot see A's reminder");
+	await b.run("30m only-B");
+	await b.stop();
+	const remaining = await a.run("list");
+	ok(remaining.includes("only-A") && !remaining.includes("only-B"), "closing B keeps A's reminder");
+	await a.stop();
+}
+
 console.log("zombie guard: pending wake does not keep the process alive");
 const childCode = await new Promise((resolve) => {
 	const child = spawn(process.execPath, ["--input-type=module", "-e", `

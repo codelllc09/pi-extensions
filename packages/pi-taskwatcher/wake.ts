@@ -28,9 +28,6 @@ interface Wake {
 	failedNotified: boolean;
 }
 
-const wakes = new Map<string, Wake>();
-let nextSeq = 1;
-
 // Return a timestamp or an error. The command handler adds the usage text.
 function parseWhen(
 	spec: string,
@@ -96,6 +93,9 @@ const fmtIn = (atMs: number): string => {
 };
 
 export default function (pi: any) {
+	// pi can load this module once for several sessions. Each needs its own alarms.
+	const wakes = new Map<string, Wake>();
+	let nextSeq = 1;
 	let uiCtx: any;
 
 	const notify = (ctx: any, msg: string, kind: "info" | "warning" | "error" = "info") => {
