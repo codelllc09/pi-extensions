@@ -12,7 +12,7 @@ const { default: autobg } = await import("../autobg.ts");
 
 function setup(t, before = new Map()) {
 	const handlers = new Map();
-	const events = [], pending = [], errors = [];
+	const events = [], pending = [], errors = [], sent = [];
 	const runner = new ExtensionRunner([{ handlers: before }, { handlers }], {}, process.cwd(), {}, {});
 	runner.onError((error) => errors.push(error));
 	const log = (event) => events.push([event, Date.now()]);
@@ -20,7 +20,8 @@ function setup(t, before = new Map()) {
 	runner.setUIContext({ confirm: wait, input: wait, notify: () => log("warn") }, "interactive");
 	autobg({
 		on: (name, fn) => handlers.set(name, [(event, ctx) => fn(event, { ui: ctx.ui, abort: () => log("abort") })]),
-		registerTool() {}, registerCommand() {}, sendUserMessage() {},
+		registerTool() {}, registerCommand() {},
+		sendUserMessage(text, options) { sent.push(options.deliverAs); },
 	});
 	mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 0 });
 	t.after(async () => {
@@ -29,7 +30,7 @@ function setup(t, before = new Map()) {
 		assert.deepEqual(errors, []);
 	});
 	return {
-		runner, events, pending, ui: runner.createContext().ui,
+		runner, events, pending, sent, ui: runner.createContext().ui,
 		start: (id) => runner.emit({ type: "tool_execution_start", toolCallId: id, toolName: id }),
 		advance(ms) {
 			// Advance one second at a time so each timer sees its own timestamp.
@@ -41,6 +42,27 @@ function setup(t, before = new Map()) {
 		},
 	};
 }
+
+test("another session cannot stop a watch or flush its pending message", async (t) => {
+	const { start, advance, events, sent } = setup(t);
+	const other = {};
+	const messages = [];
+	autobg({
+		on(name, handle) { other[name] = handle; },
+		registerTool() {}, registerCommand() {},
+		sendUserMessage(text) { messages.push(text); },
+	});
+	await start("first");
+	other.agent_end();
+	other.ui_prompt_start();
+	advance(60000);
+	assert.deepEqual(events, [["warn", 30000], ["abort", 60000]]);
+	assert.deepEqual(sent, ["steer"]);
+	other.session_shutdown();
+	assert.deepEqual(messages, []);
+	advance(100);
+	assert.deepEqual(sent, ["steer", "followUp"]);
+});
 
 test("overlapping prompts protect all watched calls until the last one closes", async (t) => {
 	const { ui, start, pending, events, advance } = setup(t);

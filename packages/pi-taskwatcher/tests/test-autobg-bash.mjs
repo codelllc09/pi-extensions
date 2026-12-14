@@ -14,16 +14,38 @@ Object.assign(process.env, {
 	PI_AUTOBG_WAKE_BATCH_MS: "100",
 	PI_AUTOBG_CLEANUP: "0",
 });
-const { default: autobg, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts } = await import("../autobg.ts");
+const { default: autobg, AutoBgState, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts } = await import("../autobg.ts");
 
-function startSession(notify) {
+function openSession(id) {
 	const handlers = {};
+	const messages = [];
+	const notices = [];
+	let tool, list;
+	const ctx = {
+		sessionManager: { getSessionId: () => id },
+		ui: { notify: message => notices.push(message) },
+	};
 	autobg({
-		on: (name, handler) => { handlers[name] = handler; },
-		registerTool() {},
-		registerCommand() {},
+		on(name, handler) { handlers[name] = handler; },
+		registerTool(definition) { tool = definition; },
+		registerCommand(_name, command) { list = command.handler; },
+		sendUserMessage(text) { messages.push(text); },
 	});
-	return handlers.session_start({}, { ui: { notify }, sessionManager: { getSessionId: () => "session" } });
+	handlers.session_start({}, ctx);
+	return {
+		messages,
+		async run(command) {
+			const result = await tool.execute("probe", { command, timeout: 0.1 });
+			const id = /task id: (\S+)/.exec(result.content[0].text)?.[1];
+			assert.ok(id);
+			return id;
+		},
+		async list() {
+			await list("", ctx);
+			return notices.at(-1);
+		},
+		close: handlers.session_shutdown,
+	};
 }
 
 test("exit codes preserve failures and identify signals", () => {
@@ -35,13 +57,13 @@ test("exit codes preserve failures and identify signals", () => {
 
 test("preflight failures never start a background task", async () => {
 	const onData = () => assert.fail("unexpected output");
-	await assert.rejects(runBash({}, "echo x", root, { onData, signal: AbortSignal.abort() }), /aborted/);
-	await assert.rejects(runBash({}, "echo x", join(root, "absent"), { onData }), /Working directory/);
+	await assert.rejects(runBash(new AutoBgState({}), "echo x", root, { onData, signal: AbortSignal.abort() }), /aborted/);
+	await assert.rejects(runBash(new AutoBgState({}), "echo x", join(root, "absent"), { onData }), /Working directory/);
 });
 
 test("an exited shell keeps its status during the output grace period", async () => {
 	const output = [];
-	const result = await runBash({}, "echo error >&2; exit 17", root, {
+	const result = await runBash(new AutoBgState({}), "echo error >&2; exit 17", root, {
 		timeout: 0.09,
 		onData: (chunk) => output.push(chunk),
 	});
@@ -51,12 +73,12 @@ test("an exited shell keeps its status during the output grace period", async ()
 
 async function detach(command) {
 	const notices = [];
-	await startSession((text, kind) => notices.push([text, kind]));
 	const { promise: finished, resolve } = Promise.withResolvers();
-	const pi = { sendUserMessage: resolve };
+	const state = new AutoBgState({ sendUserMessage: resolve });
+	state.uiContext = { ui: { notify: (text, kind) => notices.push([text, kind]) } };
 	const controller = new AbortController();
 	let result = "";
-	const { exitCode } = await runBash(pi, command, root, {
+	const { exitCode } = await runBash(state, command, root, {
 		timeout: 0.1,
 		onData: (data) => { result += data; },
 		signal: controller.signal,
@@ -65,9 +87,9 @@ async function detach(command) {
 	controller.abort(); // A late Esc must leave the detached command alone.
 	assert.equal(exitCode, 0);
 	const id = /task id: (\S+)/.exec(result)?.[1];
-	assert.ok(id && listBackgroundTasks().includes(id));
+	assert.ok(id && listBackgroundTasks(state).includes(id));
 	const message = await finished;
-	assert.equal(listBackgroundTasks(), "No backgrounded commands running.");
+	assert.equal(listBackgroundTasks(state), "No backgrounded commands running.");
 	const status = JSON.parse(await readFile(join(root, id + ".json"), "utf8"));
 	assert.equal(status.owner, "owner");
 	assert.equal(status.done, 1);
@@ -86,30 +108,12 @@ test("a short explicit timeout hands off both output streams and the real exit c
 });
 
 test("switching sessions hides old tasks and their output but preserves their results", { timeout: 6000 }, async () => {
-	// pi can reuse the same module when creating a new session in this directory.
-	const messages = [];
-	function openSession(id) {
-		const handlers = {};
-		const pi = {
-			on(name, handler) { handlers[name] = handler; },
-			registerTool() {}, registerCommand() {},
-			sendUserMessage(text) { messages.push([id, text]); },
-		};
-		autobg(pi);
-		handlers.session_start({}, { sessionManager: { getSessionId: () => id }, ui: { notify() {} } });
-		return { pi, close: handlers.session_shutdown };
-	}
-
 	const first = openSession("first");
-	let notice = "";
-	await runBash(first.pi, "sleep 0.5; echo private-output; exit 7", root, {
-		timeout: 0.1, onData: (chunk) => { notice += chunk; },
-	});
-	const id = /task id: (\S+)/.exec(notice)?.[1];
-	assert.ok(id && listBackgroundTasks().includes(id));
+	const id = await first.run("sleep 0.5; echo private-output; exit 7");
+	assert.ok((await first.list()).includes(id));
 	first.close();
 	const second = openSession("second");
-	const listing = listBackgroundTasks();
+	const listing = await second.list();
 	const file = join(root, id + ".json");
 	let status;
 	for (let i = 0; i < 80; i++) {
@@ -123,7 +127,38 @@ test("switching sessions hides old tasks and their output but preserves their re
 	assert.match(status.note, /exit 7/);
 	assert.match(await readFile(join(root, "logs", id + ".log"), "utf8"), /private-output/);
 	assert.equal(listing, "No backgrounded commands running.");
-	assert.deepEqual(messages, []);
+	assert.deepEqual(first.messages, []);
+	assert.deepEqual(second.messages, []);
+});
+
+test("parallel sessions keep separate bash tasks, owners and output", { timeout: 6000 }, async (t) => {
+	const first = openSession("first");
+	t.after(first.close);
+	const before = await first.run("sleep 0.6; echo before");
+	const second = openSession("second");
+	t.after(second.close);
+	const [a, b] = await Promise.all([
+		first.run("sleep 0.5; echo only-A"),
+		second.run("sleep 0.5; echo only-B"),
+	]);
+	const firstList = await first.list();
+	const secondList = await second.list();
+	assert.ok(firstList.includes(before) && firstList.includes(a) && !firstList.includes(b));
+	assert.ok(secondList.includes(b) && !secondList.includes(before) && !secondList.includes(a));
+
+	for (let i = 0; i < 80; i++) {
+		if (first.messages.join("").includes(a) && second.messages.join("").includes(b)) break;
+		await sleep(50);
+	}
+	for (const [id, owner] of [[before, "first"], [a, "first"], [b, "second"]]) {
+		const status = JSON.parse(await readFile(join(root, id + ".json"), "utf8"));
+		assert.equal(status.owner, owner);
+	}
+	const fromFirst = first.messages.join("\n");
+	const fromSecond = second.messages.join("\n");
+	assert.ok(fromFirst.includes(before) && fromFirst.includes("only-A"));
+	assert.ok(fromSecond.includes("only-B"));
+	assert.ok(!fromFirst.includes("only-B") && !fromSecond.includes("only-A") && !fromSecond.includes(before));
 });
 
 test("a failed log directory is announced and the shell still completes", { timeout: 5000 }, async () => {
@@ -137,11 +172,12 @@ test("a failed log directory is announced and the shell still completes", { time
 
 test("cleanup warns once for repeated failures and preserves unrelated files", async () => {
 	const warnings = [];
-	await startSession((text) => warnings.push(text));
+	const state = new AutoBgState({});
+	state.uiContext = { ui: { notify: text => warnings.push(text) } };
 	const logs = join(root, "logs");
 	await rm(logs, { recursive: true, force: true });
 	await writeFile(logs, "not a directory");
-	for (let i = 0; i < 4; i++) await scanBgArtifacts();
+	for (let i = 0; i < 4; i++) await scanBgArtifacts(Date.now(), state);
 	assert.equal(warnings.length, 1);
 	assert.match(warnings[0], /artifact sweep keeps failing/);
 
@@ -154,7 +190,7 @@ test("cleanup warns once for repeated failures and preserves unrelated files", a
 	await writeFile(join(root, "bg-partial.json"), "{");
 	await writeFile(join(logs, "old.log"), "old");
 	await utimes(join(logs, "old.log"), 1, 1);
-	assert.deepEqual(await scanBgArtifacts(), { status: 1, logs: 1 });
+	assert.deepEqual(await scanBgArtifacts(Date.now(), state), { status: 1, logs: 1 });
 	await assert.rejects(readFile(join(root, "bg-complete.json")), { code: "ENOENT" });
 	for (const name of ["bg-running.json", "bg-foreign.json", "bg-partial.json"]) {
 		assert.ok((await readFile(join(root, name))).length);

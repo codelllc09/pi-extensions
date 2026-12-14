@@ -52,10 +52,11 @@ const isDone = (r) => {
 
 // The notices fit individually and their sum fits, but the batch header would overflow.
 {
-	const { wake, flushWakes } = mod;
-	wake(pi, "first", "a".repeat(5940));
-	wake(pi, "second", "b".repeat(5940));
-	flushWakes(pi);
+	const { AutoBgState, wake, flushWakes } = mod;
+	const state = new AutoBgState(pi);
+	wake(state, "first", "a".repeat(5940));
+	wake(state, "second", "b".repeat(5940));
+	flushWakes(state);
 	const messages = delivered().map(([text]) => text);
 	ok(messages.length === 2 && messages[0].startsWith("a") && messages[1].startsWith("b"),
 		"batch length includes the header and separator");
