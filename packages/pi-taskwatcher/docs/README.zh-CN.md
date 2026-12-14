@@ -78,8 +78,8 @@ bash 命令默认运行 2 分钟后转入后台。若显式设置了更短的超
 
 - 日志大小连续 30 分钟不变时提醒 agent。命令结束时，若原会话仍打开，
   会收到退出码、用时和日志末尾内容。
-- 设置 `PI_AUTOBG_BASH=off` 或使用 `pi --gondolin` 时，bash 由 pi 或其他扩展执行。
-  autobg 仍检查静默情况，不接管命令转后台。
+- 用 `PI_AUTOBG_BASH=off pi` 启动时，bash 由 pi 或其他扩展执行。
+  autobg 仍会检查命令是否停滞，但不会将命令转入后台。
 - 受监视的工具 3 分钟无进度时，autobg 发出警告，10 分钟无进度时请求 pi 中止本轮运行。
   可用 `PI_AUTOBG_NEVER_ABORT` 指定豁免工具。宿主支持时，弹窗会暂停计时。
   autobg 也会提示哪些 MCP 服务未显式设置超时。
@@ -116,7 +116,7 @@ bash 命令默认运行 2 分钟后转入后台。若显式设置了更短的超
 | `PI_TASK_MAX_FILES` | `200` | 每次扫描的文件数上限 |
 | `PI_TASK_ISOLATION` | `1` | 按归属过滤 |
 | `PI_TASK_SHOW_OWNERLESS` | `0` | 纳入无主任务，提醒前尝试认领 |
-| `PI_AUTOBG_BASH` | 未设置 | 设为 `off` 让其他工具执行 bash |
+| `PI_AUTOBG_BASH` | 未设置 | 设为 `off` 让 pi 或其他扩展执行 bash |
 | `PI_AUTOBG_DEMOTE_MS` | `120000` | 命令转后台的等待时间（毫秒） |
 | `PI_AUTOBG_DIR` | `~/.pi/agent/bg` | 专用日志目录 |
 | `PI_AUTOBG_TOUCH_S` | `30` | 后台状态更新及日志检查间隔（秒） |

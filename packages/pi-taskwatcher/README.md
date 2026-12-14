@@ -88,8 +88,8 @@ once after 1 second. The completion notification does not wait for the retry.
 - If the log size stays unchanged for 30 minutes, the agent gets a reminder.
   On completion the original session receives the exit code, duration and log
   tail if still open.
-- With `PI_AUTOBG_BASH=off` or `pi --gondolin`, pi or another extension runs
-  bash. Autobg still checks for silence but does not move commands to the background.
+- Run `PI_AUTOBG_BASH=off pi` to let pi or another extension handle bash.
+  Autobg still watches for stalled commands but won't move them to the background.
 - For watched tools, autobg warns after 3 minutes without progress and asks pi
   to abort the run after 10 minutes. Exempt tools with `PI_AUTOBG_NEVER_ABORT`.
   On supported hosts, open prompts pause the timer. Autobg also flags MCP
@@ -129,7 +129,7 @@ Closing the session cancels all pending reminders.
 | `PI_TASK_MAX_FILES` | `200` | Files per scan |
 | `PI_TASK_ISOLATION` | `1` | Filter tasks by owner |
 | `PI_TASK_SHOW_OWNERLESS` | `0` | Include ownerless tasks and try to claim them before a reminder |
-| `PI_AUTOBG_BASH` | unset | Set to `off` to defer bash |
+| `PI_AUTOBG_BASH` | unset | Set to `off` to let pi or another extension handle bash |
 | `PI_AUTOBG_DEMOTE_MS` | `120000` | Time before background handoff |
 | `PI_AUTOBG_DIR` | `~/.pi/agent/bg` | Dedicated log directory |
 | `PI_AUTOBG_TOUCH_S` | `30` | Background status and log check interval |
