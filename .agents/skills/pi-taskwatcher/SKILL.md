@@ -3,27 +3,37 @@ name: pi-taskwatcher
 description: 仅当任务提到 pi-taskwatcher 插件时读取（修改、排查、测试、发版都算）；其他情况不要加载。
 ---
 
-# pi-taskwatcher — 插件专属须知
+# pi-taskwatcher
 
-## 不变量（违反即 bug）
+## 入口
 
-1. **绝不阻塞 TUI 事件循环**：文件访问走 `fs/promises`（仅启动期一次性探测可同步）；热路径（refresh / render / tool execute）禁止 CPU 密集或大内存操作。
-2. **绝不自旋**：用户可配数值必须过 `envNum()`（非数或低于 min → 默认值并公告；高于 max → 钳到 max）；`PI_TASK_REFRESH_MS` 下限 500ms；轮询用自重排 `setTimeout`，不重叠。
-3. **绝不僵尸**：定时器的 ref/unref 必须刻意选择——清理/轮询类 `unref()`（泄漏的定时器不得吊住进程），待投递通知类必须 ref（空闲事件循环会跳过 unref 定时器）；`session_start` 重入先清旧定时器；每条 settle 路径 `clearTimeout`；扩展加载后进程必须能自行退出（测试有僵尸防护）。
-4. **绝不静默失败**：`catch` 至少做一件事——计数并最终公告 / `notify` / `isError`；新增失败路径必须配“会响”的测试；CLI 误用非零退出 + stderr。
-5. **状态文件是对外协议**：`~/.pi/agent/status/<id>.json` 改字段要向后兼容，容忍未知字段；连续 `BAD_AFTER_TICKS` 次读不出来才算问题文件，半写文件是正常瞬态。
-6. **看门狗语义**：每个 update-level 只 nudge 一次，有真进展才重新武装，每拍最多 `MAX_NUDGES_PER_TICK` 条；唤醒集 = 本会话全部任务，`HIDE_AFTER_S` 只淡出 chip；`kind:"bg"` 跳过 stale-nudge；投递失败必须公告。
-7. **对话隔离**：owner 只在创建路径写入，绝不隐式收养；footer 与唤醒只看本会话任务；未标记的活任务公告一次并给 claim 指引，已完成/过期的无主文件只列出不公告；claim 拒绝已有归属的任务。
+pi 加载 `package.json` 中的三个入口，分别调用默认导出注册事件、命令和工具。入口之间禁止互相 import。
 
-## 模块
+- `taskwatcher.ts` 从 `taskwatcher(pi)` 读起。`TaskWatcher.start` 启动轮询，`refresh` 刷新底栏并检查停滞。`/task-status` 与 `task_progress` 共用归属和保存逻辑。
+- `autobg.ts` 负责 bash 转后台、日志和状态清理、工具静默检查及 MCP 超时提示。`PI_AUTOBG_BASH=off` 或 `--gondolin` 时只监视 bash 静默，不接管执行。
+- `wake.ts` 注册 `/wake`。一次性提醒只保存在内存中，关闭会话时取消。
 
-- `taskwatcher.ts`：状态文件渲染、`task_progress` 工具、stale nudge、`/task-status`。
-- `autobg.ts`：bash 自动降级后台（BashOperations 接缝）、通用工具静默观察、defer 模式（`PI_AUTOBG_BASH=off`）。
-- `wake.ts`：`/wake`（v0.5.1 起；旧 `/wake-at` 已移除）一次性定时唤醒，会话内纯内存、不落盘；跨会话调度交给 cron。
-- 三个入口互不 import（dependency-cruiser `entry-independence`）。
+## 修改约束
+
+- 热路径使用异步文件访问，限制每轮读取数量和单文件大小。同步探测仅限加载期。轮询用 `setTimeout`，刷新结束再安排下一次，禁止重叠。重复启动不叠加定时器，关闭后旧回调不能重启轮询。
+- 轮询、清理和 `/wake` 定时器调用 `unref()`。autobg 待发送的通知批次保留引用，关闭时发出。steer 消息不合并。
+- 数值配置走各入口的 `envNum`。`PI_TASK_REFRESH_MS` 下限 500 毫秒。低于下限回退默认值，超上限时 taskwatcher 和 autobg 取上限，wake 回退默认值。
+- 保持 `<id>.json` 向后兼容。要求数字 `done` 和 `total`，缺少 `id` 时从文件名补全。增量更新保留未知字段。先写同目录临时文件再重命名。CLI 锁不覆盖插件或直接写入。
+- 目录扫描连续读取失败达到 `BAD_AFTER_TICKS` 次才公告，问题文件可在 `/task-status` 查看。新增失败路径要有可观察的反馈和测试。CLI 误用应写 stderr 并非零退出。
+- 默认按会话归属筛选底栏和提醒。无会话 ID 或 `PI_TASK_ISOLATION=0` 时不过滤。`/task-status` 跨会话列出任务，`clear` 跨会话删除状态目录内的 JSON 文件。
+- 隔离生效时，工具 `set` 创建或替换任务时写入当前归属，`bump` 只在新建时写入。CLI 保留已有归属。`claim` 可重复认领自己的任务，拒绝其他会话的任务。
+- 默认只对活跃无主任务提示认领。`PI_TASK_SHOW_OWNERLESS=1` 将无主任务纳入显示和检查，提醒前尝试认领。
+- 隐藏只影响底栏。看门狗跳过已完成、缺少时间戳及 `kind: "bg"` 的任务，按任务 ID 和 `updated` 去重，每轮最多发送 `MAX_NUDGES_PER_TICK` 条。投递失败要告警。
 
 ## 验证
 
-- `npm test`：10 个套件全绿（本地约 12 分钟，含定时等待）；`npm run check:arch`。
-- 测试观测走 `globalThis.__taskStatusTestHook` 探针；禁止为测试加 prod 分支逻辑。
-- 当前版本 0.6.0；README 与 `docs/README.zh-CN.md` 的环境变量/行为表要同步。
+在插件目录执行，测试包含真实定时等待。
+
+```bash
+../../node_modules/.bin/tsc --noEmit --skipLibCheck --strict --target es2023 --module nodenext taskwatcher.ts autobg.ts wake.ts
+npm test
+npm run check:arch
+```
+
+- 测试使用独立临时目录，只清理自身创建的文件。可复用 `__taskStatusTestHook`、`__wakeTestHook`、`__wakeTestHookParse`，不要为测试增加生产分支。
+- 版本和测试清单以 `package.json` 为准。环境变量和行为变更同步更新 `README.md` 与 `docs/README.zh-CN.md`。

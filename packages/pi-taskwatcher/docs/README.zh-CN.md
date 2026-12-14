@@ -2,33 +2,26 @@
 
 # pi-taskwatcher
 
-在 pi 底栏实时显示**任意外部进程**的进度，任务卡住时看门狗还会主动
-提醒 agent。进程只需写一个 JSON 文件；任何语言、任何机器、无需 pi
-侧任何配置。
+在 pi 底栏查看批处理进度，让长时间运行的 bash 命令自动转入后台，
+也可以用 `/wake` 设置一次性提醒。
 
-```
+```text
 ✓ Convert 153/153 100%   ◆ Transcribe 16/153 10% · 3.4h left
 ```
 
-## 约定
-
-pi 默认每 5 秒读取一次 `~/.pi/agent/status/<id>.json`。建议先写临时文件再重命名。
-默认隔离模式下，新文件若没有 `owner`，需在发起任务的会话中用
-`/task-status claim <id>` 认领，底栏才会显示。
-
-```json
-{"id":"asr","label":"Transcribe","done":16,"total":153,"note":"3.4h left","updated":1761234567}
-```
+## 安装
 
 ```bash
-echo '{"id":"x","label":"L","done":1,"total":10,"updated":'$(date +%s)'}' \
-  > ~/.pi/agent/status/x.json
+pi install npm:pi-taskwatcher
 ```
 
-## CLI
+## 跟踪任务
 
-以下示例在插件目录下运行，需已设置 `PI_SESSION_ID`。创建任务时传入会话 ID。
-后续 CLI 更新保留归属。使用 `sync` 前，先为任务设置归属。
+agent 可在启动任务前调用 `task_progress` 的 `set` 操作，返回结果会说明
+如何在脚本中上报进度。用 `bump` 增加计数，`done` 标记完成，`remove` 删除状态文件。
+
+以下示例在插件目录下运行，`PI_SESSION_ID` 需设为任务所属的会话 ID。
+可选的 `sync` 步骤会读取已有的 `out/_done.json`，统计 JSON 数组或对象的条目数。
 
 ```bash
 python3 scripts/task_status.py bump --id asr --label Transcribe --total 153 --owner "$PI_SESSION_ID"
@@ -37,43 +30,52 @@ python3 scripts/task_status.py sync --id asr --total 153 --done-file out/_done.j
 python3 scripts/task_status.py done --id asr
 ```
 
-ID 须匹配 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`。`bump --by 0` 保持计数不变。
-`sync --only-ok` 只统计数组元素或对象值中 `"ok": true`（布尔值）的条目。
+Python CLI 保留已有归属。`set`、`bump`、`done` 可用 `--owner` 补上缺失的归属，
+使用 `sync` 前请先设置。`bump --by 0` 保持计数不变。`sync --only-ok`
+只统计带布尔值 `"ok": true` 的条目。
 
-CLI 通过状态目录下的 `.task_status.lock` 串行写入。插件和直接写 JSON
-的脚本不使用这把锁，同一任务请避免混用多种写入方式。更新遇到不可读
-或格式错误的状态文件会报错并保留原文件。`ls` 仍列出正常任务，出错时非零退出。
+### 直接写 JSON
 
-## 规则
+pi 默认每 5 秒读取一次 `~/.pi/agent/status/<id>.json`。
+ID 须匹配 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`。先在同目录写临时文件，再重命名。
+更新时保留 `owner`，并将 `updated` 设为当前 Unix 时间戳（秒）。
 
-底栏默认显示最近更新的 3 个任务。打勾表示已完成。未完成任务 180 秒无更新时标记
-`stale`，任务 30 分钟无更新后隐藏。`/task-status` 列出扫描范围内的任务（含隐藏项）
-和问题文件。`/task-status clear` 会删除状态目录中所有会话的 JSON 文件。
+```json
+{"id":"asr","label":"Transcribe","done":16,"total":153,"note":"3.4h left"}
+```
 
-## Agent 工具
+默认隔离下，这个最小示例需要用 `/task-status claim asr` 认领。
+由于缺少 `updated`，认领后不会因过期而隐藏，也不会触发停滞提醒。
+`done` 和 `total` 必须是数字。缺少 `id` 时使用去掉 `.json` 的文件名。
 
-agent 可通过 `task_progress` 创建、递增、完成、删除、认领或释放任务。
-`set` 的返回结果包含在脚本中更新进度的示例。
+只有 CLI 使用 `.task_status.lock`，同一任务请只用一种写入方式。
+CLI 更新遇到不可读或格式错误的文件会报错并保留原文件。
+CLI 的 `ls` 仍列出正常任务，出错时非零退出。
 
-## 对话隔离
+## 会话与可见性
 
-能获取会话 ID 时，底栏和看门狗默认只看本会话的任务。`set` 创建或替换任务时写入
-当前会话 ID，`bump` 仅在新建任务时写入。直接更新 JSON 时需保留 `owner`。
+- `/task-status` 列出扫描范围内各会话的任务（含隐藏项）和问题文件。
+  **`/task-status clear` 会删除状态目录中所有会话的 JSON 文件。**
+- `/task-status claim <id>` 将无主任务归入当前会话，拒绝认领其他会话的任务。
+  `/task-status release <id>` 移除归属。agent 也可通过 `task_progress` 执行这两个操作。
+- 有会话 ID 时，底栏和看门狗默认只关注本会话任务。
+  隔离只影响显示和提醒，不限制写入。请为不同会话的任务使用不同的 ID。
+- 隔离生效时，**agent 工具**的 `set` 在创建或替换任务时写入当前会话 ID，
+  `bump` 仅在新建时写入。用 `bump` 或 `done` 更新已有任务会保留归属。
+- 活跃的无主任务会触发认领提示，已完成或已隐藏的任务不会。
+  `PI_TASK_SHOW_OWNERLESS=1` 会纳入无主任务，并在提醒前尝试认领。
+  缺少会话 ID 或设置 `PI_TASK_ISOLATION=0` 时，底栏和看门狗关注所有任务。
 
-活跃的无主任务会触发认领提示，已完成或已过期的任务只列在 `/task-status` 中。
-可用 `/task-status claim <id>` 或 `task_progress` 的 `claim` 操作认领自己的任务。
-`PI_TASK_SHOW_OWNERLESS=1` 会纳入无主任务，并在提醒前尝试认领。
-`PI_TASK_ISOLATION=0` 关闭归属过滤。
+## 进度与提醒
 
-## 看门狗
+底栏默认显示符合条件且最近更新的 3 个任务。打勾表示完成。
+未完成任务超过 180 秒无更新时标记 `stale`，超过 30 分钟无更新后从底栏隐藏。
 
-看门狗检查带有 `updated` 时间戳的未完成任务，包括底栏已隐藏的任务。
-连续 `PI_TASK_WAKE_MIN` 分钟（默认 5 分钟）无更新时，发送一次 `followUp` 提醒。
-时间戳变化后才会再次提醒。`kind:"bg"` 任务由 autobg 单独检查。
+看门狗仍检查隐藏任务。默认情况下，未完成任务 5 分钟无更新时，
+看门狗会将一条 `followUp` 提醒加入队列。每次刷新最多发送一条，
+同一任务的 `updated` 变化后才会再次提醒。`kind: "bg"` 任务由 autobg 单独检查。
 
-每条排队通知（stale 唤醒、wake、autobg）都携带构建时刻的时间戳
-（本地时钟 + 显式 UTC 偏移）：排队消息可能延迟很久才送达，时间戳
-让 agent 能判断消息里“N 分钟无进展”这类数字到底有多旧。
+排队提醒带有生成时的本地时间和 UTC 偏移。收到延迟的提醒时，请先复查任务状态。
 
 Pi 用 `followUpMode` 控制排队的 followUp 消息，默认 `"one-at-a-time"` 逐条投递。
 在 `~/.pi/agent/settings.json` 中设置 `"followUpMode": "all"` 可一起投递。
@@ -81,9 +83,11 @@ Pi 用 `followUpMode` 控制排队的 followUp 消息，默认 `"one-at-a-time"`
 
 autobg 在 `PI_AUTOBG_WAKE_BATCH_MS` 窗口内合并 followUp 通知（默认 2 秒）。
 加入下一条会超过 12000 字符时，先发出已有通知。会话关闭或轮次结束时有消息
-排队，也会立即发出已有通知。steer 消息直接发送。
+排队，也会立即发出已有通知。单条通知不会拆分，steer 消息直接发送。
 
 ## Autobg
+
+用 `/autobg` 查看当前转入后台的 bash 任务。
 
 bash 命令先在前台运行，达到 `PI_AUTOBG_DEMOTE_MS`（默认 120 秒）或更短的显式
 超时时间后转入后台。前台可按 Esc 中止。转入后台后的输出写入
@@ -108,6 +112,10 @@ bash 命令先在前台运行，达到 `PI_AUTOBG_DEMOTE_MS`（默认 120 秒）
 **让位模式。** 设置 `PI_AUTOBG_BASH=off` 或使用 `pi --gondolin` 时，bash 由 pi
 或其他扩展执行。autobg 仍检查静默情况，不接管命令转后台。MCP 超时提示照常。
 
+清理默认在会话启动 30 秒后首次执行，此后每小时一次。清理范围包括已完成且
+超过 60 分钟未更新的 `kind: "bg"` 状态文件（`bg-*.json`），以及日志目录中
+超过 24 小时未修改的所有 `.log` 文件。请使用独立的日志目录。
+
 ## Wake
 
 用 `/wake` 在当前会话中设置一次性提醒。
@@ -125,35 +133,45 @@ bash 命令先在前台运行，达到 `PI_AUTOBG_DEMOTE_MS`（默认 120 秒）
 
 ## 环境变量
 
-`PI_TASK_STATUS_DIR` · `PI_TASK_MAX` · `PI_TASK_REFRESH_MS`（下限 500ms）·
-`PI_TASK_HIDE_MIN` · `PI_TASK_STALE_SEC` · `PI_TASK_WAKE`（"0" 关闭看门狗）·
-`PI_TASK_WAKE_MIN` · `PI_TASK_MAX_FILE_KB` · `PI_TASK_MAX_FILES` · `PI_TASK_ISOLATION` ·
-autobg: `PI_AUTOBG_DEMOTE_MS` · `PI_AUTOBG_STALL_S` · `PI_AUTOBG_ABORT_S` ·
-`PI_AUTOBG_MAX_AUTO_ABORTS` · `PI_AUTOBG_NEVER_ABORT`（工具名用逗号分隔）·
-`PI_AUTOBG_MAX_STALL_NOTES` · `PI_AUTOBG_BG_STUCK_S` · `PI_AUTOBG_WAKE_BATCH_MS`（下限 100 ms）·
-`PI_AUTOBG_BASH` · `PI_AUTOBG_DIR` · wake: `PI_WAKE_MAX`（5）· `PI_WAKE_MIN_S`（60）
+| 变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `PI_TASK_STATUS_DIR` | `~/.pi/agent/status` | 状态目录 |
+| `PI_TASK_MAX` | `3` | 底栏任务数上限 |
+| `PI_TASK_REFRESH_MS` | `5000` | 轮询间隔（至少 500 毫秒） |
+| `PI_TASK_HIDE_MIN` | `30` | 底栏隐藏阈值（分钟） |
+| `PI_TASK_STALE_SEC` | `180` | 标记停滞的阈值（秒） |
+| `PI_TASK_WAKE` | `1` | 设为 0 关闭任务停滞提醒 |
+| `PI_TASK_WAKE_MIN` | `5` | 停滞提醒阈值（分钟） |
+| `PI_TASK_MAX_FILE_KB` | `64` | 扫描单个文件的大小上限（KiB） |
+| `PI_TASK_MAX_FILES` | `200` | 每次扫描的文件数上限 |
+| `PI_TASK_ISOLATION` | `1` | 按归属过滤 |
+| `PI_TASK_SHOW_OWNERLESS` | `0` | 纳入无主任务 |
+| `PI_AUTOBG_BASH` | 未设置 | 设为 `off` 让其他工具执行 bash |
+| `PI_AUTOBG_DEMOTE_MS` | `120000` | 命令转后台的等待时间（毫秒） |
+| `PI_AUTOBG_DIR` | `~/.pi/agent/bg` | 专用日志目录 |
+| `PI_AUTOBG_TOUCH_S` | `30` | 后台状态更新及日志检查间隔（秒） |
+| `PI_AUTOBG_BG_STUCK_S` | `1800` | 日志大小不变的提醒阈值（秒） |
+| `PI_AUTOBG_CLEANUP` | `1` | 设为 0 禁用自动清理 |
+| `PI_AUTOBG_KEEP_DONE_MIN` | `60` | 已完成后台任务的状态保留时间（分钟） |
+| `PI_AUTOBG_KEEP_LOG_H` | `24` | 日志保留时间（小时） |
+| `PI_AUTOBG_TICK_MS` | `5000` | 工具静默检查间隔（毫秒） |
+| `PI_AUTOBG_STALL_S` | `180` | 工具静默提醒阈值（秒） |
+| `PI_AUTOBG_ABORT_S` | `600` | 请求中止的静默阈值（秒） |
+| `PI_AUTOBG_NEVER_ABORT` | `—` | 免于自动中止的工具名，逗号分隔 |
+| `PI_AUTOBG_MAX_AUTO_ABORTS` | `2` | 每种工具尝试中止的次数上限 |
+| `PI_AUTOBG_MAX_STALL_NOTES` | `2` | 每种工具静默提醒的次数上限 |
+| `PI_AUTOBG_WAKE_BATCH_MS` | `2000` | 合并通知的时间窗口（至少 100 毫秒） |
+| `PI_WAKE_MAX` | `5` | 待触发提醒数上限 |
+| `PI_WAKE_MIN_S` | `60` | 最短延迟（秒） |
 
 `PI_AUTOBG_ABORT_S` 和 `PI_AUTOBG_BG_STUCK_S` 的下限都是 60 秒。
 设为 0 时，插件会在启动时提示，并分别恢复为 600 秒和 1800 秒。
-
-## 保证
-
-- 轮询异步读取状态文件，限制单文件大小和每轮读取数量。
-- 每次刷新结束后再安排下一次轮询。轮询定时器本身不会阻止进程退出。
-- **绝不静默失败** —— 问题文件（持续损坏、超大、格式错误）被计数、公告一次、
-  并列在 `/task-status`；刷新失败与看门狗投递失败会公告；无效环境变量会报告；
-  CLI 误用（如 bump 不存在的任务）非零退出并带错误信息。
-
-## 安装
-
-```bash
-pi install npm:pi-taskwatcher
-```
 
 ## 测试
 
 ```bash
 npm test
+npm run check:arch
 ```
 
 ## 许可证
