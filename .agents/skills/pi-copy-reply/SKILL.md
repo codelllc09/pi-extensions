@@ -10,7 +10,7 @@ description: 仅当任务提到 pi-copy-reply 插件时读取（修改、排查�
 - Picker 布局常量：`LIST_ROWS = 6`、`PREVIEW_ROWS = 9`、`FULL_ROWS = PREVIEW_ROWS + LIST_ROWS - 1`；全屏视图让列表塌成 1 行，窗口总高恒定。列表窗口以选中项为中心；render 缓存 key = `width:view:index:scroll`。
 - 鼠标坐标是组件局部（`y = 0` 是第一渲染行）；单击选中、双击复制；滚轮正 delta 向下；仅全屏模式触发。
 - 剪贴板链：`getNativeClipboard()` → `wl-copy` → `xsel`；无 pbcopy / PowerShell / termux 回退（已知边界，未修别当 bug）。
-- 宿主事实（pi-tui 1.7.0 复核）：`tui.select.*` 只有 up / down / pageUp / pageDown / confirm / cancel；`wrapTextWithAnsi("")` → `[""]`，且保留前导缩进；`getNativeClipboard` 仍在 pi-tui 导出。
+- 宿主事实（pi-tui 1.10.0 复核）：`tui.select.*` 只有 up / down / pageUp / pageDown / confirm / cancel；`wrapTextWithAnsi("")` → `[""]`，且保留前导缩进；`getNativeClipboard` 仍在 pi-tui 导出。
 - `firstLine` 只剥行首 Markdown 标记与成对强调；`#1`（# 后无空格）不是标题，必须保留。
 - 验证：`npm run typecheck && npm test`（21 例，vitest）。
-- devDeps 的 pi 宿主钉 1.4.0；升级前按上面的宿主事实复核。
+- devDeps 的 pi 宿主钉 1.10.0；升级前按上面的宿主事实复核。

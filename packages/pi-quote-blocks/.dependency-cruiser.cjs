@@ -5,10 +5,10 @@ module.exports = {
 	forbidden: [
 		{
 			name: 'zero-runtime-deps',
-			comment: '扩展运行时零 npm 依赖：只许 node: 内置与 @earendil-works 宿主（含 pi-tui）',
+			comment: '扩展运行时零 npm 依赖：只许 node: 内置与 @earendil-works 宿主（含 pi-tui；依赖可能被提升到仓库根，故容忍 ../ 前缀）',
 			severity: 'error',
 			from: { path: '(^|/)quote-blocks\\.ts$' },
-			to: { pathNot: '^(node:|child_process|fs|util|node_modules/@earendil-works)' },
+			to: { pathNot: '^(node:|child_process|fs|util|(\\.\\./)*node_modules/@earendil-works)' },
 		},
 		{
 			name: 'no-circular',

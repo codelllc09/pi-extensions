@@ -1,7 +1,7 @@
 {
   "description": "Flag read-only shell checks that discard stderr (2>/dev/null), so an empty output is not mistaken for absent",
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
     "dependency-cruiser": "^18.8.0",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"

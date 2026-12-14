@@ -14,4 +14,4 @@ description: 仅当任务提到 pi-quote-blocks 插件时读取（修改、排�
 - `alt+shift+<键>` 在 pi-tui 1.4.0–1.8.0 都匹配不到任何编码（kitty CSI-u 会归一成 `alt+<键>`）；配置了这类键必须在 `session_start` 警告，不能静默失效。
 - 选区读取是唯一的内部 API：用一次性的零行 `ctx.ui.setWidget` 桥接拿到 renderer（`getActiveSelectionText` / `clearTextSelection` / `requestRender` / `hasOverlay`），且必须全屏模式；其余走公开 API。
 - 剪贴板回退（选区不可用时）：macOS `pbpaste`、Windows PowerShell `Get-Clipboard`、Linux `termux-clipboard-get` / `wl-paste` / `xclip` / `xsel`；依赖 Pi 全屏 copy-on-select（默认开）把系统剪贴板与选区同步。
-- 验证：`npm run typecheck && npm test`（57 例）。devDeps 钉 1.8.0。
+- 验证：`npm run typecheck && npm test`（57 例）。devDeps 钉 1.10.0。
