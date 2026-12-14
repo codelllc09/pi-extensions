@@ -48,8 +48,11 @@ python3 scripts/task_status.py sync --id asr --total 153 --done-file out/_done.j
 python3 scripts/task_status.py done --id asr
 ```
 
-CLI 保留已有归属，使用 `sync` 前请先设置。同一台机器上，CLI 和 pi 共用任务锁。
-总量大于 0 时，`bump` 最多增加到总量。
+同一台机器上，CLI 和 pi 共用任务锁。CLI 保留已有归属，使用 `sync` 前请先设置。
+`sync` 获取锁后才读取结果文件。
+
+总量为正时，`bump` 最多增加到总量。已有计数超过总量时，继续递增或执行 `done` 都保留原计数。
+总量未知时，`done` 使用传入的总量，否则以当前计数为总量。进度为 `0/0` 时需提供正总量。
 
 ### 直接写 JSON
 

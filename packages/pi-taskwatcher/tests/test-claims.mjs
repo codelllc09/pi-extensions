@@ -37,13 +37,13 @@ async function openSession(id) {
 	});
 	handlers.session_start({}, ctx);
 	await sleep(50); // Let the initial poll finish before creating a task.
-	return async mode => {
+	return async (mode, params = {}) => {
 		errors.length = 0;
 		reminders = 0;
 		process.env.PI_TASK_SHOW_OWNERLESS = mode === "auto" ? "1" : "0";
 		if (mode === "tool" || mode === "bump" || mode === "done") {
 			const action = mode === "tool" ? "claim" : mode;
-			const result = await tool.execute(action, { action, id: "job" });
+			const result = await tool.execute(action, { action, id: "job", ...params });
 			if (result.isError) errors.push(result.content[0].text);
 		} else {
 			await command.handler(mode === "command" ? "claim job" : "", ctx);
@@ -150,6 +150,28 @@ if (worker) {
 		await rm(blocked, { recursive: true });
 		assert.equal((await a("auto")).reminders, 1);
 		assert.equal((await read()).owner, "A");
+	});
+
+	for (const [done, total, afterBump, finalTotal] of [[11, 0, 12, 12], [7, 5, 7, 5], [4, 5, 5, 5]]) {
+		test(`bump and done preserve CLI progress starting at ${done}/${total}`, async () => {
+			await writeFile(file, JSON.stringify({ id: "job", owner: "A", done, total }));
+			assert.equal((await a("bump")).error, undefined);
+			const bumped = await read();
+			assert.deepEqual([bumped.done, bumped.total], [afterBump, total]);
+			assert.equal((await a("done")).error, undefined);
+			const finished = await read();
+			assert.deepEqual([finished.done, finished.total, finished.owner], [afterBump, finalTotal, "A"]);
+		});
+	}
+
+	test("done needs a count or a total", async () => {
+		const task = { id: "job", done: 0, total: 0 };
+		await writeFile(file, JSON.stringify(task));
+		assert.match((await a("done")).error, /total/);
+		assert.deepEqual(await read(), task);
+		assert.equal((await a("done", { total: 4 })).error, undefined);
+		const finished = await read();
+		assert.deepEqual([finished.done, finished.total], [4, 4]);
 	});
 
 	// Pause the real CLI after it reads the old count, before it saves the new one.

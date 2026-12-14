@@ -478,14 +478,20 @@ class TaskWatcher {
 			if (total && total >= 1) task.total = total;
 			if (params.label) task.label = params.label;
 			const step = params.n && params.n >= 1 ? params.n : 1;
-			task.done = Math.min(task.done + step, task.total);
-			const progress = `${task.label}: ${task.done}/${task.total}`;
+			// Scripts can report progress before they know the total.
+			if (task.total <= 0) task.done += step;
+			else if (!isDone(task)) task.done = Math.min(task.done + step, task.total);
+			const progress = `${task.label ?? id}: ${task.done}/${task.total}`;
 			text = isDone(task)
 				? `✓ ${progress} — complete (call action=done or remove to close out)`
 				: `◆ ${progress} ${percentComplete(task)}%`;
 		} else {
-			task.done = task.total;
-			text = `✓ ${task.label}: ${task.done}/${task.total} — complete ` +
+			if (task.total <= 0) {
+				task.total = total && total > 0 ? total : task.done;
+				if (task.total <= 0) throw new Error("done needs a positive count or total");
+			}
+			task.done = Math.max(task.done, task.total);
+			text = `✓ ${task.label ?? id}: ${task.done}/${task.total} — complete ` +
 				`(chip auto-hides after ${Math.round(HIDE_AFTER_S / 60)} min)`;
 		}
 		if (params.note) task.note = params.note;

@@ -295,7 +295,13 @@ def mark_complete(status_dir: str, args: argparse.Namespace) -> int:
         if not task:
             print(f"no such task: {args.id}", file=sys.stderr)
             return 1
-        task["done"] = task["total"]
+        # For an open-ended task the final count becomes its total.
+        if task["total"] <= 0:
+            task["total"] = args.total if args.total and args.total > 0 else task["done"]
+            if task["total"] <= 0:
+                print("done needs a positive count or --total", file=sys.stderr)
+                return 1
+        task["done"] = max(task["done"], task["total"])
         if args.note is not None:
             task["note"] = args.note
         if args.owner and not task.get("owner"):
@@ -305,23 +311,25 @@ def mark_complete(status_dir: str, args: argparse.Namespace) -> int:
 
 
 def sync_progress(status_dir: str, args: argparse.Namespace) -> int:
-    try:
-        with open(os.path.expanduser(args.done_file), encoding="utf-8") as file:
-            results = json.load(file)
-    except (OSError, ValueError) as error:
-        print(f"cannot read done-file: {error}", file=sys.stderr)
-        return 1
-
-    if not isinstance(results, (dict, list)):
-        print("done-file must be a JSON object or array", file=sys.stderr)
-        return 1
-
-    entries = results.values() if isinstance(results, dict) else results
-    done = len(entries)
-    if args.only_ok:
-        done = sum(1 for entry in entries if isinstance(entry, dict) and entry.get("ok") is True)
-
     with lock_task(status_dir, args.id):
+        # The results may change while another writer holds the lock.
+        try:
+            path = os.path.realpath(os.path.expanduser(args.done_file))
+            with open(path, encoding="utf-8", opener=open_regular_file) as file:
+                results = json.load(file)
+        except (OSError, ValueError) as error:
+            print(f"cannot read done-file: {error}", file=sys.stderr)
+            return 1
+
+        if not isinstance(results, (dict, list)):
+            print("done-file must be a JSON object or array", file=sys.stderr)
+            return 1
+
+        entries = results.values() if isinstance(results, dict) else results
+        done = len(entries)
+        if args.only_ok:
+            done = sum(1 for entry in entries if isinstance(entry, dict) and entry.get("ok") is True)
+
         task = read_task(status_dir, args.id)
         task["label"] = args.label or task.get("label") or args.id
         task["total"] = args.total if args.total is not None else task.get("total", done)

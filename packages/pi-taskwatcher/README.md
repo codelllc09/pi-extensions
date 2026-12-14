@@ -51,9 +51,12 @@ python3 scripts/task_status.py sync --id asr --total 153 --done-file out/_done.j
 python3 scripts/task_status.py done --id asr
 ```
 
-The CLI preserves the owner. Set it before using `sync`.
-The CLI and pi share a per-task lock on the same machine.
-With a positive total, `bump` stops at that total.
+The CLI and pi share a per-task lock on the same machine. The CLI preserves
+the owner. Set it before using `sync`, which reads the results file after locking.
+
+Positive increments stop at a known total. They and `done` preserve any excess count.
+If the total is unknown, `done` uses the supplied total or the current count.
+At `0/0`, supply a positive total to finish.
 
 ### Write JSON directly
 

@@ -89,6 +89,9 @@ class TaskStatusTest(unittest.TestCase):
         result = self.cli("bump", "--id", "a", success=False)
         self.assertIn("a.json", result.stderr)
         self.assertTrue(self.task.is_fifo())
+        result = self.cli("sync", "--id", "b", "--done-file", self.task, success=False)
+        self.assertIn("done-file", result.stderr)
+        self.assertFalse((self.status / ".task-b.lock").exists())
         self.cli("set", "--id", "b", "--total", "4")
 
     @unittest.skipIf(os.name == "nt", "creating symlinks may require privileges")
@@ -125,6 +128,23 @@ class TaskStatusTest(unittest.TestCase):
             self.cli("bump", "--id", "a", "--by", step)
             self.assertEqual(json.loads(self.task.read_text())["done"], 7)
 
+    def test_done_preserves_unknown_and_excess_counts(self):
+        for done, total, expected in [(11, 0, 11), (7, 5, 5)]:
+            with self.subTest(done=done, total=total):
+                self.cli("set", "--id", "a", "--done", str(done), "--total", str(total))
+                self.cli("done", "--id", "a")
+                task = json.loads(self.task.read_text())
+                self.assertEqual((task["done"], task["total"]), (done, expected))
+
+    def test_done_needs_a_count_or_total(self):
+        self.cli("set", "--id", "a")
+        original = self.task.read_text()
+        self.cli("done", "--id", "a", success=False)
+        self.assertEqual(self.task.read_text(), original)
+        self.cli("done", "--id", "a", "--total", "4")
+        task = json.loads(self.task.read_text())
+        self.assertEqual((task["done"], task["total"]), (4, 4))
+
     def test_only_ok_counts_boolean_true_in_objects_and_arrays(self):
         entries = [{"ok": True}, {"ok": False}, {"ok": "false"}, {"ok": 1}, {}, None]
         results = self.root / "results.json"
@@ -153,17 +173,18 @@ class TaskStatusTest(unittest.TestCase):
 
     def test_all_mutations_wait_for_the_plugin_before_reading(self):
         results = self.root / "results.json"
-        results.write_text("[1, 2]")
         lock = self.status / ".task-a.lock"
         marker = lock / f"writer-{os.getpid()}"
 
         def finish_plugin_write(_delay):
+            results.write_text("[1, 2]")
             self.task.write_text('{"done":4,"total":9,"owner":"A"}')
             marker.unlink()
             lock.rmdir()
 
         for command, count in (("set", 4), ("bump", 5), ("done", 9), ("sync", 2), ("rm", None)):
             with self.subTest(command=command):
+                results.write_text("[1]")
                 self.task.write_text('{"done":1,"total":5}')
                 lock.mkdir()
                 marker.touch()
