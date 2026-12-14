@@ -145,6 +145,13 @@ class TaskStatusTest(unittest.TestCase):
         task = json.loads(self.task.read_text())
         self.assertEqual((task["done"], task["total"]), (4, 4))
 
+    def test_done_updates_the_label_only_when_supplied(self):
+        self.cli("set", "--id", "a", "--label", "Original", "--owner", "A", "--total", "4")
+        self.assertIn("Renamed 4/4", self.cli("done", "--id", "a", "--label", "Renamed").stdout)
+        self.cli("done", "--id", "a")
+        task = json.loads(self.task.read_text())
+        self.assertEqual((task["label"], task["owner"]), ("Renamed", "A"))
+
     def test_only_ok_counts_boolean_true_in_objects_and_arrays(self):
         entries = [{"ok": True}, {"ok": False}, {"ok": "false"}, {"ok": 1}, {}, None]
         results = self.root / "results.json"

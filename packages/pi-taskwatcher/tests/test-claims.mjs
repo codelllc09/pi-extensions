@@ -174,6 +174,20 @@ if (worker) {
 		assert.deepEqual([finished.done, finished.total], [4, 4]);
 	});
 
+	test("done assigns the creator only for a new task and accepts a new label", async () => {
+		await rm(file, { force: true });
+		assert.equal((await a("done", { total: 4, label: "New" })).error, undefined);
+		const created = await read();
+		assert.deepEqual([created.owner, created.label, created.done], ["A", "New", 4]);
+		assert.equal((await b("done", { label: "Renamed" })).error, undefined);
+		const renamed = await read();
+		assert.deepEqual([renamed.owner, renamed.label], ["A", "Renamed"]);
+		await reset();
+		assert.equal((await a("done", { label: "Legacy" })).error, undefined);
+		const legacy = await read();
+		assert.deepEqual([legacy.owner, legacy.label], [undefined, "Legacy"]);
+	});
+
 	// Pause the real CLI after it reads the old count, before it saves the new one.
 	const pauseBeforeSave = `
 import task_status as cli
