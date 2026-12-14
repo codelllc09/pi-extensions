@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager, suppress
+import errno
 import json
 import math
 import os
@@ -105,7 +106,7 @@ def task_path(status_dir: str, task_id: str) -> str:
 
 
 def open_regular_file(path: str, flags: int) -> int:
-    # Opening a pipe must not stall other tasks while the directory is locked.
+    # Never block on a pipe while holding the task lock.
     if os.path.islink(path):
         raise ValueError(f"refusing to open a symbolic link: {path}")
     flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -120,19 +121,68 @@ def open_regular_file(path: str, flags: int) -> int:
 
 
 @contextmanager
-def lock_status_dir(status_dir: str):
+def lock_task(status_dir: str, task_id: str):
+    """Use the same lock directory and PID marker as taskwatcher.ts."""
     os.makedirs(status_dir, exist_ok=True)
-    # The JSON file is replaced on each write. Lock a stable file instead.
-    lock_path = os.path.join(status_dir, ".task_status.lock")
-    with open(lock_path, "a+b", opener=open_regular_file) as lock:
-        if os.name == "nt":
-            import msvcrt
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+    lock = os.path.join(status_dir, f".task-{task_id}.lock")
+    with tempfile.TemporaryDirectory(dir=status_dir, prefix=".task-lock-") as staging:
+        # Publish the marker with the directory. A rename cannot replace a nonempty lock.
+        with open(os.path.join(staging, f"writer-{os.getpid()}"), "x"):
+            pass
+        for _ in range(100):
+            try:
+                os.rename(staging, lock)
+                break
+            except OSError as error:
+                if error.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise
+            remove_abandoned_lock(lock)
+            time.sleep(0.01)
         else:
-            import fcntl
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+            raise TimeoutError(f'task "{task_id}" is busy — try again')
+        try:
+            yield
+        finally:
+            # Move our lock out of the way before cleaning up the private directory.
+            os.rename(lock, staging)
+
+
+def remove_abandoned_lock(lock: str) -> None:
+    try:
+        entries = os.listdir(lock)
+        if len(entries) != 1:
+            return
+        writer = re.fullmatch(r"writer-([1-9][0-9]{0,9})", entries[0])
+        if not writer or not writer_exited(int(writer[1])):
+            return
+        # Another process may have taken over. Only remove the dead writer's marker.
+        os.unlink(os.path.join(lock, entries[0]))
+        os.rmdir(lock)
+    except OSError as error:
+        if error.errno not in (errno.ENOENT, errno.ENOTEMPTY, errno.EEXIST):
+            raise
+
+
+def writer_exited(pid: int) -> bool:
+    if os.name == "nt":
+        # On Windows os.kill is not a safe way to probe a process.
+        import _winapi
+        try:
+            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+        except OSError as error:
+            return error.winerror == 87  # ERROR_INVALID_PARAMETER: no such process.
+        try:
+            return _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_OBJECT_0
+        finally:
+            _winapi.CloseHandle(handle)
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except (PermissionError, OverflowError):
+        return False
+    return False
 
 
 def read_task(status_dir: str, task_id: str) -> dict:
@@ -189,7 +239,7 @@ def format_progress(task: dict) -> str:
 
 
 def set_progress(status_dir: str, args: argparse.Namespace) -> int:
-    with lock_status_dir(status_dir):
+    with lock_task(status_dir, args.id):
         task = read_task(status_dir, args.id)
         task["label"] = args.label or task.get("label") or args.id
         task["total"] = args.total if args.total is not None else task.get("total", 0)
@@ -205,7 +255,7 @@ def set_progress(status_dir: str, args: argparse.Namespace) -> int:
 
 
 def increment_progress(status_dir: str, args: argparse.Namespace) -> int:
-    with lock_status_dir(status_dir):
+    with lock_task(status_dir, args.id):
         task = read_task(status_dir, args.id)
         if not task and args.total is None:
             print(
@@ -221,7 +271,14 @@ def increment_progress(status_dir: str, args: argparse.Namespace) -> int:
             task["label"] = args.label
         if args.total is not None:
             task["total"] = args.total
-        task["done"] = task.get("done", 0) + args.by
+        previous = task.get("done", 0)
+        total = task["total"]
+        # Stop at the total without reducing a higher count from another script.
+        if total > 0 and args.by > 0:
+            limit = max(previous, total)
+            task["done"] = min(previous + args.by, limit)
+        else:
+            task["done"] = previous + args.by
         if args.note is not None:
             task["note"] = args.note
         if args.unit:
@@ -233,7 +290,7 @@ def increment_progress(status_dir: str, args: argparse.Namespace) -> int:
 
 
 def mark_complete(status_dir: str, args: argparse.Namespace) -> int:
-    with lock_status_dir(status_dir):
+    with lock_task(status_dir, args.id):
         task = read_task(status_dir, args.id)
         if not task:
             print(f"no such task: {args.id}", file=sys.stderr)
@@ -264,7 +321,7 @@ def sync_progress(status_dir: str, args: argparse.Namespace) -> int:
     if args.only_ok:
         done = sum(1 for entry in entries if isinstance(entry, dict) and entry.get("ok") is True)
 
-    with lock_status_dir(status_dir):
+    with lock_task(status_dir, args.id):
         task = read_task(status_dir, args.id)
         task["label"] = args.label or task.get("label") or args.id
         task["total"] = args.total if args.total is not None else task.get("total", done)
@@ -279,7 +336,7 @@ def sync_progress(status_dir: str, args: argparse.Namespace) -> int:
 
 def remove_task(status_dir: str, task_id: str) -> int:
     try:
-        with lock_status_dir(status_dir):
+        with lock_task(status_dir, task_id):
             os.unlink(task_path(status_dir, task_id))
         print(f"removed {task_id}")
     except FileNotFoundError:

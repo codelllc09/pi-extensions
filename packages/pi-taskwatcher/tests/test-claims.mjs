@@ -1,6 +1,6 @@
 // Race two sessions against one status file, first in one process and then in two.
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
+import { fork, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -41,8 +41,9 @@ async function openSession(id) {
 		errors.length = 0;
 		reminders = 0;
 		process.env.PI_TASK_SHOW_OWNERLESS = mode === "auto" ? "1" : "0";
-		if (mode === "tool") {
-			const result = await tool.execute("claim", { action: "claim", id: "job" });
+		if (mode === "tool" || mode === "bump" || mode === "done") {
+			const action = mode === "tool" ? "claim" : mode;
+			const result = await tool.execute(action, { action, id: "job" });
 			if (result.isError) errors.push(result.content[0].text);
 		} else {
 			await command.handler(mode === "command" ? "claim job" : "", ctx);
@@ -63,6 +64,15 @@ if (worker) {
 	let updated = Math.floor(Date.now() / 1000) - 600;
 	const read = async () => JSON.parse(await readFile(file, "utf8"));
 	const reset = () => writeFile(file, JSON.stringify({ id: "job", done: 1, total: 2, updated: --updated }));
+
+	// A waiting writer keeps its private directory until it gets the lock.
+	async function waitForWriter() {
+		for (let i = 0; i < 50; i++) {
+			if ((await readdir(dir)).some(name => name.startsWith(".task-lock-"))) return;
+			await sleep(2);
+		}
+		assert.fail("expected a waiting writer");
+	}
 
 	async function race(other) {
 		for (const mode of ["command", "tool", "auto"]) {
@@ -119,12 +129,7 @@ if (worker) {
 		assert.equal((await read()).owner, undefined);
 
 		const waiting = b("auto");
-		// The temporary lock directory appears after the poll read the old status.
-		for (let i = 0; i < 50; i++) {
-			if ((await readdir(dir)).some(name => name.startsWith(".task-lock-"))) break;
-			await sleep(2);
-		}
-		assert.ok((await readdir(dir)).some(name => name.startsWith(".task-lock-")));
+		await waitForWriter();
 		await writeFile(file, JSON.stringify({ id: "job", done: 2, total: 2, updated: updated + 1 }));
 		await rm(lock, { recursive: true });
 		const result = await waiting;
@@ -146,4 +151,43 @@ if (worker) {
 		assert.equal((await a("auto")).reminders, 1);
 		assert.equal((await read()).owner, "A");
 	});
+
+	// Pause the real CLI after it reads the old count, before it saves the new one.
+	const pauseBeforeSave = `
+import task_status as cli
+save = cli.save_progress
+def pause(*args):
+    print("ready", flush=True)
+    input()
+    save(*args)
+cli.save_progress = pause
+raise SystemExit(cli.main())
+`;
+	for (const mode of ["bump", "command", "done", "auto"]) {
+		test(`CLI bump overlaps with ${mode}`, async () => {
+			await writeFile(file, JSON.stringify({ id: "job", done: 10, total: 100, updated: --updated }));
+			const cli = spawn("python3", ["-B", "-c", pauseBeforeSave, "bump", "--id", "job", "-q"], {
+				cwd: new URL("../scripts/", import.meta.url),
+				stdio: ["pipe", "pipe", "inherit"],
+			});
+			const exit = once(cli, "exit");
+			let waiting;
+			try {
+				await once(cli.stdout, "data", { signal: AbortSignal.timeout(5000) });
+				waiting = a(mode);
+				await waitForWriter();
+			} finally {
+				cli.stdin.end("\n");
+				assert.equal((await exit)[0], 0);
+			}
+			const result = await waiting;
+			assert.equal(result.error, undefined);
+			assert.equal(result.reminders, 0);
+			const task = await read();
+			const expected = { bump: 12, command: 11, done: 100, auto: 11 };
+			assert.equal(task.done, expected[mode]);
+			assert.equal(task.owner, mode === "command" ? "A" : undefined);
+			assert.deepEqual(await readdir(dir), ["job.json"]);
+		});
+	}
 }

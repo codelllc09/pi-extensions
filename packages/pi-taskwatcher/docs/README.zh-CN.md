@@ -48,10 +48,12 @@ python3 scripts/task_status.py sync --id asr --total 153 --done-file out/_done.j
 python3 scripts/task_status.py done --id asr
 ```
 
-CLI 保留已有归属，使用 `sync` 前请先设置。同一任务请避免混用多种写入方式。
+CLI 保留已有归属，使用 `sync` 前请先设置。同一台机器上，CLI 和 pi 共用任务锁。
+总量大于 0 时，`bump` 最多增加到总量。
 
 ### 直接写 JSON
 
+直接写入会绕过任务锁，仅在没有其他写入者时使用。
 pi 默认每 5 秒读取一次 `~/.pi/agent/status/<id>.json`。
 ID 须匹配 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`。
 

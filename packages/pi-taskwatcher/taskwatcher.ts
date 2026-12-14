@@ -594,7 +594,7 @@ async function readStatusDir(problems: Map<string, BadFile>) {
 	return { tasks, truncated: Math.max(0, files.length - MAX_FILES) };
 }
 
-// Lock before reading so a second writer sees the first writer's changes.
+// The Python CLI uses the same lock directory and PID marker. Lock before reading.
 async function withTaskLock<T>(id: string, action: () => Promise<T>): Promise<T> {
 	await fs.mkdir(STATUS_DIR, { recursive: true });
 	const lock = path.join(STATUS_DIR, `.task-${id}.lock`);
@@ -745,10 +745,10 @@ function setInstructions(task: Task, cliPath: string) {
 	return [
 		`✓ Progress chip live in footer: ◆ ${label} ${done}/${total} ${percentComplete(task)}%`,
 		"",
-		"A tool call cannot fire mid-script — wire live updates into the job itself:",
-		"  per completed unit, inside the script, run ONE of:",
+		"Run this command inside the script once per completed unit.",
 		`    python3 ${cliPath} bump --id ${id}${owner ? ` --owner ${owner}` : ""}`,
-		"    or update the JSON in place with jq (PRESERVES owner — plain > redirects drop it):",
+		"The CLI shares a task lock with pi. Direct JSON writes bypass it.",
+		"Use jq instead only when no other writer can update this task.",
 		`  jq --argjson d N --argjson u $(date +%s) '.done=$d|.updated=$u' ` +
 			`${filePath} > ${filePath}.tmp && mv ${filePath}.tmp ${filePath}`,
 		"  (rewriting the full object by hand is only OK with EVERY field kept — owner included:",
@@ -783,8 +783,8 @@ const progressTool = {
 			"multi-item processing loops), " +
 			"call task_progress with action=set so the user gets a live footer progress bar; " +
 			"wire per-unit updates into the script itself " +
-			"(task_status.py bump or direct JSON writes — recipe in the set result); " +
-			"call action=done when the job finishes.",
+			"(prefer task_status.py bump as shown in the set result). " +
+			"Call action=done when the job finishes.",
 		"Un-attributed tasks (no owner) are invisible in this session. " +
 			"If a task result notes a task is un-attributed " +
 			"and THIS conversation created or dispatches it " +

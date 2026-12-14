@@ -51,11 +51,13 @@ python3 scripts/task_status.py sync --id asr --total 153 --done-file out/_done.j
 python3 scripts/task_status.py done --id asr
 ```
 
-The CLI preserves the owner. Set it before using `sync`. Avoid mixing writers
-for the same task.
+The CLI preserves the owner. Set it before using `sync`.
+The CLI and pi share a per-task lock on the same machine.
+With a positive total, `bump` stops at that total.
 
 ### Write JSON directly
 
+Direct writes bypass the task lock. Use them only when no other writer updates the task.
 pi checks `~/.pi/agent/status/<id>.json` every 5 seconds by default.
 Use an ID matching `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`.
 

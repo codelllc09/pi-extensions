@@ -113,6 +113,18 @@ class TaskStatusTest(unittest.TestCase):
         task = json.loads(self.task.read_text())
         self.assertEqual((task["done"], task["owner"], task["extra"]), (3, "first", 42))
 
+    def test_late_bumps_stop_at_the_known_total(self):
+        self.cli("bump", "--id", "a", "--total", "0", "--by", "3")
+        self.assertEqual(json.loads(self.task.read_text())["done"], 3)
+        self.cli("bump", "--id", "a", "--total", "4", "--by", "2")
+        self.assertEqual(json.loads(self.task.read_text())["done"], 4)
+        self.cli("bump", "--id", "a")
+        self.assertEqual(json.loads(self.task.read_text())["done"], 4)
+        self.task.write_text('{"done":7,"total":5}')
+        for step in ("0", "1"):
+            self.cli("bump", "--id", "a", "--by", step)
+            self.assertEqual(json.loads(self.task.read_text())["done"], 7)
+
     def test_only_ok_counts_boolean_true_in_objects_and_arrays(self):
         entries = [{"ok": True}, {"ok": False}, {"ok": "false"}, {"ok": 1}, {}, None]
         results = self.root / "results.json"
@@ -138,6 +150,57 @@ class TaskStatusTest(unittest.TestCase):
                 writer.join()
         self.assertEqual([writer.exitcode for writer in writers], [0, 0])
         self.assertEqual(json.loads(self.task.read_text())["done"], 5)
+
+    def test_all_mutations_wait_for_the_plugin_before_reading(self):
+        results = self.root / "results.json"
+        results.write_text("[1, 2]")
+        lock = self.status / ".task-a.lock"
+        marker = lock / f"writer-{os.getpid()}"
+
+        def finish_plugin_write(_delay):
+            self.task.write_text('{"done":4,"total":9,"owner":"A"}')
+            marker.unlink()
+            lock.rmdir()
+
+        for command, count in (("set", 4), ("bump", 5), ("done", 9), ("sync", 2), ("rm", None)):
+            with self.subTest(command=command):
+                self.task.write_text('{"done":1,"total":5}')
+                lock.mkdir()
+                marker.touch()
+                args = ["task_status.py", "--status-dir", str(self.status), command, "--id", "a"]
+                if command == "sync":
+                    args.extend(["--done-file", str(results)])
+                with patch.object(sys, "argv", args), patch.object(time, "sleep", finish_plugin_write):
+                    self.assertEqual(task_status.main(), 0)
+                if command == "rm":
+                    self.assertFalse(self.task.exists())
+                else:
+                    task = json.loads(self.task.read_text())
+                    self.assertEqual((task["done"], task["owner"]), (count, "A"))
+                self.assertFalse(lock.exists())
+
+    def test_busy_task_does_not_block_other_ids(self):
+        self.task.write_text('{"done":1,"total":5}')
+        lock = self.status / ".task-a.lock"
+        lock.mkdir()
+        marker = lock / f"writer-{os.getpid()}"
+        marker.touch()
+        self.cli("set", "--id", "b", "--total", "4")
+        result = self.cli("bump", "--id", "a", success=False)
+        self.assertIn("busy", result.stderr)
+        self.assertTrue(marker.exists())
+        self.assertEqual(json.loads(self.task.read_text())["done"], 1)
+        self.assertFalse(list(self.status.glob(".task-lock-*")))
+
+    def test_cli_recovers_an_abandoned_lock(self):
+        with subprocess.Popen([sys.executable, "-B", "-c", "pass"]) as child:
+            child.wait(timeout=5)
+        lock = self.status / ".task-a.lock"
+        lock.mkdir()
+        (lock / f"writer-{child.pid}").touch()
+        self.cli("bump", "--id", "a", "--total", "4")
+        self.assertEqual(json.loads(self.task.read_text())["done"], 1)
+        self.assertEqual(list(self.status.iterdir()), [self.task])
 
 
 if __name__ == "__main__":
