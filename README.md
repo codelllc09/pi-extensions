@@ -12,8 +12,11 @@ Monorepo for [Pi](https://pi.dev) extensions.
 | [`pi-session-topics`](packages/pi-session-topics) | session topic + rolling Last-3 summary chips for the footer |
 | [`pi-stderr-guard`](packages/pi-stderr-guard) | flags read-only shell checks that discard stderr, so an empty output is not mistaken for absent |
 | [`pi-taskwatcher`](packages/pi-taskwatcher) | progress chips for background tasks, auto-detached bash, hung-tool watchdog, wake-ups |
-| [`pi-transcribe`](packages/pi-transcribe) | one `transcribe()` tool: speech in audio/video becomes timestamped text |
 | [`pi-write-guard`](packages/pi-write-guard) | read-before-write for the `write` tool: no overwriting an unseen or changed file |
+
+## Unmaintained packages
+
+- [`pi-transcribe`](packages/pi-transcribe) turns speech into timestamped text. [Install it separately](packages/pi-transcribe#install).
 
 ## Recommended third-party packages
 
@@ -36,11 +39,11 @@ Not maintained here; install with `pi install npm:<name>`.
 Both scripts install into the user-level pi settings (`~/.pi/agent/settings.json`).
 
 ```bash
-./install-these-pkgs.sh          # this repo's packages: npm for published ones, this checkout for private ones (`pi-stderr-guard`, `pi-write-guard`)
+./install-these-pkgs.sh          # maintained packages from npm, private ones (`pi-stderr-guard`, `pi-write-guard`) from this clone
 ./install-recommended-pkgs.sh    # the third-party packages above
 ```
 
-Both take `-n` to print the commands without running them; `install-these-pkgs.sh --checkout` installs everything from the clone. A single package can also be fetched on demand and dropped into `~/.pi/agent/extensions/<name>/`, or the designated location inside a project directory.
+Both take `-n` to print the commands without running them. `install-these-pkgs.sh --checkout` installs the same maintained packages from the clone. A single package can also be fetched on demand and dropped into `~/.pi/agent/extensions/<name>/`, or the designated location inside a project directory.
 
 npm sources already declared in `settings.json` (and present in `~/.pi/agent/npm/package.json`) are not passed to `pi install` again — that resolves `@latest` and rewrites the lockfile. They are installed once by a bare `npm install` inside `~/.pi/agent/npm`, so the versions pinned in its `package-lock.json` apply. New sources still go through `pi install`.
 

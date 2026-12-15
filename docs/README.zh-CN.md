@@ -12,8 +12,11 @@
 | [`pi-session-topics`](../packages/pi-session-topics) | 底栏的会话主题 + 滚动的最近 3 条摘要 chip |
 | [`pi-stderr-guard`](../packages/pi-stderr-guard) | 只读检查命令丢弃 stderr 时提醒，避免把空输出当成不存在 |
 | [`pi-taskwatcher`](../packages/pi-taskwatcher) | 后台任务进度 chip、bash 自动转后台、卡死工具看门狗、唤醒 |
-| [`pi-transcribe`](../packages/pi-transcribe) | 一个 `transcribe()` 工具：音视频里的语音变成带时间戳的文本 |
 | [`pi-write-guard`](../packages/pi-write-guard) | `write` 工具先读后写：不许覆盖没读过或读后变过的文件 |
+
+## 已停止维护的包
+
+- [`pi-transcribe`](../packages/pi-transcribe) 把语音转成带时间戳的文本。可[单独安装](../packages/pi-transcribe/docs/README.zh-CN.md#安装)。
 
 ## 推荐安装的第三方包
 
@@ -36,11 +39,11 @@
 两个脚本都安装到用户级 pi 配置（`~/.pi/agent/settings.json`）。
 
 ```bash
-./install-these-pkgs.sh          # 本仓的包：已发布的走 npm，private（`pi-stderr-guard` / `pi-write-guard`）用本克隆目录
+./install-these-pkgs.sh          # 只装维护中的包，已发布的走 npm，私有包（`pi-stderr-guard`、`pi-write-guard`）用本克隆目录
 ./install-recommended-pkgs.sh    # 上面推荐的第三方包
 ```
 
-两者都支持 `-n`，只打印命令不执行；`install-these-pkgs.sh --checkout` 全部从克隆目录安装。单个包也能按需下载，移入 `~/.pi/agent/extensions/<name>/` 或项目目录下的指定位置。
+两者都支持 `-n`，只打印命令不执行。`install-these-pkgs.sh --checkout` 从克隆目录安装同一批维护中的包。单个包也能按需下载，移入 `~/.pi/agent/extensions/<name>/` 或项目目录下的指定位置。
 
 ## 许可证
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Install every package under packages/ into pi's user-scope settings
+# Install maintained packages into pi's user-scope settings
 # (~/.pi/agent/settings.json). The packages have no runtime dependencies, so
 # a plain clone works without npm install.
 #
 # Default: npm for published packages, this checkout for `private` ones (pi
 # stores a local path relative to the settings file, so the clone may live
-# anywhere but must stay). --checkout installs all of them from here.
+# anywhere but must stay). --checkout uses this clone for the same packages.
 # npm sources already declared in settings.json are installed from
 # agent/npm/package-lock.json instead of `pi install` (see install-common.sh).
 set -euo pipefail
@@ -15,8 +15,9 @@ source "$PWD/install-common.sh"
 usage() {
 	cat <<EOF
 usage: $0 [--checkout] [-n]
+  Installs maintained packages only. Skips pi-transcribe in both modes.
   (default)   published packages from npm, private ones from ./packages/<name>
-  --checkout  install all from this checkout
+  --checkout  install maintained packages from this checkout
   -n          print the commands without running them
 EOF
 }
@@ -34,12 +35,14 @@ command -v pi >/dev/null || { echo "pi not found in PATH; install pi first" >&2;
 DRY=$dry FAILED=0 LOCKED=0
 
 total=0 failed=0
-for dir in packages/*/; do
-	name=$(basename "$dir")
+for dir in packages/*; do
+	[[ -f "$dir/package.json" ]] || continue
+	name=${dir##*/}
+	[[ $name == pi-transcribe ]] && continue
 	if [[ $mode == npm ]] && ! grep -q '"private": *true' "$dir/package.json"; then
 		src="npm:$name"
 	else
-		src="./packages/$name"
+		src="./$dir"
 	fi
 	total=$((total + 1))
 	install_pkg "$src" "$name"

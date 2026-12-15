@@ -2,6 +2,8 @@
 
 # pi-transcribe
 
+> **Unmaintained.** The repository's bulk installer skips this package. See [Install](#install) for manual setup.
+
 One `transcribe()` tool (npm package `pi-transcribe`): speech in audio or
 video — talks, conversations, media URLs — becomes timestamped text. Two
 lanes, the calling model is the router. No cloud ASR and no VLM: platform
