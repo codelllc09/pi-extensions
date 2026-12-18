@@ -1,0 +1,29 @@
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getConfig } from "../config";
+
+describe("audio settings", () => {
+	it("uses the package-local backend independently of the project directory", () => {
+		const backend = resolve(import.meta.dirname, "../backend");
+		expect(getConfig({})).toEqual({
+			mode: "auto", shortcut: "alt+m", manageShortcut: "alt+a",
+			command: [join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py")],
+			directory: join(getAgentDir(), "audio-input"),
+		});
+	});
+	it("treats a custom executable as a single argument and reads settings per instance", () => {
+		expect(getConfig({
+			PI_AUDIO_INPUT_MODE: "manual", PI_AUDIO_INPUT_COMMAND: "my transcriber",
+			PI_AUDIO_INPUT_DIR: "my clips", PI_AUDIO_INPUT_KEY: "ctrl+f5", PI_AUDIO_INPUT_MANAGE_KEY: "f6",
+		})).toEqual({
+			mode: "manual", command: ["my transcriber"], directory: resolve("my clips"),
+			shortcut: "ctrl+f5", manageShortcut: "f6",
+		});
+		expect(getConfig({ PI_AUDIO_INPUT_MODE: "off" }).mode).toBe("off");
+	});
+	it("rejects typos and conflicting shortcuts", () => {
+		expect(() => getConfig({ PI_AUDIO_INPUT_MODE: "of" })).toThrow(/MODE/);
+		expect(() => getConfig({ PI_AUDIO_INPUT_KEY: "Alt+A" })).toThrow(/distinct/);
+	});
+});

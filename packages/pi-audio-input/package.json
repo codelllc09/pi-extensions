@@ -1,0 +1,28 @@
+{
+  "name": "pi-audio-input",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Record, preview and transcribe local audio in the Pi editor",
+  "license": "MIT",
+  "keywords": ["pi", "pi-extension", "pi-package", "audio", "dictation"],
+  "pi": { "extensions": ["./index.ts"] },
+  "files": ["*.ts", "backend/*.py", "backend/*.sh", "backend/pyproject.toml", "backend/uv.lock", "README.md", "docs", "LICENSE"],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --maxWorkers=1 --minWorkers=1",
+    "test:backend": "backend/.venv/bin/python -I -B tests/test_transcribe.py"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
+    "@types/node": "^26.6.6",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "engines": { "node": ">=22" }
+}
