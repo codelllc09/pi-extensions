@@ -3,11 +3,10 @@ import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 
 const BYTES_PER_SECOND = 16000 * 2;
 const BLOCK = BYTES_PER_SECOND / 20; // One column per 50 ms.
-const LEVELS = "▁▂▃▄▅▆▇█";
 export const WAVE_COLUMNS = 64;
 
 export interface Waveform {
-	bars: string;
+	levels: readonly number[];
 	seconds: number;
 }
 
@@ -16,7 +15,7 @@ export function watchWaveform(file: string, update: (frame: Waveform) => void) {
 	let fd: number | undefined;
 	let start: number | undefined;
 	let position = 0;
-	let bars = "";
+	let levels: number[] = [];
 	const timer = setInterval(() => {
 		try {
 			fd ??= openSync(file, "r");
@@ -29,14 +28,14 @@ export function watchWaveform(file: string, update: (frame: Waveform) => void) {
 			const from = Math.max(position, end - scratch.length);
 			const bytes = readSync(fd, scratch, 0, end - from, start + from);
 			if (bytes !== end - from) return;
-			for (let i = 0; i < bytes; i += BLOCK) bars += level(scratch, i);
-			bars = bars.slice(-WAVE_COLUMNS);
+			levels = levels.slice(Math.max(0, levels.length + bytes / BLOCK - WAVE_COLUMNS));
+			for (let i = 0; i < bytes; i += BLOCK) levels.push(level(scratch, i));
 			position = end;
 		} catch {
 			// The file or header may still be missing. Validate on final close.
 			return;
 		}
-		update({ bars, seconds: Math.floor(position / BYTES_PER_SECOND) });
+		update({ levels, seconds: Math.floor(position / BYTES_PER_SECOND) });
 	}, 100);
 	timer.unref();
 	return () => {
@@ -46,7 +45,7 @@ export function watchWaveform(file: string, update: (frame: Waveform) => void) {
 }
 
 // Compress RMS amplitude so quiet syllables stay visible between louder peaks.
-function level(pcm: Buffer, offset: number): string {
+function level(pcm: Buffer, offset: number): number {
 	let sum = 0;
 	for (let i = offset; i < offset + BLOCK; i += 2) {
 		const sample = pcm.readInt16LE(i);
@@ -54,7 +53,7 @@ function level(pcm: Buffer, offset: number): string {
 	}
 	const rms = Math.sqrt(sum / (BLOCK / 2)) / 32768;
 	const index = Math.floor(12 * Math.sqrt(rms));
-	return LEVELS[Math.min(index, LEVELS.length - 1)];
+	return Math.min(index, 7);
 }
 
 export function durationSeconds(file: string): number {

@@ -2,12 +2,14 @@
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
+import { WAVE_STYLES, type WaveStyle } from "./waveform.ts";
 
 export interface Config {
 	mode: "auto" | "manual" | "off";
 	command: string[];
 	shortcut: KeyId;
 	manageShortcut: KeyId;
+	waveform: WaveStyle;
 	directory: string;
 }
 
@@ -21,10 +23,13 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): Config {
 	if (shortcut.toLowerCase() === manageShortcut.toLowerCase()) {
 		throw new Error("Choose distinct audio recording and management shortcuts.");
 	}
+	const value = env.PI_AUDIO_INPUT_WAVEFORM?.trim().toLowerCase() || "dots";
+	const waveform = WAVE_STYLES.find(style => style === value);
+	if (!waveform) throw new Error(`PI_AUDIO_INPUT_WAVEFORM must be one of ${WAVE_STYLES.join(", ")}.`);
 	const custom = env.PI_AUDIO_INPUT_COMMAND?.trim();
 	const backend = join(import.meta.dirname, "backend");
 	return {
-		mode, shortcut, manageShortcut,
+		mode, shortcut, manageShortcut, waveform,
 		command: custom ? [custom] : [
 			join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py"),
 		],

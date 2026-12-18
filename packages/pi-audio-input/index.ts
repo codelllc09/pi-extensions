@@ -4,10 +4,11 @@ import { mkdirSync, mkdtempSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext, InputEvent, InputEventResult } from "@earendil-works/pi-coding-agent";
-import { matchesKey, replaceControlCharacters, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { matchesKey, replaceControlCharacters, truncateToWidth } from "@earendil-works/pi-tui";
 import { type Config, getConfig } from "./config.ts";
 import { convertAudio, durationSeconds, play, record, transcribe } from "./runtime.ts";
-import { WAVE_COLUMNS, type Waveform } from "./wav.ts";
+import type { Waveform } from "./wav.ts";
+import { renderRecording, WAVE_STYLES } from "./waveform.ts";
 
 const WIDGET = "pi-audio-input";
 const ATTACH = "Attach audio file…";
@@ -58,6 +59,7 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 	let directory: string | undefined;
 	let recording: ReturnType<typeof record> | undefined;
 	let waveform: Waveform | undefined;
+	let waveStyle = config.waveform;
 	let player: { clip: Clip; controller: AbortController } | undefined;
 	let work = Promise.resolve();
 	let refresh = () => {};
@@ -70,6 +72,7 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 	});
 	ui.setWidget(WIDGET, (tui, theme) => {
 		let rows: Clip[] = [];
+		let strip: ReturnType<typeof renderRecording> | undefined;
 		refresh = () => { if (!closed) tui.requestRender(); };
 		return {
 			invalidate() {},
@@ -84,24 +87,27 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 					const preview = replaceControlCharacters(detail.slice(0, 2 * width));
 					return truncateToWidth(`${button}${duration}  ${preview}`, width);
 				});
-				if (recording) {
-					const { bars = "", seconds = 0 } = waveform ?? {};
-					const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-					const label = width >= 34 ? "  ● Recording " : "● ";
-					const prefix = theme.fg("warning", `${label}${time}  `);
-					const hint = `  ${config.shortcut} stop  ·  Esc cancel`;
-					const room = width - visibleWidth(prefix);
-					const suffix = room >= visibleWidth(hint) + 12 ? theme.fg("muted", hint) : "";
-					const columns = Math.max(0, Math.min(WAVE_COLUMNS, room - visibleWidth(suffix)));
-					const wave = bars.padStart(WAVE_COLUMNS, "▁").slice(WAVE_COLUMNS - columns);
-					lines.push(truncateToWidth(prefix + theme.fg("accent", wave) + suffix, width));
-				}
+				strip = recording ? renderRecording(theme, width, waveStyle, config.shortcut, waveform) : undefined;
+				if (strip) lines.push(...strip.lines);
 				return lines;
 			},
 			handleMouse(event) {
-				const clip = rows[event.y];
-				if (!clip || event.button !== "left" || event.shift || event.ctrl || event.alt ||
-					event.x < 2 || event.x >= 4 + clip.label.length) return;
+				if (event.button !== "left" || event.shift || event.ctrl || event.alt) return;
+				const { x, y } = event;
+				const clip = rows[y];
+				if (recording && strip && y >= rows.length && y < rows.length + strip.lines.length) {
+					const onWave = x >= strip.start && x < strip.end;
+					const onPicker = y - rows.length === Math.floor(strip.lines.length / 2) &&
+						x >= strip.pickerStart && x < strip.pickerStart + strip.pickerWidth;
+					if (!onWave && !onPicker) return;
+					if (event.type === "press") return { handled: true, render: false };
+					if (event.type === "click") {
+						waveStyle = WAVE_STYLES[(WAVE_STYLES.indexOf(waveStyle) + 1) % WAVE_STYLES.length];
+						return { handled: true };
+					}
+					return;
+				}
+				if (!clip || x < 2 || x >= 4 + clip.label.length) return;
 				if (event.type === "press") return { handled: true, render: false };
 				if (event.type === "click") {
 					void togglePlay(clip);

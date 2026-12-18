@@ -2,11 +2,12 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { type Component, type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
+import { type Component, type TuiMouseEvent, rgbColor, visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import audioInput from "../index.ts";
 import { type Config, getConfig } from "../config.ts";
 import { convertAudio, play, record, transcribe } from "../runtime.ts";
+import { WAVE_STYLES } from "../waveform.ts";
 
 vi.mock("../config.ts", () => ({ getConfig: vi.fn() }));
 vi.mock("../runtime.ts", () => ({
@@ -46,9 +47,9 @@ afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
 });
 
-function host(mode: Config["mode"] = "auto") {
+function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dots") {
 	vi.mocked(getConfig).mockReturnValue({
-		mode, directory: root, command: ["local-asr"], shortcut: "f5", manageShortcut: "f6",
+		mode, waveform, directory: root, command: ["local-asr"], shortcut: "f5", manageShortcut: "f6",
 	});
 	const hooks: Record<string, (...args: any[]) => any> = {};
 	const keys: Record<string, () => Promise<void>> = {};
@@ -67,7 +68,11 @@ function host(mode: Config["mode"] = "auto") {
 		},
 		setWidget(_: string, factory: Function | undefined, options: unknown) {
 			if (factory) expect(options).toEqual({ placement: "aboveEditor" });
-			widget = factory?.({ requestRender() {} }, { fg: (_: string, text: string) => text });
+			widget = factory?.({ requestRender() {} }, {
+				colors: { border: rgbColor(80, 160, 210), text: rgbColor(224, 224, 224), borderMuted: rgbColor(90, 90, 90) },
+				fg: (_: string, text: string) => text,
+				style: (text: string) => text,
+			});
 		},
 	};
 	audioInput({
@@ -99,7 +104,7 @@ function host(mode: Config["mode"] = "auto") {
 			await tick();
 		},
 		render: (width = 80) => widget?.render(width),
-		click: (x: number) => widget?.handleMouse?.({ type: "click", button: "left", x, y: 0 } as TuiMouseEvent),
+		click: (x: number, y = 0) => widget?.handleMouse?.({ type: "click", button: "left", x, y } as TuiMouseEvent),
 		input: (text: string, source = "interactive") => hooks.input({ text, source }),
 	};
 }
@@ -109,20 +114,64 @@ it("renders only the active recording's waveform, time and shortcuts at the avai
 	await h.start();
 	const pending = h.toggle();
 	const update = vi.mocked(record).mock.calls[0][1]!;
-	update({ bars: "▂▄█", seconds: 69 });
-	const [line] = h.render()!;
-	expect(line).toMatch(/Recording 1:09 .*▂▄█  f5 stop .*Esc cancel/);
-	expect(visibleWidth(line)).toBeLessThanOrEqual(80);
-	expect(h.render(16)?.[0]).toMatch(/1:09 .*▂▄█$/);
-	expect(visibleWidth(h.render(5)![0])).toBeLessThanOrEqual(5);
+	update({ levels: [1, 4, 7], seconds: 69 });
+	const [top, line, bottom] = h.render()!;
+	expect(top.endsWith("⡀⡇")).toBe(true);
+	expect(line).toMatch(/REC  01:09 .*⠆⡇⡇ +↻ dots +F5 stop +Esc cancel/);
+	expect(bottom.endsWith("⠁⡇")).toBe(true);
+	expect(h.render(16)?.[1]).toMatch(/01:09 .*⠆⡇⡇$/);
 	await h.toggle();
 	await pending;
-	expect(h.render()?.[0]).not.toContain("▂▄█");
+	expect(h.render()?.[0]).not.toContain("⠆⡇⡇");
 	const again = h.toggle();
-	expect(h.render()?.at(-1)).toContain("Recording 0:00");
-	expect(h.render()?.at(-1)).not.toContain("▂▄█");
+	expect(h.render()?.at(-2)).toContain("REC  00:00");
+	expect(h.render()?.at(-2)).not.toContain("⠆⡇⡇");
 	await h.close();
 	await again;
+});
+
+it.each(WAVE_STYLES)("fits %s into narrow and wide terminals", async (style) => {
+	const h = host("off", style);
+	await h.start();
+	const pending = h.toggle();
+	vi.mocked(record).mock.calls[0][1]!({ levels: [0, 1, 2, 3, 4, 5, 6, 7], seconds: 6001 });
+	for (const width of [0, 5, 16, 40, 69, 70, 80, 120, 180]) {
+		const lines = h.render(width)!;
+		expect(lines).toHaveLength(["bars", "mini"].includes(style) ? 1 : 3);
+		for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+		if (width >= 80) expect(lines.join("")).toContain("↻ " + style);
+	}
+	await h.close();
+	await pending;
+});
+
+it("cycles the same live samples without changing the draft or another session", async () => {
+	const h = host("off");
+	const other = host("off");
+	await h.start();
+	await other.start();
+	await h.capture();
+	const pending = h.toggle();
+	const otherPending = other.toggle();
+	vi.mocked(record).mock.calls[1][1]!({ levels: [0, 7], seconds: 4 });
+	expect(h.render()?.[2]).toContain("↻ dots");
+	expect(h.click(3, 2)).toBeUndefined();
+	expect(h.click(21, 1)).toEqual({ handled: true });
+	expect(h.render()?.[2]).toContain("⠒⣿");
+	expect(other.render()?.[1]).toContain("↻ dots");
+	for (const style of ["lines", "bold", "bars", "mini", "dots"]) {
+		const rows = h.render()!;
+		const y = rows.findIndex(line => line.includes("↻"));
+		h.click(rows[y].indexOf("↻"), y);
+		expect(h.render()?.join("")).toContain("↻ " + style);
+	}
+	expect(h.render()?.[2]).toContain("00:04");
+	expect(h.ui.getEditorText()).toBe("[audio1]");
+	expect(record).toHaveBeenCalledTimes(3);
+	expect(play).not.toHaveBeenCalled();
+	await h.close();
+	await other.close();
+	await Promise.all([pending, otherPending]);
 });
 
 it("adds a playable reference, edits its transcript, and retains the submitted file", async () => {
@@ -275,7 +324,7 @@ it("isolates recordings, cancels with Esc, and cleans up on restart or shutdown"
 	await b.start();
 	a.ui.setEditorText("existing");
 	const first = a.toggle();
-	expect(a.render()?.[0]).toContain("Recording");
+	expect(a.render()?.[1]).toContain("REC");
 	const input = [...a.listeners][0];
 	expect(input("x")).toBeUndefined();
 	expect(input("\x1b")).toEqual({ consume: true });

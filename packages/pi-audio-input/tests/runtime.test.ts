@@ -154,13 +154,13 @@ describe("live waveform", () => {
 			expect(update).not.toHaveBeenCalled();
 			appendFileSync(file, Buffer.alloc(1));
 			vi.advanceTimersByTime(100);
-			expect(update).toHaveBeenLastCalledWith({ bars: "▁", seconds: 0 });
+			expect(update).toHaveBeenLastCalledWith({ levels: [0], seconds: 0 });
 			const speech = Buffer.alloc(3200);
 			for (let i = 0; i < speech.length; i += 2) speech.writeInt16LE(i < 1600 ? -1024 : 30000, i);
 			appendFileSync(file, speech);
 			vi.advanceTimersByTime(300);
 			expect(update).toHaveBeenCalledTimes(2);
-			expect(update).toHaveBeenLastCalledWith({ bars: "▁▃█", seconds: 0 });
+			expect(update).toHaveBeenLastCalledWith({ levels: [0, 2, 7], seconds: 0 });
 			expect(() => durationSeconds(file)).toThrow(/WAV/);
 		} finally {
 			stop();
@@ -178,14 +178,14 @@ describe("live waveform", () => {
 		const stopOther = watchWaveform(file + ".other", second);
 		appendFileSync(file, Buffer.alloc(32000));
 		vi.advanceTimersByTime(100);
-		expect(first).toHaveBeenLastCalledWith({ bars: "▁▁▁▁", seconds: 1 });
+		expect(first).toHaveBeenLastCalledWith({ levels: [0, 0, 0, 0], seconds: 1 });
 		stop();
 		for (let i = 0; i < 40; ++i) {
 			appendFileSync(file + ".other", Buffer.alloc(3200));
 			vi.advanceTimersByTime(100);
 		}
 		expect(first).toHaveBeenCalledTimes(1);
-		expect(second).toHaveBeenLastCalledWith({ bars: "▁".repeat(64), seconds: 4 });
+		expect(second).toHaveBeenLastCalledWith({ levels: Array(64).fill(0), seconds: 4 });
 		stopOther();
 		expect(vi.getTimerCount()).toBe(0);
 	});

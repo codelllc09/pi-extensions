@@ -18,6 +18,7 @@ pi -e ./packages/pi-audio-input/index.ts
 ## 使用
 
 - **Alt+M** 开始或停止录音。录音时，编辑器上方显示实时波形和时长。**Esc** 取消。录完后草稿里出现 `[audio1]` 等标签。
+- 录音中点击波形或 **↻** 可循环切换样式，不中断录音。选择在当前会话内生效。
 - 点击编辑器上方的 **▶** 播放或停止。**Alt+A** 管理附件，可试听、转写、修改文字、移除或添加文件。
 - 草稿里没有音频时，**Alt+A** 直接询问文件路径。也可在空编辑器里提交 `/audio <路径>`。
 - **Enter** 将标签展开为本地路径和已有转写。转写中或失败时保留草稿，可用 Alt+A 重试、编辑或选择 **Use path only** 只发送路径。
@@ -30,6 +31,7 @@ Pi 把路径和转写作为文字发给当前 Agent。内置后端只在本地�
 |---|---|
 | `PI_AUDIO_INPUT_MODE` | `auto`（默认自动）、`manual`（Alt+A 手动转写）、`off`（只发路径） |
 | `PI_AUDIO_INPUT_KEY`、`PI_AUDIO_INPUT_MANAGE_KEY` | Pi 键名，默认 `alt+m` 和 `alt+a` |
+| `PI_AUDIO_INPUT_WAVEFORM` | 居中样式 `dots`（默认点阵）、`dense`（密点）、`lines`（细线）、`bold`（粗线），单行样式 `bars`（柱状）、`mini`（微型点阵） |
 | `PI_AUDIO_INPUT_DIR` | 录音保存目录 |
 | `PI_AUDIO_INPUT_COMMAND` | 自定义可执行文件名或路径，不带参数 |
 
