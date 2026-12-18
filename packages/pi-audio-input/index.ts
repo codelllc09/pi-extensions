@@ -19,9 +19,15 @@ interface Clip {
 	recorded: boolean;
 	sent: boolean;
 	seconds?: number;
-	text: string;
+	transcript?: Transcript;
 	job?: AbortController;
 	failed?: boolean;
+}
+
+interface Transcript {
+	text: string;
+	transcriber?: string;
+	edited?: boolean;
 }
 
 export default function audioInput(pi: ExtensionAPI) {
@@ -82,7 +88,7 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 					const icon = player?.clip === clip ? "■" : "▶";
 					const duration = clip.seconds ? ` ${clip.seconds.toFixed(1)}s` : "";
 					const detail = clip.job ? "Transcribing…" : clip.failed ? "Transcription failed" :
-						clip.text || basename(clip.path);
+						clip.transcript?.text || basename(clip.path);
 					const button = theme.fg("accent", `  ${icon} ${clip.label}`);
 					const preview = replaceControlCharacters(detail.slice(0, 2 * width));
 					return truncateToWidth(`${button}${duration}  ${preview}`, width);
@@ -131,12 +137,16 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 			ui.notify(`${blocked.label} ${reason}. Use ${config.manageShortcut} to manage audio.`, "warning");
 			return { action: "handled" };
 		}
-		const text = event.text.replace(/\[audio[1-9]\d*\]/g, (label) => {
+		const text = event.text.replace(/\[audio[1-9]\d*\]/g, (label, offset: number) => {
 			const clip = clips.get(label);
 			if (!clip) return label;
 			// Pi editor history keeps the original label. Keep its transcript until shutdown.
 			clip.sent = true;
-			return `[audio: ${clip.path}]${clip.text ? "\n" + clip.text : ""}`;
+			const path = `[audio: ${clip.path}]`;
+			if (!clip.transcript) return path;
+			const next = event.text[offset + label.length];
+			const newline = next && next !== "\n" && next !== "\r" ? "\n" : "";
+			return path + "\n" + formatTranscript(clip.transcript) + newline;
 		});
 		return { action: "transform", text };
 	}
@@ -193,7 +203,7 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 		const draft = ui.getEditorText();
 		let label: string;
 		do label = `[audio${next++}]`; while (draft.includes(label));
-		const clip: Clip = { label, path, recorded: seconds !== undefined, seconds, sent: false, text: "" };
+		const clip: Clip = { label, path, recorded: seconds !== undefined, seconds, sent: false };
 		clips.set(label, clip);
 		ui.pasteToEditor(label);
 		if (config.mode === "auto") enqueue(clip);
@@ -223,7 +233,12 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 					}
 				}
 				const text = await transcribe(config.command, converted ?? clip.path, job.signal);
-				if (!job.signal.aborted) clip.text = text.split(/\r?\n/).map(replaceControlCharacters).join("\n");
+				if (!job.signal.aborted) {
+					clip.transcript = {
+						text: text.split(/\r?\n/).map(replaceControlCharacters).join("\n"),
+						transcriber: config.transcriber,
+					};
+				}
 			} catch (error) {
 				if (!job.signal.aborted) {
 					clip.failed = true;
@@ -248,7 +263,7 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 		const actions = [player?.clip === clip ? "Stop" : "Play"];
 		if (config.mode !== "off") {
 			if (!clip.job) actions.push(clip.failed ? "Retry" : "Transcribe", "Edit transcript");
-			if (clip.job || clip.failed || clip.text) actions.push("Use path only");
+			if (clip.job || clip.failed || clip.transcript) actions.push("Use path only");
 		}
 		const action = await ui.select(clip.label, [...actions, "Remove"]);
 		if (closed || !action) return;
@@ -262,16 +277,19 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 			case "Transcribe":
 				return enqueue(clip);
 			case "Edit transcript": {
-				const text = await ui.editor("Audio transcript", clip.text);
+				const previous = clip.transcript;
+				const text = (await ui.editor("Audio transcript", previous?.text ?? ""))?.trim();
 				if (closed || text === undefined) return;
-				clip.text = text.trim();
+				if (text !== previous?.text) {
+					clip.transcript = text ? { text, transcriber: previous?.transcriber, edited: true } : undefined;
+				}
 				clip.failed = false;
 				break;
 			}
 			case "Use path only":
 				clip.job?.abort();
 				clip.job = undefined;
-				clip.text = "";
+				clip.transcript = undefined;
 				clip.failed = false;
 				break;
 			case "Remove":
@@ -332,6 +350,23 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 			try { rmdirSync(directory); } catch { /* Keep submitted recordings and unrelated files. */ }
 		}
 	}
+}
+
+/** Wrap only on submission so the preview and editor always use the plain transcript. */
+function formatTranscript({ text, transcriber, edited }: Transcript): string {
+	const source = transcriber
+		? `Transcribed by ${transcriber}${edited ? " and edited by the user" : ""}.`
+		: "Provided by the user.";
+	// Use a longer fence than any backtick sequence in the recorded or edited text.
+	let length = 3;
+	for (const run of text.matchAll(/`{3,}/g)) length = Math.max(length, run[0].length + 1);
+	const fence = "`".repeat(length);
+	return [
+		`<!-- Begin transcript. ${source}`,
+		"This transcript may contain errors. Verify uncertain details against the recording or other available evidence. -->",
+		fence + "text", text, fence,
+		"<!-- End transcript -->",
+	].join("\n");
 }
 
 function isFile(path: string) {

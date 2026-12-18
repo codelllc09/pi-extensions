@@ -23,6 +23,8 @@ pi -e ./packages/pi-audio-input/index.ts
 - 草稿里没有音频时，**Alt+A** 直接询问文件路径。也可在空编辑器里提交 `/audio <路径>`。
 - **Enter** 将标签展开为本地路径和已有转写。转写中或失败时保留草稿，可用 Alt+A 重试、编辑或选择 **Use path only** 只发送路径。
 
+每段转写用独立的 `text` 代码块发送给 Agent。前后的 HTML 注释标明转写来源、是否经用户修改或手工录入，并提醒 Agent 核实存疑之处。路径和手打的消息留在块外。
+
 ## 隐私
 
 默认在本地离线转写，失败时不会自动切换到云端。提交后，Pi 会把本地路径和转写文字发给所选 Agent，它可能使用远程模型。
@@ -40,5 +42,6 @@ pi -e ./packages/pi-audio-input/index.ts
 | `PI_AUDIO_INPUT_WAVEFORM` | 居中样式 `dots`（默认点阵）、`dense`（密点）、`lines`（细线）、`bold`（粗线），单行样式 `bars`（柱状）、`mini`（微型点阵） |
 | `PI_AUDIO_INPUT_DIR` | 录音保存目录 |
 | `PI_AUDIO_INPUT_COMMAND` | 自定义可执行文件名或路径，不带参数 |
+| `PI_AUDIO_INPUT_TRANSCRIBER` | 自定义后端的公开名称，会发给 Agent。限单行、最多 80 个字符，不能含控制字符、`<`、`>` 或 `--`。留空时用通用名称。 |
 
 自定义后端或 `off` 可跳过安装脚本。后端接收一个 WAV 绝对路径（16 kHz 单声道 PCM16），在 120 秒内向标准输出写入最多 128 KiB 的 UTF-8 文本，以 0 退出。插件直接启动程序，如需额外参数请用包装脚本。

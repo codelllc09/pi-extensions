@@ -23,6 +23,8 @@ Setup downloads the [Chinese Zipformer Small CTC INT8 model](https://k2-fsa.gith
 - **Alt+A** without a label prompts for a file. You can also submit `/audio <path>` from an empty editor.
 - **Enter** expands each label into the local path and available transcript. If transcription is pending or failed, Pi restores the draft. Retry, edit or choose **Use path only** via Alt+A.
 
+Each transcript goes to the agent in a separate `text` code block. Surrounding HTML comments identify the recognizer, note any user edits or manual entry, and ask the agent to verify uncertain details. The path and your typed message stay outside the block.
+
 ## Privacy
 
 The default recognizer runs offline. A failure never triggers a cloud fallback. When you submit, Pi sends the local path and transcript as text to your chosen agent, which may use a remote model.
@@ -40,5 +42,6 @@ Submitted recordings stay under Pi's agent directory in `audio-input/`. Unsubmit
 | `PI_AUDIO_INPUT_WAVEFORM` | Centered `dots` (default), `dense`, `lines`, `bold`, or single-row `bars` and `mini` |
 | `PI_AUDIO_INPUT_DIR` | Recording directory |
 | `PI_AUDIO_INPUT_COMMAND` | Custom executable name or path, without arguments |
+| `PI_AUDIO_INPUT_TRANSCRIBER` | Optional public name for the custom backend, sent to the agent. Use one line of up to 80 characters without control characters, `<`, `>` or `--`. Defaults to a generic label. |
 
 Skip setup for a custom backend or `off`. The executable receives one absolute WAV path (16 kHz mono PCM16) and must print UTF-8 text to stdout and exit 0 within 120 seconds. Output limit is 128 KiB. Use a wrapper for extra arguments. No shell is invoked.

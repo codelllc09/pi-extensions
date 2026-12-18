@@ -50,6 +50,7 @@ afterEach(() => {
 function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dots") {
 	vi.mocked(getConfig).mockReturnValue({
 		mode, waveform, directory: root, command: ["local-asr"], shortcut: "f5", manageShortcut: "f6",
+		transcriber: "Test ASR",
 	});
 	const hooks: Record<string, (...args: any[]) => any> = {};
 	const keys: Record<string, () => Promise<void>> = {};
@@ -174,6 +175,45 @@ it("cycles the same live samples without changing the draft or another session",
 	await Promise.all([pending, otherPending]);
 });
 
+it("marks each transcript and keeps surrounding text outside its code block", async () => {
+	const h = host();
+	await h.start();
+	await h.capture();
+	await h.capture();
+	const [[a], [b]] = vi.mocked(record).mock.calls;
+	const block = [
+		"<!-- Begin transcript. Transcribed by Test ASR.",
+		"This transcript may contain errors. Verify uncertain details against the recording or other available evidence. -->",
+		"```text", "请修改这个函数", "```",
+		"<!-- End transcript -->",
+	].join("\n");
+	expect(h.input("before [audio1][audio2]after").text).toBe(
+		`before [audio: ${a}]\n${block}\n[audio: ${b}]\n${block}\nafter`,
+	);
+	expect(h.input("[audio1]\nafter").text).toBe(`[audio: ${a}]\n${block}\nafter`);
+	expect(h.ui.getEditorText()).toBe("[audio1][audio2]");
+	await h.close();
+});
+
+it("keeps embedded Markdown fences inside a user-supplied transcript", async () => {
+	const h = host("manual");
+	await h.start();
+	await h.capture();
+	const text = "示例\n```ts\nconst n = 1\n```\n````";
+	h.ui.editor.mockResolvedValue(text);
+	await h.manage("[audio1]", "Edit transcript");
+	const sent = h.input("[audio1]").text;
+	expect(sent).toContain("Provided by the user.");
+	expect(sent).not.toContain("Test ASR");
+	expect(sent).toContain(["`````text", text, "`````", "<!-- End transcript -->"].join("\n"));
+	await h.manage("[audio1]", "Transcribe");
+	expect(h.input("[audio1]").text).toContain("Transcribed by Test ASR.");
+	h.ui.editor.mockResolvedValue("");
+	await h.manage("[audio1]", "Edit transcript");
+	expect(h.input("[audio1]").text).toBe(`[audio: ${vi.mocked(record).mock.calls[0][0]}]`);
+	await h.close();
+});
+
 it("adds a playable reference, edits its transcript, and retains the submitted file", async () => {
 	const h = host();
 	await h.start();
@@ -196,7 +236,11 @@ it("adds a playable reference, edits its transcript, and retains the submitted f
 	const text = h.ui.getEditorText();
 	expect(h.input(text, "extension")).toBeUndefined();
 	expect(h.input(text, "rpc")).toBeUndefined();
-	expect(h.input(text)).toEqual({ action: "transform", text: `Keep [fig1] [audio1] [audio: ${file}]\n改这里` });
+	const sent = h.input(text);
+	expect(sent.action).toBe("transform");
+	expect(sent.text).toContain(`Keep [fig1] [audio1] [audio: ${file}]\n<!-- Begin transcript.`);
+	expect(sent.text).toContain("Transcribed by Test ASR and edited by the user.");
+	expect(sent.text).toContain("```text\n改这里\n```\n<!-- End transcript -->");
 	await h.close();
 	expect(existsSync(file)).toBe(true);
 	expect(h.ui.notify).not.toHaveBeenCalled();
@@ -222,7 +266,7 @@ it("restores pending or failed submissions, does not enqueue twice and supports 
 	await h.manage("[audio1]", "Retry");
 	expect(transcribe).toHaveBeenCalledTimes(2);
 	expect(vi.mocked(transcribe).mock.calls.map(([command]) => command)).toEqual([["local-asr"], ["local-asr"]]);
-	expect(h.input(h.ui.getEditorText()).text).toContain("请修改这个函数\ntyped since submit");
+	expect(h.input(h.ui.getEditorText()).text).toContain("请修改这个函数\n```\n<!-- End transcript -->\ntyped since submit");
 	await h.close();
 });
 
@@ -272,7 +316,9 @@ it("serializes work and can explicitly send the original path after cancelling",
 	expect(convertAudio).not.toHaveBeenCalled();
 	await h.manage("[audio1]", "Use path only");
 	const recording = vi.mocked(record).mock.calls[0][0];
-	expect(h.input(h.ui.getEditorText()).text).toBe(`[audio: ${recording}][audio: ${file}]\n请修改这个函数`);
+	const sent = h.input(h.ui.getEditorText()).text;
+	expect(sent).toContain(`[audio: ${recording}][audio: ${file}]\n<!-- Begin transcript.`);
+	expect(sent).toContain("```text\n请修改这个函数\n```");
 	expect(h.ui.notify).not.toHaveBeenCalled();
 	await h.close();
 });
