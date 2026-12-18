@@ -25,19 +25,29 @@ Setup downloads the [Chinese Zipformer Small CTC INT8 model](https://k2-fsa.gith
 
 Each transcript goes to the agent in a separate `text` code block. HTML comments mark its boundaries and identify the recognizer, user edits or manual entry. The path and your typed message stay outside the block.
 
+## Optional online transcription
+
+The [JSONC template](audio-input.jsonc) lists Microsoft Azure, Google Cloud, Doubao, Qwen, iFlytek, Tencent Cloud and Baidu. All are commented out. Skip model setup if you only use an online service.
+
+1. Copy the template to `~/.pi/agent/audio-input.jsonc` (or `$PI_CODING_AGENT_DIR/audio-input.jsonc` if set). Pi reads this file on extension load.
+2. Uncomment **one** `provider` line. Set the environment variables listed beside it before starting Pi. Keep credentials out of the file. Leave `PI_AUDIO_INPUT_COMMAND` unset.
+3. Use **Alt+A → [audio1] → Transcribe** to send a clip of up to 60 seconds. The menu names the destination. Comment out the provider and reload to return to local recognition.
+
 ## Privacy
 
 The default recognizer runs offline. A failure never triggers a cloud fallback. When you submit, Pi sends the local path and transcript as text to your chosen agent, which may use a remote model.
 
-A custom `PI_AUDIO_INPUT_COMMAND` can upload audio. With `auto`, it runs as soon as you stop recording or attach a file, before you press Enter. For per-clip control, set `PI_AUDIO_INPUT_MODE=manual` and choose **Alt+A → Transcribe** for each clip you want to share.
+Online services default to `manual`. **With `auto`, uploads start when you stop recording or attach a file, before Enter.** A custom command may also upload audio. Built-in services receive normalized audio without the local filename or WAV metadata.
 
 Submitted recordings stay under Pi's agent directory in `audio-input/`. Unsubmitted recordings are removed on normal session close. Imported originals stay in place.
 
 ## Settings
 
+The JSONC file also accepts `mode` and `waveform`. Environment variables take precedence.
+
 | Environment variable | Value |
 |---|---|
-| `PI_AUDIO_INPUT_MODE` | `auto` (default), `manual` (transcribe via Alt+A), `off` (paths only) |
+| `PI_AUDIO_INPUT_MODE` | `auto` (default for local and custom commands), `manual` (Alt+A, default online), `off` (paths only) |
 | `PI_AUDIO_INPUT_KEY`, `PI_AUDIO_INPUT_MANAGE_KEY` | Pi key IDs, default `alt+m` and `alt+a` |
 | `PI_AUDIO_INPUT_WAVEFORM` | Centered `dots` (default), `dense`, `lines`, `bold`, or single-row `bars` and `mini` |
 | `PI_AUDIO_INPUT_DIR` | Recording directory |

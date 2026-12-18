@@ -65,6 +65,32 @@ export function durationSeconds(file: string): number {
 	}
 }
 
+/** Rebuild a minimal WAV so imported metadata and trailing data never leave the device. */
+export function uploadWav(file: string): Buffer {
+	const fd = openSync(file, "r");
+	try {
+		const { offset, bytes } = pcmData(fd, fstatSync(fd).size, false);
+		if (bytes > 60 * BYTES_PER_SECOND) throw new Error("Online transcription accepts clips up to 60 seconds.");
+		const wav = Buffer.alloc(44 + bytes);
+		wav.write("RIFF");
+		wav.writeUInt32LE(36 + bytes, 4);
+		wav.write("WAVEfmt ", 8);
+		wav.writeUInt32LE(16, 16);
+		wav.writeUInt16LE(1, 20);
+		wav.writeUInt16LE(1, 22);
+		wav.writeUInt32LE(16000, 24);
+		wav.writeUInt32LE(BYTES_PER_SECOND, 28);
+		wav.writeUInt16LE(2, 32);
+		wav.writeUInt16LE(16, 34);
+		wav.write("data", 36);
+		wav.writeUInt32LE(bytes, 40);
+		if (readSync(fd, wav, 44, bytes, offset) !== bytes) throw new Error("Incomplete WAV audio.");
+		return wav;
+	} finally {
+		closeSync(fd);
+	}
+}
+
 /** Only read chunk headers and the PCM format. Live RIFF sizes aren't final yet. */
 function pcmData(fd: number, size: number, live: boolean) {
 	const buf = Buffer.alloc(16);

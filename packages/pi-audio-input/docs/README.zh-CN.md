@@ -25,19 +25,29 @@ pi -e ./packages/pi-audio-input/index.ts
 
 每段转写用独立的 `text` 代码块发送给 Agent。HTML 注释标明起止位置、转写来源及人工修改或录入情况。路径和手打的消息留在块外。
 
+## 可选的在线转写
+
+[JSONC 模板](../audio-input.jsonc)列出了微软 Azure、Google Cloud、豆包、千问、讯飞、腾讯云和百度，默认全部注释。只用在线服务时可跳过模型安装。
+
+1. 将模板复制到 `~/.pi/agent/audio-input.jsonc`。若设置了 `PI_CODING_AGENT_DIR`，请放在该目录下。插件加载时读取。
+2. 只取消**一行** `provider` 的注释。启动 Pi 前，按同行说明设置环境变量。密钥请勿写进文件，`PI_AUDIO_INPUT_COMMAND` 留空。
+3. 用 **Alt+A → [audio1] → Transcribe** 上传单段不超过 60 秒的录音。菜单会显示接收方。重新注释该行并重载插件即可恢复本地识别。
+
 ## 隐私
 
 默认在本地离线转写，失败时不会自动切换到云端。提交后，Pi 会把本地路径和转写文字发给所选 Agent，它可能使用远程模型。
 
-自定义的 `PI_AUDIO_INPUT_COMMAND` 可能上传音频。`auto` 会在停止录音或添加文件时立即调用它，无需按回车。若希望逐段决定是否上传，设为 `PI_AUDIO_INPUT_MODE=manual`，再用 **Alt+A → Transcribe** 选择要转写的片段。
+在线服务默认 `manual`，逐段手动转写。**设为 `auto` 后，停止录音或添加文件就会上传，无需按回车。** 自定义命令也可能上传音频。内置在线服务只接收规范化后的音频，不含本地文件名和 WAV 附加信息。
 
 已发送的录音保存在 Pi 的 Agent 目录下的 `audio-input/`，未发送的录音在会话正常关闭时清理。导入的原文件保留在原处。
 
 ## 设置
 
+JSONC 文件也可以设置 `mode` 和 `waveform`。环境变量优先。
+
 | 环境变量 | 取值 |
 |---|---|
-| `PI_AUDIO_INPUT_MODE` | `auto`（默认自动）、`manual`（Alt+A 手动转写）、`off`（只发路径） |
+| `PI_AUDIO_INPUT_MODE` | `auto`（本地和自定义命令默认）、`manual`（Alt+A 手动转写，在线默认）、`off`（只发路径） |
 | `PI_AUDIO_INPUT_KEY`、`PI_AUDIO_INPUT_MANAGE_KEY` | Pi 键名，默认 `alt+m` 和 `alt+a` |
 | `PI_AUDIO_INPUT_WAVEFORM` | 居中样式 `dots`（默认点阵）、`dense`（密点）、`lines`（细线）、`bold`（粗线），单行样式 `bars`（柱状）、`mini`（微型点阵） |
 | `PI_AUDIO_INPUT_DIR` | 录音保存目录 |

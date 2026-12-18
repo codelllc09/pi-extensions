@@ -232,7 +232,7 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 						clip.seconds = durationSeconds(converted);
 					}
 				}
-				const text = await transcribe(config.command, converted ?? clip.path, job.signal);
+				const text = await transcribe(config.backend, converted ?? clip.path, job.signal);
 				if (!job.signal.aborted) {
 					clip.transcript = {
 						text: text.split(/\r?\n/).map(replaceControlCharacters).join("\n"),
@@ -265,7 +265,9 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 			if (!clip.job) actions.push(clip.failed ? "Retry" : "Transcribe", "Edit transcript");
 			if (clip.job || clip.failed || clip.transcript) actions.push("Use path only");
 		}
-		const action = await ui.select(clip.label, [...actions, "Remove"]);
+		const online = typeof config.backend === "string" && config.mode !== "off";
+		const title = online ? `${clip.label} · Upload to ${config.transcriber} to transcribe` : clip.label;
+		const action = await ui.select(title, [...actions, "Remove"]);
 		if (closed || !action) return;
 		switch (action) {
 			case "Play":

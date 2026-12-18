@@ -1,0 +1,17 @@
+{
+  // Leave all lines commented for automatic offline transcription.
+  // To go online, uncomment ONE provider and set its environment variables.
+  // Never put credentials here. Built-in online services accept up to 60 s per clip.
+  // "provider": "azure",   // Microsoft Azure · AZURE_SPEECH_KEY, AZURE_SPEECH_REGION
+  // "provider": "google",  // Google Cloud · GOOGLE_ACCESS_TOKEN, GOOGLE_CLOUD_PROJECT
+  // "provider": "doubao",  // DOUBAO_API_KEY
+  // "provider": "qwen",    // DASHSCOPE_API_KEY, DASHSCOPE_WORKSPACE_ID (Beijing)
+  // "provider": "xfyun",   // XFYUN_APP_ID, XFYUN_API_KEY, XFYUN_API_SECRET
+  // "provider": "tencent", // TENCENTCLOUD_SECRET_ID, TENCENTCLOUD_SECRET_KEY
+  // "provider": "baidu",   // BAIDU_ACCESS_TOKEN
+
+  // Online defaults to manual (Alt+A → Transcribe). Auto uploads before Enter.
+  // PI_AUDIO_INPUT_MODE and PI_AUDIO_INPUT_WAVEFORM override these settings.
+  // "mode": "manual",      // manual, auto, off
+  // "waveform": "dots",    // dots, dense, lines, bold, bars, mini
+}

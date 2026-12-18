@@ -2,6 +2,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { resolve } from "node:path";
+import type { Provider } from "./config.ts";
 import { durationSeconds, watchWaveform, type Waveform } from "./wav.ts";
 
 export { durationSeconds };
@@ -43,12 +44,19 @@ export async function convertAudio(input: string, output: string, signal: AbortS
 	durationSeconds(output);
 }
 
-export async function transcribe(command: readonly string[], file: string, signal: AbortSignal): Promise<string> {
-	if (!command[0]) throw new Error("Missing transcription command.");
+export async function transcribe(backend: readonly string[] | Provider, file: string, signal: AbortSignal): Promise<string> {
+	if (typeof backend !== "string" && !backend[0]) throw new Error("Missing transcription command.");
 	await acquire(signal);
 	try {
-		const text = await run("Transcription", [...command, resolve(file)], signal).done;
+		let text: string;
+		if (typeof backend === "string") {
+			const { recognize } = await import("./cloud.ts");
+			text = await recognize(backend, file, signal, TIMEOUT_MS);
+		} else {
+			text = await run("Transcription", [...backend, resolve(file)], signal).done;
+		}
 		if (!text) throw new Error("Transcription returned no text.");
+		if (Buffer.byteLength(text) > MAX_TEXT) throw new Error("Transcript exceeds 128 KiB.");
 		return text;
 	} finally {
 		const next = queue.waiting.values().next().value;

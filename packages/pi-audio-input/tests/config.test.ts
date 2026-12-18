@@ -1,7 +1,21 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { getConfig } from "../config";
+
+let dir: string;
+const template = readFileSync(resolve(import.meta.dirname, "../audio-input.jsonc"), "utf8");
+const configure = (value: string) => writeFileSync(join(dir, "audio-input.jsonc"), value);
+beforeEach(() => {
+	dir = mkdtempSync(join(tmpdir(), "pi-audio-config-"));
+	vi.stubEnv("PI_CODING_AGENT_DIR", dir);
+});
+afterEach(() => {
+	vi.unstubAllEnvs();
+	rmSync(dir, { recursive: true, force: true });
+});
 
 describe("audio settings", () => {
 	it("uses the package-local backend independently of the project directory", () => {
@@ -9,20 +23,49 @@ describe("audio settings", () => {
 		expect(getConfig({})).toEqual({
 			mode: "auto", shortcut: "alt+m", manageShortcut: "alt+a", waveform: "dots",
 			transcriber: "Zipformer Small CTC INT8 (sherpa-onnx)",
-			command: [join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py")],
+			backend: [join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py")],
 			directory: join(getAgentDir(), "audio-input"),
 		});
 	});
 	it("keeps the offline command when cloud credentials are available", () => {
-		const config = getConfig({ GOOGLE_APPLICATION_CREDENTIALS: "credentials.json", AZURE_SPEECH_REGION: "test" });
-		expect(config.command).toEqual(getConfig({}).command);
+		const offline = getConfig({});
+		configure(template);
+		expect(getConfig({ GOOGLE_ACCESS_TOKEN: "test", AZURE_SPEECH_REGION: "test" })).toEqual(offline);
+	});
+	it("selects at most one provider, initially manual, by uncommenting the template", () => {
+		const names = [...template.matchAll(/\/\/ "provider": "(\w+)"/g)].map(match => match[1]);
+		expect(names).toEqual(["azure", "google", "doubao", "qwen", "xfyun", "tencent", "baidu"]);
+		for (const provider of names) {
+			const entry = `"provider": "${provider}"`;
+			configure(template.replace("// " + entry, entry));
+			expect(getConfig({})).toMatchObject({ backend: provider, mode: "manual" });
+		}
+	});
+	it("honors explicit mode and waveform overrides without mutating a running session", () => {
+		configure('{ /* settings */ "provider":"azure", "mode":"auto", "waveform":"mini", }');
+		const original = getConfig({});
+		expect(getConfig({ PI_AUDIO_INPUT_MODE: "off", PI_AUDIO_INPUT_WAVEFORM: "bold" }))
+			.toMatchObject({ mode: "off", waveform: "bold" });
+		expect(() => getConfig({ PI_AUDIO_INPUT_COMMAND: "custom" })).toThrow(/either/);
+		configure("{}");
+		expect(getConfig({}).backend).toBeInstanceOf(Array);
+		expect(original).toMatchObject({ mode: "auto", waveform: "mini", backend: "azure", transcriber: "Azure Speech" });
+	});
+	it("rejects malformed or conflicting settings without echoing private values", () => {
+		for (const value of ['"private"', '[]', '{"provider":"private"', '{"provider":"constructor"}',
+			'{"provider":"azure","provider":"google"}', '{"provider":"google", "mode":false}',
+			'{"apiKey":"private"}', '{"provider":"azure//private"}', '{"provider":""}']) {
+			configure(value);
+			expect(() => getConfig({})).toThrow(/audio-input\.jsonc/);
+			expect(() => getConfig({})).not.toThrow(/private/);
+		}
 	});
 	it("treats a custom executable as a single argument and reads settings per instance", () => {
 		expect(getConfig({
 			PI_AUDIO_INPUT_MODE: "manual", PI_AUDIO_INPUT_COMMAND: "my transcriber", PI_AUDIO_INPUT_WAVEFORM: " Lines ",
 			PI_AUDIO_INPUT_DIR: "my clips", PI_AUDIO_INPUT_KEY: "ctrl+f5", PI_AUDIO_INPUT_MANAGE_KEY: "f6",
 		})).toEqual({
-			mode: "manual", command: ["my transcriber"], directory: resolve("my clips"), waveform: "lines",
+			mode: "manual", backend: ["my transcriber"], directory: resolve("my clips"), waveform: "lines",
 			transcriber: "a custom speech recognition backend",
 			shortcut: "ctrl+f5", manageShortcut: "f6",
 		});

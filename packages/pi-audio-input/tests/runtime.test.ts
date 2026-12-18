@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convertAudio, durationSeconds, play, record, transcribe } from "../runtime.js";
-import { watchWaveform } from "../wav.ts";
+import { uploadWav, watchWaveform } from "../wav.ts";
+import { post } from "../cloud-http.ts";
+import { recognize } from "../cloud.ts";
 
 let dir: string;
 let file: string;
@@ -20,6 +22,7 @@ afterEach(() => {
 	controller.abort();
 	vi.useRealTimers();
 	vi.unstubAllEnvs();
+	vi.unstubAllGlobals();
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -192,6 +195,16 @@ describe("live waveform", () => {
 });
 
 describe("WAV normalization", () => {
+	it("retains only the PCM data when preparing a clip for upload", () => {
+		const input = wav();
+		input.writeInt16LE(512, 44);
+		const tag = Buffer.from("LIST\x06\0\0\0hidden");
+		const tagged = Buffer.concat([input.subarray(0, 36), tag, input.subarray(36), tag]);
+		tagged.writeUInt32LE(tagged.length - 8, 4);
+		writeFileSync(file, tagged);
+		expect(uploadWav(file)).toEqual(input);
+	});
+
 	it("rejects truncated or incorrectly formatted input", () => {
 		for (const invalid of [wav().subarray(0, 16), wav().subarray(0, 44), wav(8000)]) {
 			writeFileSync(file, invalid);
@@ -207,6 +220,65 @@ describe("WAV normalization", () => {
 		expect(durationSeconds(output)).toBe(0.2);
 		await expect(convertAudio(file, output, controller.signal)).rejects.toThrow(/ffmpeg/);
 		expect(durationSeconds(output)).toBe(0.2);
+	});
+});
+
+describe("online transcription", () => {
+	const request = vi.fn<typeof fetch>();
+	beforeEach(() => {
+		vi.stubGlobal("fetch", request.mockReset());
+		vi.stubEnv("AZURE_SPEECH_KEY", "example");
+		vi.stubEnv("AZURE_SPEECH_REGION", "eastus");
+		writeFileSync(file, wav());
+	});
+
+	it("rejects oversized audio, insecure destinations and missing credentials before sending", async () => {
+		await expect(post("http://example.invalid", {}, "", controller.signal)).rejects.toThrow(/HTTPS/);
+		vi.stubEnv("AZURE_SPEECH_KEY", "");
+		await expect(transcribe("azure", file, controller.signal)).rejects.toThrow(/AZURE_SPEECH_KEY/);
+		writeFileSync(file, wav(16000, 60 * 16000 + 1));
+		await expect(transcribe("azure", file, controller.signal)).rejects.toThrow(/60 seconds/);
+		expect(request).not.toHaveBeenCalled();
+	});
+
+	it("uses only the selected service and never includes response bodies or transport errors in the UI", async () => {
+		request.mockResolvedValueOnce(new Response("private", { status: 403 }))
+			.mockRejectedValueOnce(new Error("private"))
+			.mockResolvedValueOnce(new Response("private".repeat(160000)))
+			.mockResolvedValueOnce(Response.json({ combinedPhrases: [{ text: "  你好  " }] }));
+		await expect(transcribe("azure", file, controller.signal)).rejects.toThrow(/^Transcription failed \(HTTP 403\)\.$/);
+		for (let i = 0; i < 2; i++) {
+			await expect(transcribe("azure", file, controller.signal)).rejects.toThrow(
+				"Online transcription failed (azure). Check credentials and connection.",
+			);
+		}
+		await expect(transcribe("azure", file, controller.signal)).resolves.toBe("你好");
+		expect(request).toHaveBeenCalledTimes(4);
+		for (const [url, init] of request.mock.calls) {
+			expect(String(url)).toMatch(/^https:\/\/eastus\.api\.cognitive\.microsoft\.com\//);
+			expect(init?.redirect).toBe("error");
+		}
+	});
+
+	it("cancels a stalled request, releases the next session and clears the timeout", async () => {
+		const hang = (_: unknown, init?: RequestInit) => new Promise<Response>((_, reject) => {
+			init!.signal!.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+		});
+		request.mockImplementationOnce(hang)
+			.mockResolvedValueOnce(Response.json({ combinedPhrases: [{ text: "next" }] }))
+			.mockImplementationOnce(hang);
+		const first = transcribe("azure", file, controller.signal);
+		const next = new AbortController();
+		const queued = transcribe("azure", file, next.signal);
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+		controller.abort();
+		await expect(first).rejects.toMatchObject({ name: "AbortError" });
+		await expect(queued).resolves.toBe("next");
+		vi.useFakeTimers();
+		const timeout = expect(recognize("azure", file, next.signal, 50)).rejects.toThrow(/timed out/);
+		await vi.advanceTimersByTimeAsync(50);
+		await timeout;
+		expect(vi.getTimerCount()).toBe(0);
 	});
 });
 

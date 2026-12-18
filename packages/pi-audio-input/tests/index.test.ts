@@ -47,9 +47,9 @@ afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
 });
 
-function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dots") {
+function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dots", backend: Config["backend"] = ["local-asr"]) {
 	vi.mocked(getConfig).mockReturnValue({
-		mode, waveform, directory: root, command: ["local-asr"], shortcut: "f5", manageShortcut: "f6",
+		mode, waveform, directory: root, backend, shortcut: "f5", manageShortcut: "f6",
 		transcriber: "Test ASR",
 	});
 	const hooks: Record<string, (...args: any[]) => any> = {};
@@ -173,6 +173,18 @@ it("cycles the same live samples without changing the draft or another session",
 	await h.close();
 	await other.close();
 	await Promise.all([pending, otherPending]);
+});
+
+it("shows the upload destination and waits for manual cloud transcription", async () => {
+	const h = host("manual", "dots", "azure");
+	await h.start();
+	await h.capture();
+	expect(transcribe).not.toHaveBeenCalled();
+	await h.manage("[audio1]", "Transcribe");
+	expect(h.ui.select).toHaveBeenLastCalledWith("[audio1] · Upload to Test ASR to transcribe", expect.any(Array));
+	expect(transcribe).toHaveBeenCalledWith("azure", expect.any(String), expect.any(AbortSignal));
+	expect(h.input("[audio1]").text).toContain("Transcribed by Test ASR.");
+	await h.close();
 });
 
 it("marks each transcript and keeps surrounding text outside its code block", async () => {

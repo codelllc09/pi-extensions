@@ -1,12 +1,24 @@
 /** Resolve settings once per Pi instance. No backend is started while configuring. */
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
 import { WAVE_STYLES, type WaveStyle } from "./waveform.ts";
 
+const providers = {
+	azure: "Azure Speech",
+	google: "Google Cloud Speech-to-Text",
+	doubao: "Doubao Speech",
+	qwen: "Qwen3-ASR-Flash",
+	xfyun: "iFlytek Dictation V2.0",
+	tencent: "Tencent Cloud ASR",
+	baidu: "Baidu Speech",
+};
+export type Provider = keyof typeof providers;
+
 export interface Config {
 	mode: "auto" | "manual" | "off";
-	command: string[];
+	backend: string[] | Provider;
 	transcriber: string;
 	shortcut: KeyId;
 	manageShortcut: KeyId;
@@ -15,32 +27,74 @@ export interface Config {
 }
 
 export function getConfig(env: NodeJS.ProcessEnv = process.env): Config {
-	const mode = env.PI_AUDIO_INPUT_MODE || "auto";
+	const settings = readSettings();
+	const provider = settings.provider;
+	if (provider !== undefined && !Object.hasOwn(providers, provider)) {
+		throw new Error("Unknown provider in audio-input.jsonc.");
+	}
+	const custom = env.PI_AUDIO_INPUT_COMMAND?.trim();
+	if (custom && provider) throw new Error("Choose either a provider or PI_AUDIO_INPUT_COMMAND.");
+	const mode = env.PI_AUDIO_INPUT_MODE || settings.mode || (provider ? "manual" : "auto");
 	if (mode !== "auto" && mode !== "manual" && mode !== "off") {
-		throw new Error("PI_AUDIO_INPUT_MODE must be auto, manual or off.");
+		throw new Error("Set mode in audio-input.jsonc or PI_AUDIO_INPUT_MODE to auto, manual or off.");
 	}
 	const shortcut = (env.PI_AUDIO_INPUT_KEY?.trim() || "alt+m") as KeyId;
 	const manageShortcut = (env.PI_AUDIO_INPUT_MANAGE_KEY?.trim() || "alt+a") as KeyId;
 	if (shortcut.toLowerCase() === manageShortcut.toLowerCase()) {
 		throw new Error("Choose distinct audio recording and management shortcuts.");
 	}
-	const value = env.PI_AUDIO_INPUT_WAVEFORM?.trim().toLowerCase() || "dots";
+	const value = (env.PI_AUDIO_INPUT_WAVEFORM?.trim() || settings.waveform || "dots").toLowerCase();
 	const waveform = WAVE_STYLES.find(style => style === value);
-	if (!waveform) throw new Error(`PI_AUDIO_INPUT_WAVEFORM must be one of ${WAVE_STYLES.join(", ")}.`);
-	const custom = env.PI_AUDIO_INPUT_COMMAND?.trim();
+	if (!waveform) {
+		throw new Error(`Set waveform in audio-input.jsonc or PI_AUDIO_INPUT_WAVEFORM to one of ${WAVE_STYLES.join(", ")}.`);
+	}
 	// Only an explicit display name may enter the prompt. Never expose the executable path.
 	const transcriber = custom
 		? env.PI_AUDIO_INPUT_TRANSCRIBER?.trim() || "a custom speech recognition backend"
-		: "Zipformer Small CTC INT8 (sherpa-onnx)";
+		: provider ? providers[provider] : "Zipformer Small CTC INT8 (sherpa-onnx)";
 	if (transcriber.length > 80 || /[<>\p{Cc}\p{Zl}\p{Zp}]|--/u.test(transcriber)) {
 		throw new Error("PI_AUDIO_INPUT_TRANSCRIBER must be a short, single-line name without markup.");
 	}
 	const backend = join(import.meta.dirname, "backend");
 	return {
 		mode, shortcut, manageShortcut, waveform, transcriber,
-		command: custom ? [custom] : [
+		backend: custom ? [custom] : provider ?? [
 			join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py"),
 		],
 		directory: resolve(env.PI_AUDIO_INPUT_DIR || join(getAgentDir(), "audio-input")),
 	};
+}
+
+/** Read only Pi's user config. A checked-out project must never enable uploads. */
+function readSettings(): { provider?: Provider; mode?: string; waveform?: string } {
+	const file = join(getAgentDir(), "audio-input.jsonc");
+	let raw: string;
+	try {
+		raw = readFileSync(file, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+		throw new Error("Cannot read audio-input.jsonc.");
+	}
+
+	// Preserve quoted strings. Count keys before JSON.parse discards duplicates.
+	const json = raw.replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+		token => token.startsWith('"') ? token : " ");
+	let keys = 0;
+	const clean = json.replace(/"(?:\\.|[^"\\])*"(\s*:)?|,(?=\s*})/g, (token, colon) => {
+		if (colon) keys++;
+		return token === "," ? "" : token;
+	});
+	let settings;
+	try {
+		settings = JSON.parse(clean);
+	} catch {
+		throw new Error("Invalid audio-input.jsonc syntax.");
+	}
+	if (!settings || typeof settings !== "object" || Array.isArray(settings) ||
+		Object.entries(settings).some(([key, value]) =>
+			!["provider", "mode", "waveform"].includes(key) || typeof value !== "string" || !value.trim())) {
+		throw new Error("Expected provider, mode or waveform strings in audio-input.jsonc.");
+	}
+	if (keys !== Object.keys(settings).length) throw new Error("Duplicate setting in audio-input.jsonc. Choose one provider.");
+	return settings;
 }
