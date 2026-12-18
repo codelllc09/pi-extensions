@@ -1,5 +1,37 @@
-/** Check Pi's credential type without resolving secrets when opening /asr. */
+/** Check local configuration without requesting Pi tokens or contacting providers. */
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import { profile } from "./catalog.ts";
+import { credentials, keyVariable, type Service } from "./providers.ts";
+import { CloudError, required } from "./cloud-http.ts";
+
+export function credentialStatus(service: Service, auth: (id: string, baseUrl?: string) => ReturnType<typeof piKeyStatus>) {
+	const { provider, id, apiKey, baseUrl } = service;
+	const share = !apiKey && provider !== "stepfun" && profile(provider).api;
+	const pi = share && auth(id ?? provider, baseUrl) === "key";
+	// Custom origins never inherit the public OpenAI environment key.
+	if (!pi && ((!apiKey && baseUrl) || !present(keyVariable(provider), apiKey))) {
+		return { configured: false, hint: "API key required" };
+	}
+	const fields = credentials[provider];
+	if (fields) {
+		for (const field of Object.keys(fields) as (keyof typeof fields)[]) {
+			if (field !== "apiKey" && !present(fields[field]!, service[field])) {
+				return { configured: false, hint: "Missing " + field };
+			}
+		}
+	}
+	return { configured: true, hint: pi ? "Pi API key" : apiKey ? "Configured key" : "Env API key" };
+}
+
+function present(name: string, template?: string) {
+	if (template === undefined) return !!process.env[name]?.trim();
+	try {
+		return !!required(name, template);
+	} catch (error) {
+		if (error instanceof CloudError) return false;
+		throw error;
+	}
+}
 
 export function piKeyStatus(registry: ModelRegistry | undefined, id: string, baseUrl?: string) {
 	if (!registry?.getProviderAuthStatus(id).configured) return;

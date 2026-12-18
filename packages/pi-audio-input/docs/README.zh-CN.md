@@ -31,6 +31,8 @@ pi -e ./packages/pi-audio-input/index.ts
 
 输入 `/asr` 搜索提供商和模型。**Enter** 仅切换当前会话，**Ctrl+S** 将默认选择保存到 `audio-input.jsonc`，**Esc** 取消。按键跟随 Pi 的模型选择器。✓ 标记当前模型，★ 标记默认模型。
 
+绿色表示所需凭据已配置。红色表示凭据不全，不能选用或保存。列表只检查本地配置，不联网验权。离线模型和自定义命令保持原色。
+
 - `/asr local` 切回内置中英双语模型。首次使用默认选它。
 - `/asr deepseek` 切到 DeepSeek。名称不完整或有多个匹配时打开筛选列表，也可用 `/asr 提供商/模型` 精确选择。
 - `/asr minimax-cn` 选国内站。Pi 仅配置国内站密钥时，`/asr minimax` 会打开区域选择器。`/asr minimax/asr-1.0` 选国际站。
@@ -52,7 +54,7 @@ pi -e ./packages/pi-audio-input/index.ts
 
 按 **Alt+A → [audio1] → Transcribe** 上传。删除 `provider` 并重载即可恢复离线识别。只填写 `providers` 不会开启上传。
 
-- 省略 `apiKey` 时复用 Pi 同名 API Key，包括 `deepseek`、`minimax-cn`、`zai-coding-cn` 和四种 Qwen Token Plan。列表仅标记已配置密钥，转写权限和费用取决于区域及套餐。
+- 省略 `apiKey` 时复用 Pi 同名 API Key，包括 `deepseek`、`minimax-cn`、`zai-coding-cn` 和四种 Qwen Token Plan。转写权限和费用取决于区域及套餐。
 - 插件不会把 OAuth 登录令牌发给转写接口。通过 ChatGPT 登录 Pi 时，另设 `OPENAI_API_KEY` 或 `providers.openai.apiKey` 即可使用 `openai` 转写。
 - Cloudflare Whisper 误判普通话时，可在 `providers.cloudflare-workers-ai` 下加 `"language": "zh"`。省略时自动检测。
 - 可在 `providers` 中单独覆写，例如 `"deepseek": { "apiKey": "$MY_ASR_KEY" }`。支持明文、`$VAR` 和 `${VAR}`，用 `$$` 和 `$!` 表示字面量 `$` 和 `!`。变量缺失时停止请求。插件不执行该文件里的命令。明文密钥只放在私人配置中。

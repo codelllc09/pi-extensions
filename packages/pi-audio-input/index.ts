@@ -7,7 +7,7 @@ import type { ExtensionAPI, ExtensionContext, InputEvent, InputEventResult } fro
 import { matchesKey, replaceControlCharacters, truncateToWidth } from "@earendil-works/pi-tui";
 import { type Config, getConfig } from "./config.ts";
 import { chooseAsr } from "./asr.ts";
-import { lookupPiKey } from "./pi-key.ts";
+import { credentialStatus, lookupPiKey, piKeyStatus } from "./pi-key.ts";
 import { saveSelection } from "./settings.ts";
 import { convertAudio, durationSeconds, play, record, transcribe } from "./runtime.ts";
 import type { Waveform } from "./wav.ts";
@@ -147,6 +147,9 @@ function openSession(ctx: ExtensionContext, config: Config) {
 			if (!picked || closed) return;
 			const { item, save } = picked;
 			const next = getConfig(process.env, item.value === "custom" ? undefined : item.selection);
+			// Credentials or overrides can disappear while the picker is open.
+			if (!Array.isArray(next.backend) &&
+				!credentialStatus(next.backend, (id, url) => piKeyStatus(modelRegistry, id, url)).configured) return;
 			if (save) saveSelection(item.selection);
 			config = { ...config, backend: next.backend, transcriber: next.transcriber, mode: next.mode };
 			const online = !Array.isArray(config.backend);

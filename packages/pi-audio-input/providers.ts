@@ -1,4 +1,4 @@
-/** ASR settings are local to this extension. Only the selected provider may resolve credentials. */
+/** ASR settings and the credential fields needed by each speech API. */
 import { catalog, profile, type Provider, type Limits } from "./catalog.ts";
 
 interface Options {
@@ -26,16 +26,20 @@ export interface Service extends Options, Limits {
 	lookup?: (provider: string, baseUrl?: string) => Promise<string | undefined>;
 }
 
-const fields: Partial<Record<Provider, string[]>> = {
-	azure: ["region"], google: ["project"], qwen: ["workspaceId"],
-	xfyun: ["appId", "apiSecret"], tencent: ["secretId"], "cloudflare-workers-ai": ["accountId", "language"],
+export const credentials: Partial<Record<Provider, Partial<Record<keyof Options, string>>>> = {
+	azure: { apiKey: "AZURE_SPEECH_KEY", region: "AZURE_SPEECH_REGION" },
+	google: { apiKey: "GOOGLE_ACCESS_TOKEN", project: "GOOGLE_CLOUD_PROJECT" },
+	qwen: { apiKey: "DASHSCOPE_API_KEY", workspaceId: "DASHSCOPE_WORKSPACE_ID" },
+	xfyun: { appId: "XFYUN_APP_ID", apiSecret: "XFYUN_API_SECRET" },
+	tencent: { apiKey: "TENCENTCLOUD_SECRET_KEY", secretId: "TENCENTCLOUD_SECRET_ID" },
+	baidu: { apiKey: "BAIDU_ACCESS_TOKEN" },
+	"cloudflare-workers-ai": { apiKey: "CLOUDFLARE_API_KEY", accountId: "CLOUDFLARE_ACCOUNT_ID" },
+	huggingface: { apiKey: "HF_TOKEN" },
+	"vercel-ai-gateway": { apiKey: "AI_GATEWAY_API_KEY" },
 };
 
 export function keyVariable(provider: Provider) {
-	if (provider === "huggingface") return "HF_TOKEN";
-	if (provider === "vercel-ai-gateway") return "AI_GATEWAY_API_KEY";
-	if (provider === "cloudflare-workers-ai") return "CLOUDFLARE_API_KEY";
-	return provider.replaceAll("-", "_").toUpperCase() + "_API_KEY";
+	return credentials[provider]?.apiKey ?? provider.replaceAll("-", "_").toUpperCase() + "_API_KEY";
 }
 
 export function selectService(id: string, definitions?: Record<string, Definition>, model?: string) {
@@ -62,7 +66,9 @@ export function checkDefinitions(value: unknown): asserts value is Record<string
 	for (const [id, def] of Object.entries(value)) {
 		if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id) || !object(def)) throw invalid();
 		const provider = Object.hasOwn(catalog, id) ? id as Provider : undefined;
-		const allowed = ["apiKey", "maxAudioSeconds", "maxAudioBytes", ...(provider ? fields[provider] ?? [] : [])];
+		const allowed = ["apiKey", "maxAudioSeconds", "maxAudioBytes"];
+		if (provider) allowed.push(...Object.keys(credentials[provider] ?? {}));
+		if (provider === "cloudflare-workers-ai") allowed.push("language");
 		checkLimits(def);
 		if (def.language !== undefined && (!text(def.language) || !/^[a-z]{2,3}$/.test(def.language))) throw invalid();
 		if (!provider || provider === "openai") {

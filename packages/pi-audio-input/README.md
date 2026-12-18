@@ -31,6 +31,8 @@ Each transcript goes to the agent in a separate `text` code block. HTML comments
 
 Run `/asr` to search providers and models. **Enter** selects for this session, **Ctrl+S** saves the default in `audio-input.jsonc`, and **Esc** cancels. The picker uses Pi's model keybindings. ✓ marks the current model and ★ the default.
 
+Green means the required credentials are configured. Red entries are missing credentials and cannot be selected or saved. The picker checks local settings only. Offline and custom commands stay uncolored.
+
 - `/asr local` selects the built-in bilingual model. It is the initial default.
 - `/asr deepseek` switches to DeepSeek. Ambiguous or partial names open the filtered list. Use `/asr provider/model` for an exact match.
 - Use `/asr minimax-cn` for China. If only the China key is configured in Pi, `/asr minimax` opens the region picker. `/asr minimax/asr-1.0` selects the international service.
@@ -52,7 +54,7 @@ For overrides, copy the [template](audio-input.jsonc) to `~/.pi/agent/audio-inpu
 
 Use **Alt+A → [audio1] → Transcribe** to upload. Remove `provider` and reload to return to offline recognition. Listing `providers` alone never enables uploads.
 
-- Omit `apiKey` to reuse Pi's matching API key, including `deepseek`, `minimax-cn`, `zai-coding-cn` and the four Qwen Token Plan IDs. The picker shows key availability. Speech access and billing depend on your region and plan.
+- Omit `apiKey` to reuse Pi's matching API key, including `deepseek`, `minimax-cn`, `zai-coding-cn` and the four Qwen Token Plan IDs. Speech access and billing depend on your region and plan.
 - OAuth logins are never forwarded to speech APIs. To use `openai` while signed in with ChatGPT, set `OPENAI_API_KEY` or `providers.openai.apiKey`.
 - If Cloudflare Whisper misidentifies Mandarin, set `"language": "zh"` under `providers.cloudflare-workers-ai`. Omit it for automatic detection.
 - To override Pi, set `"deepseek": { "apiKey": "$MY_ASR_KEY" }` in `providers`. Use a literal, `$VAR` or `${VAR}`. Escape `$` and `!` as `$$` and `$!`. Missing variables stop the request. The plugin never executes commands from this file. Keep literal keys private.

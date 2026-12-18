@@ -119,6 +119,7 @@ function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dot
 }
 
 it("keeps queued recordings local after a switch and uses the new source for later requests", async () => {
+	vi.stubEnv("DEEPSEEK_API_KEY", "example");
 	const h = host();
 	await h.start();
 	const pending = deferred<string>();
@@ -138,6 +139,64 @@ it("keeps queued recordings local after a switch and uses the new source for lat
 	expect(vi.mocked(transcribe).mock.calls[2][0]).toMatchObject({ provider: "deepseek" });
 	expect(h.input("[audio1][audio2]").text.match(/Transcribed by Test ASR/g)).toHaveLength(2);
 	expect(h.input("[audio3]").text).toContain("Transcribed by DeepSeek ASR.");
+	await h.close();
+});
+
+it("ignores clicks, confirmation and default saving on rows without credentials", async () => {
+	vi.stubEnv("MINIMAX_API_KEY", undefined);
+	vi.stubEnv("MINIMAX_CN_API_KEY", "example");
+	const h = host();
+	await h.start();
+	const done = vi.fn();
+	let list!: Required<Pick<Component, "handleMouse" | "handleInput">>;
+	h.ui.custom.mockImplementationOnce(factory => {
+		const keys = {
+			getKeys: () => [],
+			matches: (data: string, id: string) => data === "\x13" ? id === "app.models.save" : id === "tui.select.confirm",
+		};
+		list = factory({ requestRender() {} }, { fg: (_: string, s: string) => s }, keys, done);
+	});
+	await h.asr("minimax");
+	expect(h.ui.notify).not.toHaveBeenCalled();
+	// The China row is first. A click on the international row must leave focus unchanged.
+	for (const type of ["press", "click"]) list.handleMouse({ type, button: "left", x: 4, y: 6 } as TuiMouseEvent);
+	expect(done).not.toHaveBeenCalled();
+	list.handleInput("\r");
+	expect(done).toHaveBeenCalledWith(expect.objectContaining({ item: expect.objectContaining({ value: "minimax-cn/asr-1.0" }) }));
+	done.mockClear();
+	list.handleMouse({ type: "wheel", wheelDelta: 1, x: 4, y: 5 } as TuiMouseEvent);
+	list.handleInput("\r");
+	list.handleInput("\x13");
+	expect(done).not.toHaveBeenCalled();
+	expect(readdirSync(root)).toEqual([]);
+	await h.close();
+});
+
+it("keeps the local model on direct requests for an unavailable provider or model", async () => {
+	vi.stubEnv("OPENAI_API_KEY", undefined);
+	const h = host();
+	await h.start();
+	await h.asr("openai");
+	await h.asr("openai/gpt-transcribe");
+	expect(h.ui.notify).not.toHaveBeenCalledWith(expect.any(String), "info");
+	expect(h.ui.custom).not.toHaveBeenCalled();
+	expect(readdirSync(root)).toEqual([]);
+	await h.close();
+});
+
+it("rechecks credentials before saving a selection made in an open picker", async () => {
+	vi.stubEnv("MINIMAX_CN_API_KEY", "example");
+	const h = host();
+	await h.start();
+	const backend = { id: "minimax-cn", provider: "minimax-cn" as const, model: "asr-1.0" };
+	vi.mocked(getConfig).mockReturnValueOnce({ ...getConfig(), backend });
+	h.ui.custom.mockImplementationOnce(() => {
+		vi.stubEnv("MINIMAX_CN_API_KEY", undefined);
+		return { item: { value: "minimax-cn/asr-1.0", selection: { provider: "minimax-cn" } }, save: true };
+	});
+	await h.asr();
+	expect(readdirSync(root)).toEqual([]);
+	expect(h.ui.notify).not.toHaveBeenCalled();
 	await h.close();
 });
 

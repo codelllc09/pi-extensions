@@ -6,7 +6,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { choices, exactChoice, search } from "../asr.ts";
+import { choices, colorChoice, exactChoice, search } from "../asr.ts";
 import { getConfig } from "../config.ts";
 import { readSettings, saveSelection } from "../settings.ts";
 
@@ -32,6 +32,49 @@ it("starts offline even with a Pi key and searches configured providers first wi
 	expect(exactChoice(items, "local")?.selection).toEqual({});
 	expect(exactChoice(items, "deepseek")?.selection.provider).toBe("deepseek");
 	expect(existsSync(file)).toBe(false);
+});
+
+it("checks each credential source without treating the saved model or OAuth login as a key", () => {
+	vi.stubEnv("OPENAI_API_KEY", undefined);
+	vi.stubEnv("MINIMAX_API_KEY", "  ");
+	vi.stubEnv("PI_AUDIO_TEST_SECRET", "private-value");
+	vi.stubEnv("PI_AUDIO_TEST_MISSING", undefined);
+	const items = choices({
+		provider: "openai",
+		providers: {
+			deepseek: { apiKey: "$PI_AUDIO_TEST_MISSING" },
+			"minimax-cn": { apiKey: "${PI_AUDIO_TEST_SECRET}" },
+			google: { apiKey: "example", project: "$PI_AUDIO_TEST_MISSING" },
+			xfyun: { apiKey: "example", appId: "app", apiSecret: "$PI_AUDIO_TEST_SECRET" },
+			"cloudflare-workers-ai": { accountId: "$PI_AUDIO_TEST_MISSING" },
+			azure: { apiKey: "example", region: "eastus" },
+		},
+	}, getConfig({}), true, id => id === "openai" ? "oauth" : id === "minimax" ? undefined : "key");
+	for (const id of ["openai", "minimax", "deepseek", "google", "cloudflare-workers-ai"]) {
+		expect(exactChoice(items, id === "minimax" ? "minimax/asr-1.0" : id)?.configured, id).toBe(false);
+	}
+	for (const id of ["minimax-cn", "zai", "azure", "xfyun"]) {
+		expect(exactChoice(items, id)?.configured, id).toBe(true);
+	}
+	for (const id of ["local", "custom"]) expect(exactChoice(items, id)?.configured).toBeUndefined();
+	expect(JSON.stringify(items)).not.toContain("private-value");
+});
+
+it("colors provider and model names only after search, keeping IDs and offline labels plain", () => {
+	vi.stubEnv("OPENAI_API_KEY", undefined);
+	const items = choices({}, getConfig({}), false, id => id === "minimax-cn" ? "key" : undefined);
+	const theme = { fg: (tone: string, text: string) => "[" + tone + "]" + text };
+	const local = exactChoice(items, "local")!;
+	expect(colorChoice(local, theme)).toBe(local);
+	for (const [id, tone] of [["minimax-cn", "success"], ["openai", "error"]]) {
+		const raw = exactChoice(items, id)!;
+		const item = colorChoice(raw, theme);
+		expect(item.label).toBe("[" + tone + "]" + id);
+		expect(item.description).toContain("[" + tone + "]" + raw.selection.model);
+		expect(item.value).toBe(raw.value);
+		expect(item.selection).toEqual(raw.selection);
+		expect(raw.label).toBe(id);
+	}
 });
 
 it("offers the configured MiniMax region before a bare international ID without a key", () => {
