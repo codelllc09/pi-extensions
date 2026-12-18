@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { initTheme, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type Component, type TuiMouseEvent, rgbColor, visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import audioInput from "../index.ts";
@@ -142,33 +142,47 @@ it("keeps queued recordings local after a switch and uses the new source for lat
 	await h.close();
 });
 
-it("ignores clicks, confirmation and default saving on rows without credentials", async () => {
+it("shows a cross only on clicking a missing credential and clears it on navigation", async () => {
+	initTheme("dark", false);
 	vi.stubEnv("MINIMAX_API_KEY", undefined);
 	vi.stubEnv("MINIMAX_CN_API_KEY", "example");
 	const h = host();
 	await h.start();
 	const done = vi.fn();
-	let list!: Required<Pick<Component, "handleMouse" | "handleInput">>;
+	let list!: Required<Pick<Component, "handleMouse" | "handleInput" | "render">>;
 	h.ui.custom.mockImplementationOnce(factory => {
 		const keys = {
 			getKeys: () => [],
 			matches: (data: string, id: string) => data === "\x13" ? id === "app.models.save" : id === "tui.select.confirm",
 		};
-		list = factory({ requestRender() {} }, { fg: (_: string, s: string) => s }, keys, done);
+		list = factory({ requestRender() {} }, { fg: (color: string, s: string) => s === "✗" ? color + s : s }, keys, done);
 	});
 	await h.asr("minimax");
 	expect(h.ui.notify).not.toHaveBeenCalled();
-	// The China row is first. A click on the international row must leave focus unchanged.
-	for (const type of ["press", "click"]) list.handleMouse({ type, button: "left", x: 4, y: 6 } as TuiMouseEvent);
-	expect(done).not.toHaveBeenCalled();
-	list.handleInput("\r");
-	expect(done).toHaveBeenCalledWith(expect.objectContaining({ item: expect.objectContaining({ value: "minimax-cn/asr-1.0" }) }));
-	done.mockClear();
-	list.handleMouse({ type: "wheel", wheelDelta: 1, x: 4, y: 5 } as TuiMouseEvent);
+	const move = (wheelDelta: number) => list.handleMouse({ type: "wheel", wheelDelta, x: 4, y: 5 } as TuiMouseEvent);
+	const click = (type: "press" | "click") => list.handleMouse({ type, button: "left", x: 4, y: 6 } as TuiMouseEvent);
+	const row = () => list.render(110)[6];
+	move(1);
+	expect(row()).toContain("→");
 	list.handleInput("\r");
 	list.handleInput("\x13");
+	expect(row()).toContain("→");
+	move(-1);
+	click("press");
+	expect(row()).toContain("→");
+	click("click");
+	expect(row()).toContain("error✗");
+	expect(row()).not.toContain("→");
+	expect(list.render(36)[6]).toContain("error✗");
 	expect(done).not.toHaveBeenCalled();
 	expect(readdirSync(root)).toEqual([]);
+	move(-1);
+	move(1);
+	expect(row()).toContain("→");
+	expect(row()).not.toContain("✗");
+	move(-1);
+	list.handleInput("\r");
+	expect(done).toHaveBeenCalledWith(expect.objectContaining({ item: expect.objectContaining({ value: "minimax-cn/asr-1.0" }) }));
 	await h.close();
 });
 

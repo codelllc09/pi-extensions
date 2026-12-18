@@ -40,16 +40,25 @@ export async function chooseAsr(ctx: ExtensionContext, current: Config, args: st
 			...(!custom ? [[keys.getKeys("app.models.save")[0], "set default"]] : []),
 			[keys.getKeys("tui.select.cancel")[0], "cancel"],
 		].filter(([key]) => key).map(([key, label]) => key + " " + label).join(" · ");
-		let results: Choice[];
+		let rejectedClick = false;
 		let list = filter();
 		function confirm(item: SelectItem | null, save: boolean) {
 			if (item && (item as Choice).configured !== false) done({ item: item as Choice, save });
 		}
 		function filter() {
+			rejectedClick = false;
 			const text = input.getValue();
-			results = search(items, text).map(item => colorChoice(item, theme));
-			const list = new SelectList(results, 10, getSelectListTheme(), { maxPrimaryColumnWidth: 36 });
+			const results = search(items, text).map(item => colorChoice(item, theme));
+			const style = getSelectListTheme();
+			const list = new SelectList(results, 10, {
+				...style,
+				// Pi includes the arrow in selectedText for both wide and narrow rows.
+				selectedText: row => rejectedClick && row.startsWith("→")
+					? theme.fg("error", "✗") + style.selectedText(row.slice(1))
+					: style.selectedText(row),
+			}, { maxPrimaryColumnWidth: 36 });
 			if (!text) list.setSelectedIndex(results.findIndex(item => item.value === currentId(current)));
+			list.onSelectionChange = () => { rejectedClick = false; };
 			list.onSelect = item => confirm(item, false);
 			list.onCancel = () => done(undefined);
 			return list;
@@ -88,13 +97,11 @@ export async function chooseAsr(ctx: ExtensionContext, current: Config, args: st
 			handleMouse(event) {
 				if (event.y === 3) return input.handleMouse({ ...event, y: 0 });
 				if (event.y < 5) return;
-				const before = list.getSelectedItem();
 				const response = list.handleMouse({ ...event, y: event.y - 5 });
-				// Pi moves focus on press. Keep the previous row on disabled clicks, but allow scrolling.
-				if (before && (event.type === "press" || event.type === "click") &&
+				if (event.type === "click" && response?.handled &&
 					(list.getSelectedItem() as Choice | null)?.configured === false) {
-					list.setSelectedIndex(results.indexOf(before as Choice));
-					return { handled: true };
+					rejectedClick = true;
+					return { ...response, render: true };
 				}
 				return response;
 			},

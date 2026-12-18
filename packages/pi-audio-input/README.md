@@ -31,7 +31,7 @@ Each transcript goes to the agent in a separate `text` code block. HTML comments
 
 Run `/asr` to search providers and models. **Enter** selects for this session, **Ctrl+S** saves the default in `audio-input.jsonc`, and **Esc** cancels. The picker uses Pi's model keybindings. ✓ marks the current model and ★ the default.
 
-Green means the required credentials are configured. Red entries are missing credentials and cannot be selected or saved. The picker checks local settings only. Offline and custom commands stay uncolored.
+Green means the required credentials are configured. Red entries cannot be selected or saved. Clicking one shows a red ✗ until you move to another row. The picker checks local settings only. Offline and custom commands stay uncolored.
 
 - `/asr local` selects the built-in bilingual model. It is the initial default.
 - `/asr deepseek` switches to DeepSeek. Ambiguous or partial names open the filtered list. Use `/asr provider/model` for an exact match.
