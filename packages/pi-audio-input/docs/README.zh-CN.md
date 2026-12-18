@@ -25,6 +25,12 @@ pi -e ./packages/pi-audio-input/index.ts
 
 每段转写用独立的 `text` 代码块发送给 Agent。HTML 注释标明起止位置、转写来源及人工修改或录入情况。路径和手打的消息留在块外。
 
+## 麦克风自测（仅仓库）
+
+装好本地模型和 FFmpeg 后，在仓库根目录运行 `npm run check:mic -w pi-audio-input`。先正常、再小声朗读同一句话。每轮按 **Enter** 开始录音，持续 10 秒。**Ctrl+C** 取消。
+
+自测比较原声、增益 +12 dB、100 Hz 陷波及两者叠加的转写与参考句相差多少个字，越少越好。全程离线，只显示分数，每轮结束后清理临时录音。**Alt+M** 不变。
+
 ## 可选的在线转写
 
 [JSONC 模板](../audio-input.jsonc)列出了微软 Azure、Google Cloud、豆包、千问、讯飞、腾讯云和百度，默认全部注释。只用在线服务时可跳过模型安装。

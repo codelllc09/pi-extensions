@@ -25,6 +25,12 @@ Setup downloads the [Chinese Zipformer Small CTC INT8 model](https://k2-fsa.gith
 
 Each transcript goes to the agent in a separate `text` code block. HTML comments mark its boundaries and identify the recognizer, user edits or manual entry. The path and your typed message stay outside the block.
 
+## Microphone check (repository only)
+
+With the local model and FFmpeg installed, run `npm run check:mic -w pi-audio-input` from the repository root. Press **Enter** before each 10-second recording. Read the same sentence at normal volume, then softly. **Ctrl+C** cancels.
+
+Compare character edits against the prompt for the original, +12 dB gain, a 100 Hz notch and both together. Lower is better. The check runs offline, prints scores only and removes temporary audio after each round. **Alt+M** stays unchanged.
+
 ## Optional online transcription
 
 The [JSONC template](audio-input.jsonc) lists Microsoft Azure, Google Cloud, Doubao, Qwen, iFlytek, Tencent Cloud and Baidu. All are commented out. Skip model setup if you only use an online service.

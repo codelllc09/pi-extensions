@@ -9,6 +9,7 @@
   "pi": { "extensions": ["./index.ts"] },
   "files": ["*.ts", "audio-input.jsonc", "backend/*.py", "backend/*.sh", "backend/pyproject.toml", "backend/uv.lock", "README.md", "docs", "LICENSE"],
   "scripts": {
+    "check:mic": "node --experimental-strip-types scripts/mic-check.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --maxWorkers=1 --minWorkers=1",
     "test:backend": "backend/.venv/bin/python -I -B tests/test_transcribe.py"
