@@ -39,7 +39,8 @@ export async function recognizeWithKey(wav: Blob, signal: AbortSignal, service: 
 	if (api === "workers") {
 		const id = required("CLOUDFLARE_ACCOUNT_ID", service.accountId);
 		if (!/^[a-z0-9_-]+$/i.test(id)) throw new CloudError("Invalid Cloudflare account ID.");
-		const { data } = await post(`${url}/${id}/ai/run/${model}`, json, JSON.stringify({ audio }), signal);
+		const body = JSON.stringify({ audio, language: service.language });
+		const { data } = await post(`${url}/${id}/ai/run/${model}`, json, body, signal);
 		return transcript(data?.success && data.result?.text);
 	}
 	const content = [{ type: "input_audio", input_audio: { data: "data:audio/wav;base64," + audio } }];

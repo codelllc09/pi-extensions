@@ -54,6 +54,7 @@ pi -e ./packages/pi-audio-input/index.ts
 
 - 省略 `apiKey` 时复用 Pi 同名 API Key，包括 `deepseek`、`minimax-cn`、`zai-coding-cn` 和四种 Qwen Token Plan。列表仅标记已配置密钥，转写权限和费用取决于区域及套餐。
 - 插件不会把 OAuth 登录令牌发给转写接口。通过 ChatGPT 登录 Pi 时，另设 `OPENAI_API_KEY` 或 `providers.openai.apiKey` 即可使用 `openai` 转写。
+- Cloudflare Whisper 误判普通话时，可在 `providers.cloudflare-workers-ai` 下加 `"language": "zh"`。省略时自动检测。
 - 可在 `providers` 中单独覆写，例如 `"deepseek": { "apiKey": "$MY_ASR_KEY" }`。支持明文、`$VAR` 和 `${VAR}`，用 `$$` 和 `$!` 表示字面量 `$` 和 `!`。变量缺失时停止请求。插件不执行该文件里的命令。明文密钥只放在私人配置中。
 - Azure Speech、Google Cloud Speech、按量付费的 `qwen`、豆包、讯飞、腾讯、百度和阶跃星辰使用独立凭据。附加字段见模板。
 - 接入兼容服务时，将 `api` 设为 `openai-transcriptions`，填写 HTTPS `baseUrl` 和 `models`。复用 Pi 凭据需提供商 ID 相同且地址同源，否则需指定 `apiKey`。

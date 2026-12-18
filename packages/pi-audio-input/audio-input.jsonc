@@ -51,7 +51,10 @@
       "models": [{ "id": "glm-asr-2512", "maxAudioSeconds": 30 }]
     },
     "qwen-token-plan-cn": { "models": [{ "id": "qwen-audio-3.0-asr-flash", "maxAudioSeconds": 300 }] },
-    "cloudflare-workers-ai": { "accountId": "$CLOUDFLARE_ACCOUNT_ID" },
+    "cloudflare-workers-ai": {
+      "accountId": "$CLOUDFLARE_ACCOUNT_ID",
+      // "language": "zh",
+    },
 
     // Standalone speech APIs.
     "qwen": {

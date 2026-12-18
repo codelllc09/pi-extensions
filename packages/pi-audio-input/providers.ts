@@ -8,6 +8,7 @@ interface Options {
 	workspaceId?: string;
 	appId?: string;
 	accountId?: string;
+	language?: string;
 	apiSecret?: string;
 	secretId?: string;
 	baseUrl?: string;
@@ -27,7 +28,7 @@ export interface Service extends Options, Limits {
 
 const fields: Partial<Record<Provider, string[]>> = {
 	azure: ["region"], google: ["project"], qwen: ["workspaceId"],
-	xfyun: ["appId", "apiSecret"], tencent: ["secretId"], "cloudflare-workers-ai": ["accountId"],
+	xfyun: ["appId", "apiSecret"], tencent: ["secretId"], "cloudflare-workers-ai": ["accountId", "language"],
 };
 
 export function keyVariable(provider: Provider) {
@@ -63,6 +64,7 @@ export function checkDefinitions(value: unknown): asserts value is Record<string
 		const provider = Object.hasOwn(catalog, id) ? id as Provider : undefined;
 		const allowed = ["apiKey", "maxAudioSeconds", "maxAudioBytes", ...(provider ? fields[provider] ?? [] : [])];
 		checkLimits(def);
+		if (def.language !== undefined && (!text(def.language) || !/^[a-z]{2,3}$/.test(def.language))) throw invalid();
 		if (!provider || provider === "openai") {
 			allowed.push("api", "baseUrl");
 			if (def.api !== undefined && def.api !== "openai-transcriptions") throw invalid();

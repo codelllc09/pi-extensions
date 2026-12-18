@@ -54,6 +54,7 @@ Use **Alt+A → [audio1] → Transcribe** to upload. Remove `provider` and reloa
 
 - Omit `apiKey` to reuse Pi's matching API key, including `deepseek`, `minimax-cn`, `zai-coding-cn` and the four Qwen Token Plan IDs. The picker shows key availability. Speech access and billing depend on your region and plan.
 - OAuth logins are never forwarded to speech APIs. To use `openai` while signed in with ChatGPT, set `OPENAI_API_KEY` or `providers.openai.apiKey`.
+- If Cloudflare Whisper misidentifies Mandarin, set `"language": "zh"` under `providers.cloudflare-workers-ai`. Omit it for automatic detection.
 - To override Pi, set `"deepseek": { "apiKey": "$MY_ASR_KEY" }` in `providers`. Use a literal, `$VAR` or `${VAR}`. Escape `$` and `!` as `$$` and `$!`. Missing variables stop the request. The plugin never executes commands from this file. Keep literal keys private.
 - Azure Speech, Google Cloud Speech, pay-as-you-go `qwen`, Doubao, iFlytek, Tencent, Baidu and StepFun use separate credentials. See the template for additional fields.
 - For an OpenAI-compatible service, set `api` to `openai-transcriptions`, specify an HTTPS `baseUrl` and list `models`. Sharing requires a matching Pi provider ID and URL origin. Otherwise supply `apiKey`.

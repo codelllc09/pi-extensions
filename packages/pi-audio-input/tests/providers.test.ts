@@ -132,6 +132,23 @@ it("uses a model-specific limit and resolves only the selected Qwen workspace at
 	expect(request.mock.calls[0][1]?.headers).toMatchObject({ Authorization: "Bearer example" });
 });
 
+it("only sends a Cloudflare language hint when explicitly configured", async () => {
+	for (const language of [undefined, "zh"]) {
+		configure({
+			provider: "cloudflare-workers-ai",
+			providers: { "cloudflare-workers-ai": { apiKey: "sample", accountId: "example", language } },
+		});
+		const { backend } = getConfig({});
+		if (Array.isArray(backend)) throw new Error("Expected cloud");
+		request.mockResolvedValueOnce(Response.json({ success: true, result: { text: "测试" } }));
+		await expect(recognizeWithKey(upload, signal, backend)).resolves.toBe("测试");
+		const body = JSON.parse(request.mock.calls.at(-1)![1]!.body as string);
+		expect(body.language).toBe(language);
+	}
+	configure({ providers: { "cloudflare-workers-ai": { language: "not a language" } } });
+	expect(() => getConfig({})).toThrow(/audio-input.jsonc/);
+});
+
 it("supports private compatible endpoints without handing over any Pi credentials", async () => {
 	const providers = { example: {
 		baseUrl: "https://example.invalid/v1/", api: "openai-transcriptions", apiKey: "example",
