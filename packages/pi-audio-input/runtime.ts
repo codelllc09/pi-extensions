@@ -2,13 +2,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { Provider } from "./config.ts";
+import type { Service } from "./providers.ts";
 import { durationSeconds, watchWaveform, type Waveform } from "./wav.ts";
 
 export { durationSeconds };
 
 const MAX_TEXT = 128 * 1024;
-const TIMEOUT_MS = 120_000;
+const REQUEST_TIMEOUT_MS = 120_000;
 
 export function record(file: string, onFrame?: (frame: Waveform) => void) {
 	const controller = new AbortController();
@@ -45,9 +45,9 @@ export async function convertAudio(input: string, output: string, signal: AbortS
 }
 
 export async function transcribe(
-	backend: readonly string[] | Provider, file: string, signal: AbortSignal, denoiser?: readonly string[],
+	backend: readonly string[] | Service, file: string, signal: AbortSignal, denoiser?: readonly string[],
 ): Promise<string> {
-	if (typeof backend !== "string" && !backend[0]) throw new Error("Missing transcription command.");
+	if (!("provider" in backend) && !backend[0]) throw new Error("Missing transcription command.");
 	await acquire(signal);
 	let scratch: string | undefined;
 	try {
@@ -64,14 +64,13 @@ export async function transcribe(
 			input = enhanced;
 		}
 		let text: string;
-		if (typeof backend === "string") {
+		if ("provider" in backend) {
 			const { recognize } = await import("./cloud.ts");
-			text = await recognize(backend, input, signal, TIMEOUT_MS);
+			text = await recognize(backend, input, signal, REQUEST_TIMEOUT_MS);
 		} else {
 			text = await run("Transcription", [...backend, input], signal).done;
 		}
 		if (!text) throw new Error("Transcription returned no text.");
-		if (Buffer.byteLength(text) > MAX_TEXT) throw new Error("Transcript exceeds 128 KiB.");
 		return text;
 	} finally {
 		const next = queue.waiting.values().next().value;
@@ -151,7 +150,7 @@ function run(tool: Tool, command: readonly string[], signal: AbortSignal) {
 		timer = setTimeout(timeout, 2000);
 	}
 	const done = new Promise<string>((accept, reject) => {
-		if (capture || tool === "ffmpeg" || tool === "Denoising") timer = setTimeout(timeout, TIMEOUT_MS);
+		// File processing has no duration limit. Only stopping pw-record has a grace period.
 		signal.addEventListener("abort", cancel, { once: true });
 		process.once("exit", cancel);
 		let output: Buffer | undefined;

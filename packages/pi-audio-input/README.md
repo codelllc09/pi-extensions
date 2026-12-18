@@ -35,11 +35,20 @@ Compare character edits against the prompt for the original, +12 dB gain, a 100 
 
 ## Optional online transcription
 
-The [JSONC template](audio-input.jsonc) lists Microsoft Azure, Google Cloud, Doubao, Qwen, iFlytek, Tencent Cloud and Baidu. All are commented out. Skip model setup if you only use an online service.
+Copy the [template](audio-input.jsonc) to `~/.pi/agent/audio-input.jsonc` (or `$PI_CODING_AGENT_DIR/audio-input.jsonc`). Select one `provider`, leave `PI_AUDIO_INPUT_COMMAND` unset and reload Pi. For example, to reuse Pi's DeepSeek key the entire file can be
 
-1. Copy the template to `~/.pi/agent/audio-input.jsonc` (or `$PI_CODING_AGENT_DIR/audio-input.jsonc` if set). Pi reads this file on extension load.
-2. Uncomment **one** `provider` line. Set the environment variables listed beside it before starting Pi. Keep credentials out of the file. Leave `PI_AUDIO_INPUT_COMMAND` unset.
-3. Use **Alt+A → [audio1] → Transcribe** to send a clip of up to 60 seconds. The menu names the destination. Comment out the provider and reload to return to local recognition.
+```json
+{ "provider": "deepseek" }
+```
+
+Use **Alt+A → [audio1] → Transcribe** to upload. Remove `provider` and reload to return to offline recognition. Listing `providers` alone never enables uploads.
+
+- Omit `apiKey` to use Pi's matching credential, including `deepseek`, `minimax-cn`, `zai-coding-cn` and the four Qwen Token Plan IDs. Choose the correct region. Speech access and billing depend on your plan.
+- To override Pi, set `"deepseek": { "apiKey": "$MY_ASR_KEY" }` in `providers`. Use a literal, `$VAR` or `${VAR}`. Escape `$` and `!` as `$$` and `$!`. Missing variables stop the request. The plugin never executes commands from this file. Keep literal keys private.
+- Azure Speech, Google Cloud Speech, pay-as-you-go `qwen`, Doubao, iFlytek, Tencent, Baidu and StepFun use separate credentials. See the template for additional fields.
+- For an OpenAI-compatible service, set `api` to `openai-transcriptions`, specify an HTTPS `baseUrl` and list `models`. Sharing requires a matching Pi provider ID and URL origin. Otherwise supply `apiKey`.
+
+Recording and local processing have no time limit. Online requests split automatically at the model's duration or WAV size limit. Use `maxAudioSeconds` and `maxAudioBytes` on a provider or model to declare limits. The first listed model is used unless `model` selects another ID. Results stay in order. Failure stops the upload and discards partial text. **Retry** starts from the beginning.
 
 ## Privacy
 
@@ -63,4 +72,4 @@ The JSONC file also accepts `mode`, `denoise` and `waveform`. Environment variab
 | `PI_AUDIO_INPUT_COMMAND` | Custom executable name or path, without arguments |
 | `PI_AUDIO_INPUT_TRANSCRIBER` | Optional public name for the custom backend, sent to the agent. Use one line of up to 80 characters without control characters, `<`, `>` or `--`. Defaults to a generic label. |
 
-Skip setup for a custom backend or `off`. The executable receives one absolute WAV path (16 kHz mono PCM16) and must print UTF-8 text to stdout and exit 0 within 120 seconds. Output limit is 128 KiB. Use a wrapper for extra arguments. No shell is invoked.
+Skip setup for a custom backend or `off`. The executable receives one absolute WAV path (16 kHz mono PCM16) and must print UTF-8 text to stdout and exit 0. Output limit is 128 KiB. Use a wrapper for extra arguments. No shell is invoked.

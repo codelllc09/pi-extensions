@@ -86,7 +86,7 @@ function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dot
 	} as unknown as ExtensionAPI);
 	return {
 		ui, listeners,
-		start: (mode = "tui") => hooks.session_start({}, { mode, ui, cwd: root }),
+		start: (mode = "tui", modelRegistry?: unknown) => hooks.session_start({}, { mode, ui, cwd: root, modelRegistry }),
 		close: () => hooks.session_shutdown(),
 		attach: (path: string) => attach(path),
 		toggle: keys.f5,
@@ -176,15 +176,44 @@ it("cycles the same live samples without changing the draft or another session",
 });
 
 it("shows the upload destination and waits for manual cloud transcription", async () => {
-	const h = host("manual", "dots", "azure");
+	const h = host("manual", "dots", { provider: "azure" });
 	await h.start();
 	await h.capture();
 	expect(transcribe).not.toHaveBeenCalled();
 	await h.manage("[audio1]", "Transcribe");
 	expect(h.ui.select).toHaveBeenLastCalledWith("[audio1] · Upload to Test ASR to transcribe", expect.any(Array));
-	expect(transcribe).toHaveBeenCalledWith("azure", expect.any(String), expect.any(AbortSignal), ["denoise"]);
+	expect(transcribe).toHaveBeenCalledWith(expect.objectContaining({ provider: "azure" }), expect.any(String), expect.any(AbortSignal), ["denoise"]);
 	expect(h.input("[audio1]").text).toContain("Transcribed by Test ASR.");
 	await h.close();
+});
+
+it("scopes Pi credentials to one session, provider and custom endpoint origin", async () => {
+	const baseUrl = "https://example.invalid/v1";
+	const service = { provider: "openai" as const, id: "example", baseUrl, model: "speech" };
+	const a = host("manual", "dots", service);
+	const b = host("manual", "dots", service);
+	const registry = (key: string) => ({
+		getAll: () => [{ provider: "example", baseUrl: "https://example.invalid/chat" }],
+		getApiKeyForProvider: vi.fn().mockResolvedValue(key),
+	});
+	const first = registry("first");
+	const second = registry("second");
+	await a.start("tui", first);
+	await b.start("tui", second);
+	await a.capture();
+	await b.capture();
+	await a.manage("[audio1]", "Transcribe");
+	await b.manage("[audio1]", "Transcribe");
+	const [[left], [right]] = vi.mocked(transcribe).mock.calls;
+	if (!("provider" in left && "provider" in right)) throw new Error("Expected online services");
+	await expect(left.lookup!("example", "https://other.invalid")).resolves.toBeUndefined();
+	await expect(left.lookup!("another", baseUrl)).resolves.toBeUndefined();
+	expect(first.getApiKeyForProvider).not.toHaveBeenCalled();
+	await expect(left.lookup!("example", baseUrl)).resolves.toBe("first");
+	await a.close();
+	await expect(right.lookup!("example", baseUrl)).resolves.toBe("second");
+	expect(b.input("[audio1]").text).not.toContain("second");
+	await b.close();
 });
 
 it("marks each transcript and keeps surrounding text outside its code block", async () => {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convertAudio, durationSeconds, play, record, transcribe } from "../runtime.js";
-import { uploadWav, watchWaveform } from "../wav.ts";
+import { uploadChunks, watchWaveform } from "../wav.ts";
 import { post } from "../cloud-http.ts";
 import { recognize } from "../cloud.ts";
 
@@ -195,14 +195,40 @@ describe("live waveform", () => {
 });
 
 describe("WAV normalization", () => {
-	it("retains only the PCM data when preparing a clip for upload", () => {
+	async function readParts(limits: Parameters<typeof uploadChunks>[1]) {
+		const parts = [];
+		for await (const chunk of uploadChunks(file, limits)) {
+			expect(chunk.type).toBe("audio/wav");
+			parts.push(Buffer.from(await chunk.arrayBuffer()));
+		}
+		return parts;
+	}
+
+	it("respects byte and time limits and reconstructs every sample including an odd final frame", async () => {
+		const source = wav(16000, 48001);
+		for (let i = 44; i < source.length; i += 2) source.writeUInt16LE(i % 65536, i);
+		writeFileSync(file, source);
+		const parts = await readParts({ maxAudioSeconds: 2, maxAudioBytes: 32045 });
+		expect(parts).toHaveLength(4);
+		for (const part of parts) {
+			expect(part.length).toBeLessThanOrEqual(32044);
+			expect(part.readUInt32LE(4)).toBe(part.length - 8);
+			expect(part.readUInt32LE(40)).toBe(part.length - 44);
+			expect(part.length % 2).toBe(0);
+		}
+		expect(Buffer.concat(parts.map(buffer => buffer.subarray(44))).equals(source.subarray(44))).toBe(true);
+		expect(await readParts({ maxAudioSeconds: 3 })).toHaveLength(2);
+		expect(await readParts({})).toHaveLength(1);
+	});
+
+	it("retains only the PCM data when preparing a clip for upload", async () => {
 		const input = wav();
 		input.writeInt16LE(512, 44);
 		const tag = Buffer.from("LIST\x06\0\0\0hidden");
 		const tagged = Buffer.concat([input.subarray(0, 36), tag, input.subarray(36), tag]);
 		tagged.writeUInt32LE(tagged.length - 8, 4);
 		writeFileSync(file, tagged);
-		expect(uploadWav(file)).toEqual(input);
+		expect(await readParts({ maxAudioSeconds: 60 })).toEqual([input]);
 	});
 
 	it("rejects truncated or incorrectly formatted input", () => {
@@ -248,8 +274,8 @@ describe("microphone denoising", () => {
 		const short = join(dir, "short.wav");
 		writeFileSync(short, wav(16000, 10));
 		const partial = [...node('require("node:fs").copyFileSync(process.argv[1], process.argv[3])'), short];
-		await expect(transcribe("azure", file, controller.signal, partial)).rejects.toThrow(/Incomplete/);
-		await expect(transcribe("azure", file, controller.signal, node("process.exit(1)"))).rejects.toThrow(/Denoising/);
+		await expect(transcribe({ provider: "azure" }, file, controller.signal, partial)).rejects.toThrow(/Incomplete/);
+		await expect(transcribe({ provider: "azure" }, file, controller.signal, node("process.exit(1)"))).rejects.toThrow(/Denoising/);
 		expect(request).not.toHaveBeenCalled();
 		expect(readdirSync(dir)).toHaveLength(2);
 	});
@@ -278,12 +304,36 @@ describe("online transcription", () => {
 		writeFileSync(file, wav());
 	});
 
-	it("rejects oversized audio, insecure destinations and missing credentials before sending", async () => {
+	it("splits at the ASR limit and joins ordered results without losing the tail", async () => {
+		const service = { provider: "zai-coding-cn" as const, apiKey: "example", model: "glm-asr-2512" };
+		writeFileSync(file, wav(16000, 16000 * 65));
+		for (const text of ["一", "二", "三"]) request.mockResolvedValueOnce(Response.json({ text }));
+		await expect(transcribe(service, file, controller.signal)).resolves.toBe("一\n二\n三");
+		expect(request.mock.calls.map(([, init]) => {
+			const blob = (init!.body as FormData).get("file") as File;
+			return (blob.size - 44) / 32000;
+		})).toEqual([30, 30, 5]);
+	});
+
+	it("stops on a failed or cancelled chunk without returning a partial transcript", async () => {
+		const service = { provider: "deepseek" as const, apiKey: "example", maxAudioSeconds: 1 };
+		writeFileSync(file, wav(16000, 48000));
+		request.mockResolvedValueOnce(Response.json({ text: "partial" }))
+			.mockResolvedValueOnce(new Response("fail", { status: 429 }));
+		await expect(transcribe(service, file, controller.signal)).rejects.toThrow(/429/);
+		expect(request).toHaveBeenCalledTimes(2);
+		request.mockImplementationOnce(async () => {
+			controller.abort();
+			return Response.json({ text: "partial" });
+		});
+		await expect(transcribe(service, file, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+		expect(request).toHaveBeenCalledTimes(3);
+	});
+
+	it("rejects insecure destinations and missing credentials before sending", async () => {
 		await expect(post("http://example.invalid", {}, "", controller.signal)).rejects.toThrow(/HTTPS/);
 		vi.stubEnv("AZURE_SPEECH_KEY", "");
-		await expect(transcribe("azure", file, controller.signal)).rejects.toThrow(/AZURE_SPEECH_KEY/);
-		writeFileSync(file, wav(16000, 60 * 16000 + 1));
-		await expect(transcribe("azure", file, controller.signal)).rejects.toThrow(/60 seconds/);
+		await expect(transcribe({ provider: "azure" }, file, controller.signal)).rejects.toThrow(/AZURE_SPEECH_KEY/);
 		expect(request).not.toHaveBeenCalled();
 	});
 
@@ -292,13 +342,13 @@ describe("online transcription", () => {
 			.mockRejectedValueOnce(new Error("private"))
 			.mockResolvedValueOnce(new Response("private".repeat(160000)))
 			.mockResolvedValueOnce(Response.json({ combinedPhrases: [{ text: "  你好  " }] }));
-		await expect(transcribe("azure", file, controller.signal)).rejects.toThrow(/^Transcription failed \(HTTP 403\)\.$/);
+		await expect(transcribe({ provider: "azure" }, file, controller.signal)).rejects.toThrow(/^Transcription failed \(HTTP 403\)\.$/);
 		for (let i = 0; i < 2; i++) {
-			await expect(transcribe("azure", file, controller.signal)).rejects.toThrow(
+			await expect(transcribe({ provider: "azure" }, file, controller.signal)).rejects.toThrow(
 				"Online transcription failed (azure). Check credentials and connection.",
 			);
 		}
-		await expect(transcribe("azure", file, controller.signal)).resolves.toBe("你好");
+		await expect(transcribe({ provider: "azure" }, file, controller.signal)).resolves.toBe("你好");
 		expect(request).toHaveBeenCalledTimes(4);
 		for (const [url, init] of request.mock.calls) {
 			expect(String(url)).toMatch(/^https:\/\/eastus\.api\.cognitive\.microsoft\.com\//);
@@ -313,15 +363,15 @@ describe("online transcription", () => {
 		request.mockImplementationOnce(hang)
 			.mockResolvedValueOnce(Response.json({ combinedPhrases: [{ text: "next" }] }))
 			.mockImplementationOnce(hang);
-		const first = transcribe("azure", file, controller.signal);
+		const first = transcribe({ provider: "azure" }, file, controller.signal);
 		const next = new AbortController();
-		const queued = transcribe("azure", file, next.signal);
+		const queued = transcribe({ provider: "azure" }, file, next.signal);
 		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
 		controller.abort();
 		await expect(first).rejects.toMatchObject({ name: "AbortError" });
 		await expect(queued).resolves.toBe("next");
 		vi.useFakeTimers();
-		const timeout = expect(recognize("azure", file, next.signal, 50)).rejects.toThrow(/timed out/);
+		const timeout = expect(recognize({ provider: "azure" }, file, next.signal, 50)).rejects.toThrow(/timed out/);
 		await vi.advanceTimersByTimeAsync(50);
 		await timeout;
 		expect(vi.getTimerCount()).toBe(0);
@@ -375,14 +425,16 @@ describe("transcription", () => {
 		await expect(transcribe(hang, file, skipped.signal)).rejects.toMatchObject({ name: "AbortError" });
 	});
 
-	it("times out a stalled command and releases the slot and timer", async () => {
+	it("allows long local work until explicitly cancelled and releases the slot", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		const stalled = transcribe(hang, file, controller.signal);
 		await Promise.resolve();
-		vi.advanceTimersByTime(120_000);
-		await expect(stalled).rejects.toThrow(/timed out/);
+		vi.advanceTimersByTime(24 * 60 * 60_000);
 		expect(vi.getTimerCount()).toBe(0);
-		await expect(transcribe(node('emit("42")'), file, controller.signal)).resolves.toBe("42");
+		controller.abort();
+		await expect(stalled).rejects.toMatchObject({ name: "AbortError" });
+		expect(vi.getTimerCount()).toBe(0);
+		await expect(transcribe(node('emit("42")'), file, new AbortController().signal)).resolves.toBe("42");
 		expect(vi.getTimerCount()).toBe(0);
 	});
 });

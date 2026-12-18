@@ -1,11 +1,12 @@
 /** Send a normalized WAV to iFlytek Chinese/English dictation V2.0 as paced PCM frames. */
+import type { Service } from "./providers.ts";
 import { createHmac } from "node:crypto";
 import { required } from "./cloud-http.ts";
 
-export async function xfyun(wav: Buffer, signal: AbortSignal): Promise<string> {
+export async function xfyun(wav: Buffer, signal: AbortSignal, service: Partial<Service> = {}): Promise<string> {
 	signal.throwIfAborted();
-	const appId = required("XFYUN_APP_ID");
-	const socket = new WebSocket(signedUrl());
+	const appId = required("XFYUN_APP_ID", service.appId);
+	const socket = new WebSocket(signedUrl(service));
 	const pcm = wav.subarray(44);
 	return new Promise((resolve, reject) => {
 		let timer: NodeJS.Timeout | undefined;
@@ -77,12 +78,12 @@ export async function xfyun(wav: Buffer, signal: AbortSignal): Promise<string> {
 	});
 }
 
-function signedUrl(): string {
+function signedUrl(service: Partial<Service>): string {
 	const url = new URL("wss://iat.cn-huabei-1.xf-yun.com/v1");
-	const key = required("XFYUN_API_KEY");
+	const key = required("XFYUN_API_KEY", service.apiKey);
 	const date = new Date().toUTCString();
 	const request = `host: ${url.host}\ndate: ${date}\nGET ${url.pathname} HTTP/1.1`;
-	const signature = createHmac("sha256", required("XFYUN_API_SECRET")).update(request).digest("base64");
+	const signature = createHmac("sha256", required("XFYUN_API_SECRET", service.apiSecret)).update(request).digest("base64");
 	const auth = `api_key="${key}", algorithm="hmac-sha256", headers="host date request-line", signature="${signature}"`;
 	url.search = new URLSearchParams({ host: url.host, date, authorization: Buffer.from(auth).toString("base64") }).toString();
 	return url.href;

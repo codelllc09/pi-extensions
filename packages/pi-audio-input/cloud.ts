@@ -1,21 +1,46 @@
 /** Loaded only for an explicit online request. No retries or provider fallback. */
-import type { Provider } from "./config.ts";
-import { uploadWav } from "./wav.ts";
+import type { Service } from "./providers.ts";
+import { profile, type Limits } from "./catalog.ts";
+import { uploadChunks } from "./wav.ts";
 import { CloudError } from "./cloud-http.ts";
 import { azure, google, qwen } from "./cloud-speech.ts";
 import { baidu, doubao, tencent } from "./cloud-cn.ts";
 import { xfyun } from "./cloud-xfyun.ts";
+import { recognizeWithKey } from "./cloud-key.ts";
 
-const recognizeWith = { azure, google, doubao, qwen, xfyun, tencent, baidu };
+const standalone = { google, doubao, qwen, xfyun, tencent, baidu };
 
-export async function recognize(provider: Provider, file: string, signal: AbortSignal, timeout: number) {
+export async function recognize(service: Service, file: string, signal: AbortSignal, timeout: number) {
 	signal.throwIfAborted();
-	const wav = uploadWav(file);
+	const defaults: Limits = service.baseUrl ? {} : profile(service.provider);
+	const parts: string[] = [];
+	const chunks = uploadChunks(file, {
+		maxAudioSeconds: Math.min(service.maxAudioSeconds ?? Infinity, defaults.maxAudioSeconds ?? Infinity),
+		maxAudioBytes: Math.min(service.maxAudioBytes ?? Infinity, defaults.maxAudioBytes ?? Infinity),
+	});
+	for await (const wav of chunks) {
+		signal.throwIfAborted();
+		const text = await recognizePart(service, wav, signal, timeout);
+		if (text) parts.push(text);
+	}
+	return parts.join("\n");
+}
+
+async function recognizePart(service: Service, wav: Blob, signal: AbortSignal, timeout: number) {
+	const { provider } = service;
 	const deadline = new AbortController();
 	const timer = setTimeout(() => deadline.abort(), timeout);
 	const stop = AbortSignal.any([signal, deadline.signal]);
 	try {
-		const text = await recognizeWith[provider](wav, stop);
+		// Only JSON and WebSocket protocols need a materialized buffer.
+		let text: string;
+		if (provider === "azure") text = await azure(wav, stop, service);
+		else if (Object.hasOwn(standalone, provider)) {
+			const run = standalone[provider as keyof typeof standalone];
+			const bytes = Buffer.from(await wav.arrayBuffer());
+			stop.throwIfAborted();
+			text = await run(bytes, stop, service);
+		} else text = await recognizeWithKey(wav, stop, service);
 		stop.throwIfAborted();
 		return text.trim();
 	} catch (error) {

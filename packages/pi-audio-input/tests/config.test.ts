@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { catalog } from "../catalog.ts";
 import { getConfig } from "../config";
 
 let dir: string;
@@ -33,7 +34,7 @@ describe("audio settings", () => {
 		expect(getConfig({}).denoiser).toEqual(existsSync(join(root, "model/dpdfnet8.onnx")) ? command : undefined);
 		configure('{"provider":"azure", "denoise":"on"}');
 		const previous = getConfig({});
-		expect(previous).toMatchObject({ backend: "azure", denoiser: command, mode: "manual" });
+		expect(previous).toMatchObject({ backend: { provider: "azure" }, denoiser: command, mode: "manual" });
 		expect(getConfig({ PI_AUDIO_INPUT_DENOISE: "off" }).denoiser).toBeUndefined();
 		configure('{"denoise":"off"}');
 		expect(getConfig({}).denoiser).toBeUndefined();
@@ -48,12 +49,13 @@ describe("audio settings", () => {
 		expect(getConfig({ GOOGLE_ACCESS_TOKEN: "test", AZURE_SPEECH_REGION: "test" })).toEqual(offline);
 	});
 	it("selects at most one provider, initially manual, by uncommenting the template", () => {
-		const names = [...template.matchAll(/\/\/ "provider": "(\w+)"/g)].map(match => match[1]);
-		expect(names).toEqual(["azure", "google", "doubao", "qwen", "xfyun", "tencent", "baidu"]);
+		const names = [...template.matchAll(/\/\/ "provider": "([\w-]+)"/g)].map(match => match[1]);
+		expect(names.slice(0, 2)).toEqual(["azure", "google"]);
+		expect(names.sort()).toEqual(Object.keys(catalog).sort());
 		for (const provider of names) {
 			const entry = `"provider": "${provider}"`;
 			configure(template.replace("// " + entry, entry));
-			expect(getConfig({})).toMatchObject({ backend: provider, mode: "manual" });
+			expect(getConfig({})).toMatchObject({ backend: { provider }, mode: "manual" });
 		}
 	});
 	it("honors explicit mode and waveform overrides without mutating a running session", () => {
@@ -64,7 +66,7 @@ describe("audio settings", () => {
 		expect(() => getConfig({ PI_AUDIO_INPUT_COMMAND: "custom" })).toThrow(/either/);
 		configure("{}");
 		expect(getConfig({}).backend).toBeInstanceOf(Array);
-		expect(original).toMatchObject({ mode: "auto", waveform: "mini", backend: "azure", transcriber: "Azure Speech" });
+		expect(original).toMatchObject({ mode: "auto", waveform: "mini", backend: { provider: "azure" }, transcriber: "Azure Speech" });
 	});
 	it("rejects malformed or conflicting settings without echoing private values", () => {
 		for (const value of ['"private"', '[]', '{"provider":"private"', '{"provider":"constructor"}',

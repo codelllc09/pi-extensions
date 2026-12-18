@@ -54,7 +54,7 @@ it("keeps the first Google alternative for every segment in order", async () => 
 
 it("sends a generic filename to regional Azure with multilingual recognition", async () => {
 	request.mockResolvedValueOnce(Response.json({ combinedPhrases: [{ text: "测试 Pi" }] }));
-	expect(await azure(wav, signal)).toBe("测试 Pi");
+	expect(await azure(new Blob([wav]), signal)).toBe("测试 Pi");
 	const [url, init] = request.mock.calls[0];
 	expect(url).toBe("https://eastus.api.cognitive.microsoft.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15");
 	expect(init!.headers).toEqual({ "Ocp-Apim-Subscription-Key": "example" });
@@ -71,14 +71,14 @@ it("rejects truncated or malformed transcripts", async () => {
 	request.mockResolvedValueOnce(Response.json({ results: [{ alternatives: [{ transcript: "partial" }] }, {}] }));
 	await expect(google(wav, signal)).rejects.toThrow(/Incomplete/);
 	request.mockResolvedValueOnce(Response.json({ combinedPhrases: [{ text: false }] }));
-	await expect(azure(wav, signal)).rejects.toThrow(/Missing/);
+	await expect(azure(new Blob([wav]), signal)).rejects.toThrow(/Missing/);
 });
 
 it("rejects malformed hosts and missing credentials before sending audio", async () => {
 	vi.stubEnv("AZURE_SPEECH_REGION", "example.invalid/");
 	vi.stubEnv("DASHSCOPE_WORKSPACE_ID", "example.invalid#");
 	vi.stubEnv("GOOGLE_ACCESS_TOKEN", "");
-	await expect(azure(wav, signal)).rejects.toThrow("Invalid AZURE_SPEECH_REGION.");
+	await expect(azure(new Blob([wav]), signal)).rejects.toThrow("Invalid AZURE_SPEECH_REGION.");
 	await expect(qwen(wav, signal)).rejects.toThrow("Invalid DASHSCOPE_WORKSPACE_ID.");
 	await expect(google(wav, signal)).rejects.toThrow(/GOOGLE_ACCESS_TOKEN/);
 	expect(request).not.toHaveBeenCalled();

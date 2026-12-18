@@ -1,15 +1,16 @@
 /** Synchronous speech APIs for normalized mono WAV clips. */
+import type { Service } from "./providers.ts";
 import { CloudError, post, required } from "./cloud-http.ts";
 
-export async function qwen(wav: Buffer, signal: AbortSignal): Promise<string> {
-	const workspace = hostLabel("DASHSCOPE_WORKSPACE_ID");
+export async function qwen(wav: Buffer, signal: AbortSignal, service: Partial<Service> = {}): Promise<string> {
+	const workspace = hostLabel("DASHSCOPE_WORKSPACE_ID", service.workspaceId);
 	const url = `https://${workspace}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions`;
 	const headers = {
-		Authorization: `Bearer ${required("DASHSCOPE_API_KEY")}`,
+		Authorization: `Bearer ${required("DASHSCOPE_API_KEY", service.apiKey)}`,
 		"Content-Type": "application/json",
 	};
 	const audio = { type: "input_audio", input_audio: { data: `data:audio/wav;base64,${wav.toString("base64")}` } };
-	const body = { model: "qwen3-asr-flash", messages: [{ role: "user", content: [audio] }], stream: false };
+	const body = { model: service.model ?? "qwen3-asr-flash", messages: [{ role: "user", content: [audio] }], stream: false };
 	const { data } = await post(url, headers, JSON.stringify(body), signal);
 	const choice = data?.choices?.[0];
 	if (choice?.finish_reason !== "stop" || typeof choice.message?.content !== "string") {
@@ -18,10 +19,10 @@ export async function qwen(wav: Buffer, signal: AbortSignal): Promise<string> {
 	return choice.message.content;
 }
 
-export async function google(wav: Buffer, signal: AbortSignal): Promise<string> {
+export async function google(wav: Buffer, signal: AbortSignal, service: Partial<Service> = {}): Promise<string> {
 	const headers = {
-		Authorization: `Bearer ${required("GOOGLE_ACCESS_TOKEN")}`,
-		"x-goog-user-project": required("GOOGLE_CLOUD_PROJECT"),
+		Authorization: `Bearer ${required("GOOGLE_ACCESS_TOKEN", service.apiKey)}`,
+		"x-goog-user-project": required("GOOGLE_CLOUD_PROJECT", service.project),
 		"Content-Type": "application/json",
 	};
 	const config = {
@@ -42,12 +43,12 @@ export async function google(wav: Buffer, signal: AbortSignal): Promise<string> 
 	return segments.join("\n");
 }
 
-export async function azure(wav: Buffer, signal: AbortSignal): Promise<string> {
-	const region = hostLabel("AZURE_SPEECH_REGION");
+export async function azure(wav: Blob, signal: AbortSignal, service: Partial<Service> = {}): Promise<string> {
+	const region = hostLabel("AZURE_SPEECH_REGION", service.region);
 	const url = `https://${region}.api.cognitive.microsoft.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15`;
-	const headers = { "Ocp-Apim-Subscription-Key": required("AZURE_SPEECH_KEY") };
+	const headers = { "Ocp-Apim-Subscription-Key": required("AZURE_SPEECH_KEY", service.apiKey) };
 	const body = new FormData();
-	body.set("audio", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "clip.wav");
+	body.set("audio", wav, "clip.wav");
 	// Empty locales select multilingual transcription, including Mandarin and English.
 	body.set("definition", JSON.stringify({ locales: [] }));
 	const { data } = await post(url, headers, body, signal);
@@ -57,8 +58,8 @@ export async function azure(wav: Buffer, signal: AbortSignal): Promise<string> {
 }
 
 // A workspace or region may supply one DNS label, never a custom endpoint.
-function hostLabel(name: string): string {
-	const label = required(name);
+function hostLabel(name: string, template?: string): string {
+	const label = required(name, template);
 	if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) throw new CloudError(`Invalid ${name}.`);
 	return label;
 }

@@ -1,14 +1,15 @@
 /** Single-request recognition. Only send the normalized WAV, never a file URL. */
+import type { Service } from "./providers.ts";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { CloudError, post, required } from "./cloud-http.ts";
 
 const json = "application/json; charset=utf-8";
 
-export async function doubao(wav: Buffer, signal: AbortSignal): Promise<string> {
+export async function doubao(wav: Buffer, signal: AbortSignal, service: Partial<Service> = {}): Promise<string> {
 	const url = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash";
 	const { data, headers } = await post(url, {
 		"Content-Type": json,
-		"X-Api-Key": required("DOUBAO_API_KEY"),
+		"X-Api-Key": required("DOUBAO_API_KEY", service.apiKey),
 		"X-Api-Resource-Id": "volc.bigasr.auc_turbo",
 		"X-Api-Request-Id": randomUUID(),
 		"X-Api-Sequence": "-1",
@@ -22,11 +23,11 @@ export async function doubao(wav: Buffer, signal: AbortSignal): Promise<string> 
 	return data.result.text;
 }
 
-export async function tencent(wav: Buffer, signal: AbortSignal): Promise<string> {
+export async function tencent(wav: Buffer, signal: AbortSignal, service: Partial<Service> = {}): Promise<string> {
 	const host = "asr.tencentcloudapi.com";
 	const action = "SentenceRecognition";
-	const id = required("TENCENTCLOUD_SECRET_ID");
-	const key = required("TENCENTCLOUD_SECRET_KEY");
+	const id = required("TENCENTCLOUD_SECRET_ID", service.secretId);
+	const key = required("TENCENTCLOUD_SECRET_KEY", service.apiKey);
 	const body = JSON.stringify({
 		EngSerViceType: "16k_zh-PY", SourceType: 1, VoiceFormat: "wav",
 		Data: wav.toString("base64"), DataLen: wav.length,
@@ -64,9 +65,9 @@ export async function tencent(wav: Buffer, signal: AbortSignal): Promise<string>
 // Baidu requires a client ID. Use a process-local pseudonym instead of a hardware identifier.
 const cuid = randomUUID();
 
-export async function baidu(wav: Buffer, signal: AbortSignal): Promise<string> {
+export async function baidu(wav: Buffer, signal: AbortSignal, service: Partial<Service> = {}): Promise<string> {
 	const { data } = await post("https://vop.baidu.com/pro_api", { "Content-Type": json }, JSON.stringify({
-		token: required("BAIDU_ACCESS_TOKEN"), cuid, dev_pid: 80001,
+		token: required("BAIDU_ACCESS_TOKEN", service.apiKey), cuid, dev_pid: 80001,
 		format: "wav", rate: 16000, channel: 1, len: wav.length, speech: wav.toString("base64"),
 	}), signal);
 	if (data?.err_no !== 0 || !Array.isArray(data.result) || typeof data.result[0] !== "string") {

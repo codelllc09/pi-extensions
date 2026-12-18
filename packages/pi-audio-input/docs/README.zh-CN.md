@@ -35,11 +35,20 @@ pi -e ./packages/pi-audio-input/index.ts
 
 ## 可选的在线转写
 
-[JSONC 模板](../audio-input.jsonc)列出了微软 Azure、Google Cloud、豆包、千问、讯飞、腾讯云和百度，默认全部注释。只用在线服务时可跳过模型安装。
+将[模板](../audio-input.jsonc)复制到 `~/.pi/agent/audio-input.jsonc`（或 `$PI_CODING_AGENT_DIR/audio-input.jsonc`）。只选一个 `provider`，留空 `PI_AUDIO_INPUT_COMMAND`，重载 Pi。复用 Pi 的 DeepSeek 密钥时，整个文件只需写
 
-1. 将模板复制到 `~/.pi/agent/audio-input.jsonc`。若设置了 `PI_CODING_AGENT_DIR`，请放在该目录下。插件加载时读取。
-2. 只取消**一行** `provider` 的注释。启动 Pi 前，按同行说明设置环境变量。密钥请勿写进文件，`PI_AUDIO_INPUT_COMMAND` 留空。
-3. 用 **Alt+A → [audio1] → Transcribe** 上传单段不超过 60 秒的录音。菜单会显示接收方。重新注释该行并重载插件即可恢复本地识别。
+```json
+{ "provider": "deepseek" }
+```
+
+按 **Alt+A → [audio1] → Transcribe** 上传。删除 `provider` 并重载即可恢复离线识别。只填写 `providers` 不会开启上传。
+
+- 省略 `apiKey` 时复用 Pi 同名凭据，包括 `deepseek`、`minimax-cn`、`zai-coding-cn` 和四种 Qwen Token Plan。请选对应区域，转写权限和费用以套餐为准。
+- 可在 `providers` 中单独覆写，例如 `"deepseek": { "apiKey": "$MY_ASR_KEY" }`。支持明文、`$VAR` 和 `${VAR}`，用 `$$` 和 `$!` 表示字面量 `$` 和 `!`。变量缺失时停止请求。插件不执行该文件里的命令。明文密钥只放在私人配置中。
+- Azure Speech、Google Cloud Speech、按量付费的 `qwen`、豆包、讯飞、腾讯、百度和阶跃星辰使用独立凭据。附加字段见模板。
+- 接入兼容服务时，将 `api` 设为 `openai-transcriptions`，填写 HTTPS `baseUrl` 和 `models`。复用 Pi 凭据需提供商 ID 相同且地址同源，否则需指定 `apiKey`。
+
+录音和本地处理不限时。在线转写按模型时长或 WAV 大小上限自动分片，可在提供商或模型上声明 `maxAudioSeconds` 和 `maxAudioBytes`。默认用列表首个模型，可用 `model` 指定其他 ID。结果按序合并，任一片失败即停止上传、丢弃部分结果。**Retry** 从头重试。
 
 ## 隐私
 
@@ -63,4 +72,4 @@ JSONC 文件也可以设置 `mode`、`denoise` 和 `waveform`。环境变量优�
 | `PI_AUDIO_INPUT_COMMAND` | 自定义可执行文件名或路径，不带参数 |
 | `PI_AUDIO_INPUT_TRANSCRIBER` | 自定义后端的公开名称，会发给 Agent。限单行、最多 80 个字符，不能含控制字符、`<`、`>` 或 `--`。留空时用通用名称。 |
 
-自定义后端或 `off` 可跳过安装脚本。后端接收一个 WAV 绝对路径（16 kHz 单声道 PCM16），在 120 秒内向标准输出写入最多 128 KiB 的 UTF-8 文本，以 0 退出。插件直接启动程序，如需额外参数请用包装脚本。
+自定义后端或 `off` 可跳过安装脚本。后端接收一个 WAV 绝对路径（16 kHz 单声道 PCM16），向标准输出写入最多 128 KiB 的 UTF-8 文本，以 0 退出。插件直接启动程序，如需额外参数请用包装脚本。

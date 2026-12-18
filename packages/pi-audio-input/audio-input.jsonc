@@ -1,15 +1,78 @@
 {
-  // Leave all lines commented for automatic offline transcription.
-  // To go online, uncomment ONE provider and set its environment variables.
-  // Never put credentials here. Built-in online services accept up to 60 s per clip.
-  // "provider": "azure",   // Microsoft Azure · AZURE_SPEECH_KEY, AZURE_SPEECH_REGION
-  // "provider": "google",  // Google Cloud · GOOGLE_ACCESS_TOKEN, GOOGLE_CLOUD_PROJECT
-  // "provider": "doubao",  // DOUBAO_API_KEY
-  // "provider": "qwen",    // DASHSCOPE_API_KEY, DASHSCOPE_WORKSPACE_ID (Beijing)
-  // "provider": "xfyun",   // XFYUN_APP_ID, XFYUN_API_KEY, XFYUN_API_SECRET
-  // "provider": "tencent", // TENCENTCLOUD_SECRET_ID, TENCENTCLOUD_SECRET_KEY
-  // "provider": "baidu",   // BAIDU_ACCESS_TOKEN
+  // Offline by default. Uncomment ONE provider to enable online transcription.
+  // "provider": "azure",
+  // "provider": "google",
+  // "provider": "deepseek",
+  // "provider": "minimax-cn",
+  // "provider": "zai-coding-cn",
+  // "provider": "qwen-token-plan-cn",
+  // "provider": "qwen-token-plan-individual-cn",
+  // "provider": "minimax",
+  // "provider": "zai",
+  // "provider": "qwen-token-plan",
+  // "provider": "qwen-token-plan-individual",
+  // "provider": "openai",
+  // "provider": "groq",
+  // "provider": "mistral",
+  // "provider": "together",
+  // "provider": "openrouter",
+  // "provider": "xai",
+  // "provider": "huggingface",
+  // "provider": "opencode",
+  // "provider": "ant-ling",
+  // "provider": "vercel-ai-gateway",
+  // "provider": "xiaomi",
+  // "provider": "xiaomi-token-plan-cn",
+  // "provider": "xiaomi-token-plan-ams",
+  // "provider": "xiaomi-token-plan-sgp",
+  // "provider": "cloudflare-workers-ai",
+  // "provider": "qwen",
+  // "provider": "doubao",
+  // "provider": "xfyun",
+  // "provider": "tencent",
+  // "provider": "baidu",
+  // "provider": "stepfun",
 
+  // Omit apiKey to reuse the matching Pi credential where supported.
+  // An explicit apiKey overrides Pi. Use a literal, $VAR or ${VAR} in your private copy.
+  "providers": {
+    "azure": { "apiKey": "$AZURE_SPEECH_KEY", "region": "$AZURE_SPEECH_REGION" },
+    "google": { "apiKey": "$GOOGLE_ACCESS_TOKEN", "project": "$GOOGLE_CLOUD_PROJECT" },
+    "deepseek": {
+      // "apiKey": "$MY_DEEPSEEK_KEY",
+      "maxAudioSeconds": 120
+    },
+    "minimax-cn": { "models": [{ "id": "asr-1.0", "maxAudioSeconds": 500 }] },
+    "zai-coding-cn": {
+      // "apiKey": "$GLM_API_KEY",
+      "models": [{ "id": "glm-asr-2512", "maxAudioSeconds": 30 }]
+    },
+    "qwen-token-plan-cn": { "models": [{ "id": "qwen-audio-3.0-asr-flash", "maxAudioSeconds": 300 }] },
+    "cloudflare-workers-ai": { "accountId": "$CLOUDFLARE_ACCOUNT_ID" },
+
+    // Standalone speech APIs.
+    "qwen": {
+      "apiKey": "$DASHSCOPE_API_KEY",
+      "workspaceId": "$DASHSCOPE_WORKSPACE_ID",
+      "models": [{ "id": "qwen3-asr-flash", "maxAudioSeconds": 300 }]
+    },
+    "doubao": { "apiKey": "$DOUBAO_API_KEY" },
+    "xfyun": { "apiKey": "$XFYUN_API_KEY", "appId": "$XFYUN_APP_ID", "apiSecret": "$XFYUN_API_SECRET" },
+    "tencent": { "apiKey": "$TENCENTCLOUD_SECRET_KEY", "secretId": "$TENCENTCLOUD_SECRET_ID" },
+    "baidu": { "apiKey": "$BAIDU_ACCESS_TOKEN" },
+    "stepfun": { "apiKey": "$STEPFUN_API_KEY", "models": [{ "id": "stepaudio-2.5-asr" }] },
+
+    // A compatible API. Use a matching Pi provider ID and origin or set apiKey.
+    // "my-asr": {
+    //   "api": "openai-transcriptions",
+    //   "baseUrl": "https://example.invalid/v1",
+    //   "apiKey": "$MY_ASR_KEY",
+    //   "models": [{ "id": "speech-model", "maxAudioSeconds": 90, "maxAudioBytes": 25000000 }]
+    // }
+  },
+
+  // The first listed model is used unless you select an ID here.
+  // "model": "qwen3-asr-flash",
   // Online defaults to manual (Alt+A → Transcribe). Auto uploads before Enter.
   // PI_AUDIO_INPUT_MODE, PI_AUDIO_INPUT_DENOISE and PI_AUDIO_INPUT_WAVEFORM override these settings.
   // "mode": "manual",      // manual, auto, off

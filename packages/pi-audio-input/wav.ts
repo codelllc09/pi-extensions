@@ -1,5 +1,6 @@
 /** Monitor the recorder's growing WAV without a second capture stream. */
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, openAsBlob, openSync, readSync } from "node:fs";
+import type { Limits } from "./catalog.ts";
 
 const BYTES_PER_SECOND = 16000 * 2;
 const BLOCK = BYTES_PER_SECOND / 20; // One column per 50 ms.
@@ -65,30 +66,50 @@ export function durationSeconds(file: string): number {
 	}
 }
 
-/** Rebuild a minimal WAV so imported metadata and trailing data never leave the device. */
-export function uploadWav(file: string): Buffer {
+/** Read one request at a time. Only whole PCM samples leave the device, without metadata. */
+export async function* uploadChunks(file: string, limits: Limits): AsyncGenerator<Blob> {
+	const max = Math.min((limits.maxAudioSeconds ?? Infinity) * BYTES_PER_SECOND,
+		(limits.maxAudioBytes ?? Infinity) - 44, 0xffffffff - 44);
+	const capacity = Math.floor(max / 2) * 2;
+	if (!(capacity > 0)) throw new Error("Invalid ASR chunk size.");
 	const fd = openSync(file, "r");
+	let pcm;
 	try {
-		const { offset, bytes } = pcmData(fd, fstatSync(fd).size, false);
-		if (bytes > 60 * BYTES_PER_SECOND) throw new Error("Online transcription accepts clips up to 60 seconds.");
-		const wav = Buffer.alloc(44 + bytes);
-		wav.write("RIFF");
-		wav.writeUInt32LE(36 + bytes, 4);
-		wav.write("WAVEfmt ", 8);
-		wav.writeUInt32LE(16, 16);
-		wav.writeUInt16LE(1, 20);
-		wav.writeUInt16LE(1, 22);
-		wav.writeUInt32LE(16000, 24);
-		wav.writeUInt32LE(BYTES_PER_SECOND, 28);
-		wav.writeUInt16LE(2, 32);
-		wav.writeUInt16LE(16, 34);
-		wav.write("data", 36);
-		wav.writeUInt32LE(bytes, 40);
-		if (readSync(fd, wav, 44, bytes, offset) !== bytes) throw new Error("Incomplete WAV audio.");
-		return wav;
+		pcm = pcmData(fd, fstatSync(fd).size, false);
 	} finally {
 		closeSync(fd);
 	}
+	const audio = await openAsBlob(file);
+	for (let start = 0; start < pcm.bytes;) {
+		const remaining = pcm.bytes - start;
+		let count = Math.min(remaining, capacity);
+		// Share the last two chunks if the tail would be shorter than a second.
+		if (remaining > count && remaining - count < Math.min(BYTES_PER_SECOND, count)) {
+			count = Math.ceil(remaining / 4) * 2;
+		}
+		const offset = pcm.offset + start;
+		const slice = audio.slice(offset, offset + count);
+		if (slice.size !== count) throw new Error("Incomplete WAV audio.");
+		yield new Blob([wavHeader(count), slice], { type: "audio/wav" });
+		start += count;
+	}
+}
+
+function wavHeader(bytes: number) {
+	const wav = Buffer.alloc(44);
+	wav.write("RIFF");
+	wav.writeUInt32LE(36 + bytes, 4);
+	wav.write("WAVEfmt ", 8);
+	wav.writeUInt32LE(16, 16);
+	wav.writeUInt16LE(1, 20);
+	wav.writeUInt16LE(1, 22);
+	wav.writeUInt32LE(16000, 24);
+	wav.writeUInt32LE(BYTES_PER_SECOND, 28);
+	wav.writeUInt16LE(2, 32);
+	wav.writeUInt16LE(16, 34);
+	wav.write("data", 36);
+	wav.writeUInt32LE(bytes, 40);
+	return wav;
 }
 
 /** Only read chunk headers and the PCM format. Live RIFF sizes aren't final yet. */

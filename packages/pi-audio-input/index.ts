@@ -59,7 +59,17 @@ export default function audioInput(pi: ExtensionAPI) {
 	});
 }
 
-function openSession({ ui, cwd }: ExtensionContext, config: Config) {
+function openSession({ ui, cwd, modelRegistry }: ExtensionContext, config: Config) {
+	const backend = Array.isArray(config.backend) ? config.backend : {
+		...config.backend,
+		lookup: async (id: string, baseUrl?: string) => {
+			// A private ASR endpoint may only reuse a Pi key for the same provider and origin.
+			if (baseUrl && !modelRegistry.getAll().some(m =>
+				m.provider === id && URL.canParse(m.baseUrl) && new URL(m.baseUrl).origin === new URL(baseUrl).origin,
+			)) return undefined;
+			return modelRegistry.getApiKeyForProvider(id);
+		},
+	};
 	const clips = new Map<string, Clip>();
 	let next = 1;
 	let directory: string | undefined;
@@ -232,7 +242,7 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 						clip.seconds = durationSeconds(converted);
 					}
 				}
-				const text = await transcribe(config.backend, converted ?? clip.path, job.signal,
+				const text = await transcribe(backend, converted ?? clip.path, job.signal,
 					clip.recorded ? config.denoiser : undefined);
 				if (!job.signal.aborted) {
 					clip.transcript = {
@@ -266,7 +276,7 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 			if (!clip.job) actions.push(clip.failed ? "Retry" : "Transcribe", "Edit transcript");
 			if (clip.job || clip.failed || clip.transcript) actions.push("Use path only");
 		}
-		const online = typeof config.backend === "string" && config.mode !== "off";
+		const online = !Array.isArray(backend) && config.mode !== "off";
 		const title = online ? `${clip.label} · Upload to ${config.transcriber} to transcribe` : clip.label;
 		const action = await ui.select(title, [...actions, "Remove"]);
 		if (closed || !action) return;
