@@ -23,7 +23,13 @@ Setup downloads the [Chinese Zipformer Small CTC INT8 model](https://k2-fsa.gith
 - **Alt+A** without a label prompts for a file. You can also submit `/audio <path>` from an empty editor.
 - **Enter** expands each label into the local path and available transcript. If transcription is pending or failed, Pi restores the draft. Retry, edit or choose **Use path only** via Alt+A.
 
-Pi sends the path and transcript as text to the selected agent. Audio bytes stay local with the built-in backend. Submitted recordings stay under Pi's agent directory in `audio-input/`. Unsubmitted recordings are removed on normal session close. Imported originals stay in place.
+## Privacy
+
+The default recognizer runs offline. A failure never triggers a cloud fallback. When you submit, Pi sends the local path and transcript as text to your chosen agent, which may use a remote model.
+
+A custom `PI_AUDIO_INPUT_COMMAND` can upload audio. With `auto`, it runs as soon as you stop recording or attach a file, before you press Enter. For per-clip control, set `PI_AUDIO_INPUT_MODE=manual` and choose **Alt+A → Transcribe** for each clip you want to share.
+
+Submitted recordings stay under Pi's agent directory in `audio-input/`. Unsubmitted recordings are removed on normal session close. Imported originals stay in place.
 
 ## Settings
 

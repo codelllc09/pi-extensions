@@ -214,11 +214,14 @@ it("restores pending or failed submissions, does not enqueue twice and supports 
 	expect(transcribe).toHaveBeenCalledTimes(1);
 	pending.reject(new Error("missing backend"));
 	await tick();
+	// A failed backend must not start a fallback or upload the clip automatically.
+	expect(transcribe).toHaveBeenCalledTimes(1);
 	h.ui.setEditorText("typed since submit");
 	expect(h.input("before [audio1]")).toEqual({ action: "handled" });
 	expect(h.ui.getEditorText()).toBe("before [audio1]\ntyped since submit");
 	await h.manage("[audio1]", "Retry");
 	expect(transcribe).toHaveBeenCalledTimes(2);
+	expect(vi.mocked(transcribe).mock.calls.map(([command]) => command)).toEqual([["local-asr"], ["local-asr"]]);
 	expect(h.input(h.ui.getEditorText()).text).toContain("请修改这个函数\ntyped since submit");
 	await h.close();
 });

@@ -12,6 +12,10 @@ describe("audio settings", () => {
 			directory: join(getAgentDir(), "audio-input"),
 		});
 	});
+	it("keeps the offline command when cloud credentials are available", () => {
+		const config = getConfig({ GOOGLE_APPLICATION_CREDENTIALS: "credentials.json", AZURE_SPEECH_REGION: "test" });
+		expect(config.command).toEqual(getConfig({}).command);
+	});
 	it("treats a custom executable as a single argument and reads settings per instance", () => {
 		expect(getConfig({
 			PI_AUDIO_INPUT_MODE: "manual", PI_AUDIO_INPUT_COMMAND: "my transcriber", PI_AUDIO_INPUT_WAVEFORM: " Lines ",
