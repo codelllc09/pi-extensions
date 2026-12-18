@@ -58,6 +58,12 @@ describe("audio settings", () => {
 			expect(getConfig({})).toMatchObject({ backend: { provider }, mode: "manual" });
 		}
 	});
+	it("allows automatic uploads after provider selection while keeping a local default", () => {
+		configure('{"mode":"auto"}');
+		expect(getConfig({}).backend).toBeInstanceOf(Array);
+		for (const provider of Object.keys(catalog)) expect(getConfig({}, { provider }).mode).toBe("auto");
+		expect(getConfig({ PI_AUDIO_INPUT_MODE: "manual" }, { provider: "minimax-cn" }).mode).toBe("manual");
+	});
 	it("honors explicit mode and waveform overrides without mutating a running session", () => {
 		configure('{ /* settings */ "provider":"azure", "mode":"auto", "waveform":"mini", }');
 		const original = getConfig({});

@@ -34,6 +34,19 @@ it("starts offline even with a Pi key and searches configured providers first wi
 	expect(existsSync(file)).toBe(false);
 });
 
+it("offers the configured MiniMax region before a bare international ID without a key", () => {
+	vi.stubEnv("MINIMAX_API_KEY", undefined);
+	const items = choices({}, getConfig({}), false, id => id === "minimax-cn" ? "key" : undefined);
+	expect(exactChoice(items, "minimax")).toBeUndefined();
+	const [first, second] = search(items, "minimax");
+	expect(first).toBe(exactChoice(items, "minimax-cn"));
+	expect(first.description).toContain("Pi API key · MiniMax CN");
+	expect(second).toBe(exactChoice(items, "minimax/asr-1.0"));
+	expect(second.description).toContain("API key required · MiniMax International");
+	const international = choices({}, getConfig({}), false, id => id === "minimax" ? "key" : undefined);
+	expect(exactChoice(international, "minimax")?.selection.provider).toBe("minimax");
+});
+
 it("offers every custom model and avoids guessing when a provider has several", () => {
 	const settings = { providers: { studio: {
 		api: "openai-transcriptions" as const, apiKey: "private-key", baseUrl: "https://example.invalid/v1",

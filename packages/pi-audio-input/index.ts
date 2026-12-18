@@ -97,7 +97,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 					const icon = player?.clip === clip ? "■" : "▶";
 					const duration = clip.seconds ? ` ${clip.seconds.toFixed(1)}s` : "";
 					const detail = clip.job ? "Transcribing…" : clip.failed ? "Transcription failed" :
-						clip.transcript?.text || basename(clip.path);
+						clip.transcript?.text || pendingLabel(clip);
 					const button = theme.fg("accent", `  ${icon} ${clip.label}`);
 					const preview = replaceControlCharacters(detail.slice(0, 2 * width));
 					return truncateToWidth(`${button}${duration}  ${preview}`, width);
@@ -132,6 +132,14 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		};
 	}, { placement: "aboveEditor" });
 	return { toggleRecording, attachFile, selectAsr, manage, submit, close };
+
+	function pendingLabel(clip: Clip) {
+		const file = basename(clip.path);
+		if (config.mode !== "manual") return file;
+		const action = config.manageShortcut + " → Transcribe";
+		const destination = Array.isArray(config.backend) ? "" : " · Upload to " + config.transcriber;
+		return action + destination + (clip.recorded ? "" : " · " + file);
+	}
 
 	async function selectAsr(args: string) {
 		try {
@@ -367,7 +375,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 
 	function report(error: unknown) {
 		if (closed || (error instanceof Error && error.name === "AbortError")) return;
-		ui.notify(replaceControlCharacters(String(error)), "error");
+		ui.notify(replaceControlCharacters(error instanceof Error ? error.message : String(error)), "error");
 	}
 
 	async function close() {

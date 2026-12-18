@@ -103,8 +103,7 @@ export function choices(settings: Settings, current: Config, custom: boolean,
 		const share = !def?.apiKey && (def?.baseUrl || (id !== "stepfun" && profile(id as Provider).api));
 		const status = share ? auth(id, def?.baseUrl) : undefined;
 		const env = share && !def?.baseUrl && Object.hasOwn(process.env, keyVariable(id as Provider));
-		const hint = status === "key" ? "Pi API key · " : env ? "Env API key · " :
-			status === "oauth" || (share && id === "openai") ? "API key required · " : "";
+		const hint = status === "key" ? "Pi API key · " : env ? "Env API key · " : share ? "API key required · " : "";
 		for (const entry of entries) {
 			const { service, label } = selectService(id, settings.providers, entry?.id);
 			const description = "Online · " + hint + label;
@@ -134,5 +133,10 @@ export function exactChoice(items: Choice[], query: string) {
 	const exact = items.find(item => item.value === query);
 	if (exact) return exact;
 	const matches = items.filter(({ selection }) => selection.provider === query || selection.model === query);
-	return matches.length === 1 ? matches[0] : undefined;
+	if (matches.length !== 1) return;
+	const match = matches[0];
+	// A bare ID like "minimax" can be the unconfigured sibling of "minimax-cn".
+	if (!match.preferred && match.selection.provider === query &&
+		items.some(item => item.preferred && item.selection.provider?.startsWith(query + "-"))) return;
+	return match;
 }

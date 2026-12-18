@@ -33,7 +33,8 @@ Run `/asr` to search providers and models. **Enter** selects for this session, *
 
 - `/asr local` selects the built-in bilingual model. It is the initial default.
 - `/asr deepseek` switches to DeepSeek. Ambiguous or partial names open the filtered list. Use `/asr provider/model` for an exact match.
-- Selection affects future transcriptions only. Cloud services default to manual upload. With `PI_AUDIO_INPUT_COMMAND` set, switching is session-only.
+- Use `/asr minimax-cn` for China. If only the China key is configured in Pi, `/asr minimax` opens the region picker. `/asr minimax/asr-1.0` selects the international service.
+- Selection affects future transcriptions only. Cloud services default to manual upload. The attachment shows the shortcut and destination. With `PI_AUDIO_INPUT_COMMAND` set, switching is session-only.
 
 ## Microphone check (repository only)
 

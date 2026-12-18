@@ -38,7 +38,7 @@ export const catalog = {
 		maxAudioSeconds: 120, maxAudioBytes: 8 * 1024 * 1024,
 	},
 	"minimax-cn": { ...minimax, name: "MiniMax CN", url: "https://api.minimax.cn/v1/speech_to_text" },
-	minimax: { ...minimax, name: "MiniMax", url: "https://api.minimax.io/v1/speech_to_text" },
+	minimax: { ...minimax, name: "MiniMax International", url: "https://api.minimax.io/v1/speech_to_text" },
 	"zai-coding-cn": { ...glm, name: "GLM CN" },
 	zai: { ...glm, name: "Z.AI", url: "https://api.z.ai/api/paas/v4/audio/transcriptions" },
 	"qwen-token-plan-cn": { ...qwenPlanCN, name: "Qwen Team CN" },

@@ -226,10 +226,12 @@ it("shows the upload destination and waits for manual cloud transcription", asyn
 	await h.start();
 	await h.capture();
 	expect(transcribe).not.toHaveBeenCalled();
+	expect(h.render()?.join("")).toContain("f6 → Transcribe · Upload to Test ASR");
 	await h.manage("[audio1]", "Transcribe");
 	expect(h.ui.select).toHaveBeenLastCalledWith("[audio1] · Upload to Test ASR to transcribe", expect.any(Array));
 	expect(transcribe).toHaveBeenCalledWith(expect.objectContaining({ provider: "azure" }), expect.any(String), expect.any(AbortSignal), ["denoise"]);
 	expect(h.input("[audio1]").text).toContain("Transcribed by Test ASR.");
+	expect(h.render()?.join("")).not.toContain("Upload to");
 	await h.close();
 });
 

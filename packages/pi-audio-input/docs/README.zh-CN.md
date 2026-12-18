@@ -33,7 +33,8 @@ pi -e ./packages/pi-audio-input/index.ts
 
 - `/asr local` 切回内置中英双语模型。首次使用默认选它。
 - `/asr deepseek` 切到 DeepSeek。名称不完整或有多个匹配时打开筛选列表，也可用 `/asr 提供商/模型` 精确选择。
-- 切换只影响之后发起的转写。在线服务默认手动上传。设置了 `PI_AUDIO_INPUT_COMMAND` 时只能临时切换。
+- `/asr minimax-cn` 选国内站。Pi 仅配置国内站密钥时，`/asr minimax` 会打开区域选择器。`/asr minimax/asr-1.0` 选国际站。
+- 切换只影响之后发起的转写。在线服务默认手动上传，附件旁会显示快捷键及上传目标。设置了 `PI_AUDIO_INPUT_COMMAND` 时只能临时切换。
 
 ## 麦克风自测（仅仓库）
 
