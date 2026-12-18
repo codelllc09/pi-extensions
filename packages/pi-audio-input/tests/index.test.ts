@@ -142,7 +142,7 @@ it("keeps queued recordings local after a switch and uses the new source for lat
 	await h.close();
 });
 
-it("shows a cross only on clicking a missing credential and clears it on navigation", async () => {
+it("shows a cross on click or Enter with missing credentials and clears it on navigation", async () => {
 	initTheme("dark", false);
 	vi.stubEnv("MINIMAX_API_KEY", undefined);
 	vi.stubEnv("MINIMAX_CN_API_KEY", "example");
@@ -164,9 +164,11 @@ it("shows a cross only on clicking a missing credential and clears it on navigat
 	const row = () => list.render(110)[6];
 	move(1);
 	expect(row()).toContain("→");
-	list.handleInput("\r");
 	list.handleInput("\x13");
 	expect(row()).toContain("→");
+	list.handleInput("\r");
+	expect(row()).toContain("error✗");
+	expect(done).not.toHaveBeenCalled();
 	move(-1);
 	click("press");
 	expect(row()).toContain("→");

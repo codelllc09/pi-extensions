@@ -40,25 +40,31 @@ export async function chooseAsr(ctx: ExtensionContext, current: Config, args: st
 			...(!custom ? [[keys.getKeys("app.models.save")[0], "set default"]] : []),
 			[keys.getKeys("tui.select.cancel")[0], "cancel"],
 		].filter(([key]) => key).map(([key, label]) => key + " " + label).join(" · ");
-		let rejectedClick = false;
+		let rejected = false;
 		let list = filter();
 		function confirm(item: SelectItem | null, save: boolean) {
-			if (item && (item as Choice).configured !== false) done({ item: item as Choice, save });
+			if (!item) return;
+			if ((item as Choice).configured !== false) return done({ item: item as Choice, save });
+			// Pi calls onSelect for a left click or the configured confirm key, never for navigation.
+			if (!save) {
+				rejected = true;
+				tui.requestRender();
+			}
 		}
 		function filter() {
-			rejectedClick = false;
+			rejected = false;
 			const text = input.getValue();
 			const results = search(items, text).map(item => colorChoice(item, theme));
 			const style = getSelectListTheme();
 			const list = new SelectList(results, 10, {
 				...style,
 				// Pi includes the arrow in selectedText for both wide and narrow rows.
-				selectedText: row => rejectedClick && row.startsWith("→")
+				selectedText: row => rejected && row.startsWith("→")
 					? theme.fg("error", "✗") + style.selectedText(row.slice(1))
 					: style.selectedText(row),
 			}, { maxPrimaryColumnWidth: 36 });
 			if (!text) list.setSelectedIndex(results.findIndex(item => item.value === currentId(current)));
-			list.onSelectionChange = () => { rejectedClick = false; };
+			list.onSelectionChange = () => { rejected = false; };
 			list.onSelect = item => confirm(item, false);
 			list.onCancel = () => done(undefined);
 			return list;
@@ -97,13 +103,7 @@ export async function chooseAsr(ctx: ExtensionContext, current: Config, args: st
 			handleMouse(event) {
 				if (event.y === 3) return input.handleMouse({ ...event, y: 0 });
 				if (event.y < 5) return;
-				const response = list.handleMouse({ ...event, y: event.y - 5 });
-				if (event.type === "click" && response?.handled &&
-					(list.getSelectedItem() as Choice | null)?.configured === false) {
-					rejectedClick = true;
-					return { ...response, render: true };
-				}
-				return response;
+				return list.handleMouse({ ...event, y: event.y - 5 });
 			},
 		};
 	});
