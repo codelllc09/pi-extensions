@@ -6,6 +6,8 @@ import { basename, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext, InputEvent, InputEventResult } from "@earendil-works/pi-coding-agent";
 import { matchesKey, replaceControlCharacters, truncateToWidth } from "@earendil-works/pi-tui";
 import { type Config, getConfig } from "./config.ts";
+import { chooseAsr } from "./asr.ts";
+import { saveSelection } from "./settings.ts";
 import { convertAudio, durationSeconds, play, record, transcribe } from "./runtime.ts";
 import type { Waveform } from "./wav.ts";
 import { renderRecording, WAVE_STYLES } from "./waveform.ts";
@@ -40,7 +42,7 @@ export default function audioInput(pi: ExtensionAPI) {
 	}
 	pi.on("session_start", (_, ctx) => {
 		const cleanup = close();
-		if (ctx.mode === "tui") session = openSession(ctx, config);
+		if (ctx.mode === "tui") session = openSession(ctx, getConfig());
 		return cleanup;
 	});
 	pi.on("session_shutdown", close);
@@ -57,19 +59,21 @@ export default function audioInput(pi: ExtensionAPI) {
 		description: "Attach a local audio file: /audio <path>",
 		handler: async (args) => session?.attachFile(args),
 	});
+	pi.registerCommand("asr", {
+		description: "Select speech recognition model: /asr [provider or model]",
+		handler: async (args) => session?.selectAsr(args),
+	});
 }
 
-function openSession({ ui, cwd, modelRegistry }: ExtensionContext, config: Config) {
-	const backend = Array.isArray(config.backend) ? config.backend : {
-		...config.backend,
-		lookup: async (id: string, baseUrl?: string) => {
-			// A private ASR endpoint may only reuse a Pi key for the same provider and origin.
-			if (baseUrl && !modelRegistry.getAll().some(m =>
-				m.provider === id && URL.canParse(m.baseUrl) && new URL(m.baseUrl).origin === new URL(baseUrl).origin,
-			)) return undefined;
-			return modelRegistry.getApiKeyForProvider(id);
-		},
-	};
+function openSession(ctx: ExtensionContext, config: Config) {
+	const { ui, cwd, modelRegistry } = ctx;
+	async function lookup(id: string, baseUrl?: string) {
+		// A private ASR endpoint may only reuse a Pi key for the same provider and origin.
+		if (baseUrl && !modelRegistry.getAll().some(m =>
+			m.provider === id && URL.canParse(m.baseUrl) && new URL(m.baseUrl).origin === new URL(baseUrl).origin,
+		)) return undefined;
+		return modelRegistry.getApiKeyForProvider(id);
+	}
 	const clips = new Map<string, Clip>();
 	let next = 1;
 	let directory: string | undefined;
@@ -132,7 +136,25 @@ function openSession({ ui, cwd, modelRegistry }: ExtensionContext, config: Confi
 			},
 		};
 	}, { placement: "aboveEditor" });
-	return { toggleRecording, attachFile, manage, submit, close };
+	return { toggleRecording, attachFile, selectAsr, manage, submit, close };
+
+	async function selectAsr(args: string) {
+		try {
+			const picked = await chooseAsr(ctx, config, args);
+			if (!picked || closed) return;
+			const { item, save } = picked;
+			const next = getConfig(process.env, item.value === "custom" ? undefined : item.selection);
+			if (save) saveSelection(item.selection);
+			config = { ...config, backend: next.backend, transcriber: next.transcriber, mode: next.mode };
+			const online = !Array.isArray(config.backend);
+			const status = config.mode === "off" ? "transcription off" : online && config.mode === "auto"
+				? "automatic upload" : config.mode === "manual" ? "manual · " + config.manageShortcut : "automatic";
+			ui.notify(`${save ? "Default ASR" : "ASR"} · ${config.transcriber} · ${status}`, "info");
+			refresh();
+		} catch (error) {
+			report(error);
+		}
+	}
 
 	function submit(event: InputEvent): InputEventResult | undefined {
 		if (event.source !== "interactive" || !clips.size) return;
@@ -221,8 +243,10 @@ function openSession({ ui, cwd, modelRegistry }: ExtensionContext, config: Confi
 	}
 
 	// Serialize conversion too, so a burst of attachments cannot start parallel decoders.
-	function enqueue(clip: Clip) {
+	function enqueue(clip: Clip, target = config) {
 		if (clip.job) return;
+		// A later /asr switch must not redirect queued audio or change its source label.
+		const backend = Array.isArray(target.backend) ? target.backend : { ...target.backend, lookup };
 		const job = new AbortController();
 		clip.job = job;
 		clip.failed = false;
@@ -243,11 +267,11 @@ function openSession({ ui, cwd, modelRegistry }: ExtensionContext, config: Confi
 					}
 				}
 				const text = await transcribe(backend, converted ?? clip.path, job.signal,
-					clip.recorded ? config.denoiser : undefined);
+					clip.recorded ? target.denoiser : undefined);
 				if (!job.signal.aborted) {
 					clip.transcript = {
 						text: text.split(/\r?\n/).map(replaceControlCharacters).join("\n"),
-						transcriber: config.transcriber,
+						transcriber: target.transcriber,
 					};
 				}
 			} catch (error) {
@@ -276,8 +300,9 @@ function openSession({ ui, cwd, modelRegistry }: ExtensionContext, config: Confi
 			if (!clip.job) actions.push(clip.failed ? "Retry" : "Transcribe", "Edit transcript");
 			if (clip.job || clip.failed || clip.transcript) actions.push("Use path only");
 		}
-		const online = !Array.isArray(backend) && config.mode !== "off";
-		const title = online ? `${clip.label} · Upload to ${config.transcriber} to transcribe` : clip.label;
+		const target = config;
+		const online = !Array.isArray(target.backend) && target.mode !== "off";
+		const title = online ? `${clip.label} · Upload to ${target.transcriber} to transcribe` : clip.label;
 		const action = await ui.select(title, [...actions, "Remove"]);
 		if (closed || !action) return;
 		switch (action) {
@@ -288,7 +313,7 @@ function openSession({ ui, cwd, modelRegistry }: ExtensionContext, config: Confi
 				return;
 			case "Retry":
 			case "Transcribe":
-				return enqueue(clip);
+				return enqueue(clip, target);
 			case "Edit transcript": {
 				const previous = clip.transcript;
 				const text = (await ui.editor("Audio transcript", previous?.text ?? ""))?.trim();

@@ -1,0 +1,103 @@
+/** Selector and persistence use an isolated Pi user directory without real credentials. */
+import { spawnSync } from "node:child_process";
+import {
+	closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { choices, exactChoice, search } from "../asr.ts";
+import { getConfig } from "../config.ts";
+import { readSettings, saveSelection } from "../settings.ts";
+
+let root: string;
+let file: string;
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "pi-asr-test-"));
+	file = join(root, "audio-input.jsonc");
+	vi.stubEnv("PI_CODING_AGENT_DIR", root);
+});
+afterEach(() => {
+	vi.unstubAllEnvs();
+	rmSync(root, { recursive: true, force: true });
+});
+
+it("starts offline even with a Pi key and searches configured providers first without showing credentials", () => {
+	const items = choices({}, getConfig({}), false, id => id === "zai-coding-cn");
+	expect(items[0]).toMatchObject({ value: "local", label: "✓★ local" });
+	expect(items[0].description).toContain("zh + en");
+	expect(search(items, "glm")[0].selection.provider).toBe("zai-coding-cn");
+	expect(exactChoice(items, "glm-asr-2512")).toBeUndefined();
+	expect(exactChoice(items, "zai/glm-asr-2512")?.selection.provider).toBe("zai");
+	expect(exactChoice(items, "local")?.selection).toEqual({});
+	expect(exactChoice(items, "deepseek")?.selection.provider).toBe("deepseek");
+	expect(existsSync(file)).toBe(false);
+});
+
+it("offers every custom model and avoids guessing when a provider has several", () => {
+	const settings = { providers: { studio: {
+		api: "openai-transcriptions" as const, apiKey: "private-key", baseUrl: "https://example.invalid/v1",
+		models: [{ id: "one" }, { id: "speech/two" }],
+	} } };
+	const items = choices(settings, getConfig({}), false, () => false);
+	expect(exactChoice(items, "studio")).toBeUndefined();
+	expect(exactChoice(items, "studio/speech/two")?.selection).toEqual({ provider: "studio", model: "speech/two" });
+	expect(JSON.stringify(items)).not.toContain("private-key");
+	expect(search(items, "studio").filter(i => i.selection.provider === "studio")).toHaveLength(2);
+});
+
+it("keeps temporary choices separate from the saved default and restores local auto mode", () => {
+	const glm = { provider: "zai-coding-cn", model: "glm-asr-2512" };
+	saveSelection(glm);
+	expect(statSync(file).mode & 0o777).toBe(0o600);
+	expect(readSettings()).toEqual(glm);
+	expect(getConfig({})).toMatchObject({ backend: glm, mode: "manual" });
+	expect(getConfig({}, {})).toMatchObject({ mode: "auto" });
+	expect(readSettings()).toEqual(glm);
+	saveSelection({ provider: "deepseek" });
+	expect(readSettings()).toEqual({ provider: "deepseek" });
+	saveSelection({});
+	expect(readSettings()).toEqual({});
+	expect(getConfig({}).backend).toBeInstanceOf(Array);
+	expect(readdirSync(root)).toEqual(["audio-input.jsonc"]);
+});
+
+it("keeps comments, nested fields and concurrent configuration changes on each save", () => {
+	const template = readFileSync(resolve(import.meta.dirname, "../audio-input.jsonc"), "utf8");
+	writeFileSync(file, template);
+	saveSelection({ provider: "minimax-cn", model: "asr-1.0" });
+	expect(readSettings().provider).toBe("minimax-cn");
+	const updated = readFileSync(file, "utf8").replace('// "waveform": "dots"', '"waveform": "bars"');
+	writeFileSync(file, updated);
+	saveSelection({});
+	expect(readFileSync(file, "utf8")).toEqual(template.replace('// "waveform": "dots"', '"waveform": "bars"'));
+	const nested = '"providers":{"deepseek":{"apiKey":"x//y,}/*keep*/"}}';
+	writeFileSync(file, '{"provider" /*keep 1*/ : "deepseek", ' + nested + ', "mode":"manual"}');
+	saveSelection({ provider: "qwen", model: "qwen3-asr-flash" });
+	saveSelection({});
+	expect(readSettings()).toEqual({ providers: { deepseek: { apiKey: "x//y,}/*keep*/" } }, mode: "manual" });
+	expect(readFileSync(file, "utf8")).toContain(nested);
+	expect(readFileSync(file, "utf8")).toContain("/*keep 1*/");
+});
+
+it("leaves a locked directory untouched and reads the latest settings on retry", () => {
+	const lock = openSync(root, "r");
+	try {
+		expect(spawnSync("flock", ["-n", "3"], { stdio: ["ignore", "ignore", "ignore", lock] }).status).toBe(0);
+		expect(() => saveSelection({ provider: "deepseek" })).toThrow(/Cannot lock/);
+		expect(readdirSync(root)).toEqual([]);
+		writeFileSync(file, '{"waveform":"bars"}');
+	} finally {
+		closeSync(lock);
+	}
+	saveSelection({ provider: "deepseek" });
+	expect(readSettings()).toEqual({ waveform: "bars", provider: "deepseek" });
+});
+
+it("never overwrites malformed settings or a provider removed while the picker was open", () => {
+	for (const raw of ["{", '{"provider":"deepseek","provider":"google"}', '{"mode":"manual"}']) {
+		writeFileSync(file, raw);
+		expect(() => saveSelection({ provider: "gone" })).toThrow(/audio-input.jsonc/);
+		expect(readFileSync(file, "utf8")).toEqual(raw);
+	}
+});

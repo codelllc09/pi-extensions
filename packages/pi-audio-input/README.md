@@ -13,7 +13,7 @@ bash packages/pi-audio-input/backend/setup.sh
 pi -e ./packages/pi-audio-input/index.ts
 ```
 
-Setup installs [Chinese Zipformer Small CTC INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/small-online-models.html) and [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html). Rerun setup to add a missing denoiser. Both run offline on one CPU thread, one at a time. English terms may appear as `[听不清]` or be misrecognized.
+Setup installs [Paraformer Small INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html#csukuangfj-sherpa-onnx-paraformer-zh-small-2024-03-09-chinese-english) for Chinese and English and [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html) for noise suppression. Rerun setup to add missing weights. Both run offline on one CPU thread, one at a time, and exit after each clip.
 
 After recording stops, the selected transcriber receives a temporary denoised copy. Playback and submitted paths keep the original. Imports skip denoising. If denoising fails, transcription stops before any upload.
 
@@ -27,6 +27,14 @@ After recording stops, the selected transcriber receives a temporary denoised co
 
 Each transcript goes to the agent in a separate `text` code block. HTML comments mark its boundaries and identify the recognizer, user edits or manual entry. The path and your typed message stay outside the block.
 
+## Choose a speech model
+
+Run `/asr` to search providers and models. **Enter** selects for this session, **Ctrl+S** saves the default in `audio-input.jsonc`, and **Esc** cancels. The picker uses Pi's model keybindings. ✓ marks the current model and ★ the default.
+
+- `/asr local` selects the built-in bilingual model. It is the initial default.
+- `/asr deepseek` switches to DeepSeek. Ambiguous or partial names open the filtered list. Use `/asr provider/model` for an exact match.
+- Selection affects future transcriptions only. Cloud services default to manual upload. With `PI_AUDIO_INPUT_COMMAND` set, switching is session-only.
+
 ## Microphone check (repository only)
 
 With the local model and FFmpeg installed, run `npm run check:mic -w pi-audio-input` from the repository root. Press **Enter** before each 10-second recording. Read the same sentence at normal volume, then softly. **Ctrl+C** cancels.
@@ -35,7 +43,7 @@ Compare character edits against the prompt for the original, +12 dB gain, a 100 
 
 ## Optional online transcription
 
-Copy the [template](audio-input.jsonc) to `~/.pi/agent/audio-input.jsonc` (or `$PI_CODING_AGENT_DIR/audio-input.jsonc`). Select one `provider`, leave `PI_AUDIO_INPUT_COMMAND` unset and reload Pi. For example, to reuse Pi's DeepSeek key the entire file can be
+For overrides, copy the [template](audio-input.jsonc) to `~/.pi/agent/audio-input.jsonc` (or `$PI_CODING_AGENT_DIR/audio-input.jsonc`). Select one `provider`, leave `PI_AUDIO_INPUT_COMMAND` unset and reload Pi. For example, to reuse Pi's DeepSeek key the entire file can be
 
 ```json
 { "provider": "deepseek" }

@@ -23,7 +23,7 @@ describe("audio settings", () => {
 		const backend = resolve(import.meta.dirname, "../backend");
 		expect(getConfig({ PI_AUDIO_INPUT_DENOISE: "off" })).toEqual({
 			mode: "auto", shortcut: "alt+m", manageShortcut: "alt+a", waveform: "dots",
-			transcriber: "Zipformer Small CTC INT8 (sherpa-onnx)",
+			transcriber: "Paraformer Small INT8 (zh + en)",
 			backend: [join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py")],
 			directory: join(getAgentDir(), "audio-input"),
 		});
@@ -91,7 +91,7 @@ describe("audio settings", () => {
 	});
 	it("labels only custom backends with an explicit, comment-safe display name", () => {
 		const name = { PI_AUDIO_INPUT_TRANSCRIBER: "  语音识别 (V2)  " };
-		expect(getConfig(name).transcriber).toMatch(/^Zipformer/);
+		expect(getConfig(name).transcriber).toMatch(/^Paraformer/);
 		const custom = { PI_AUDIO_INPUT_COMMAND: "recognize" };
 		expect(getConfig({ ...custom, ...name }).transcriber).toBe("语音识别 (V2)");
 		for (const value of ["x -->", "a\nb", "c\x1b[2J", "x".repeat(81)]) {

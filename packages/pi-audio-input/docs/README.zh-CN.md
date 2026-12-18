@@ -13,7 +13,7 @@ bash packages/pi-audio-input/backend/setup.sh
 pi -e ./packages/pi-audio-input/index.ts
 ```
 
-安装脚本下载[中文 Zipformer Small CTC INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/small-online-models.html) 和 [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html)。已有转写模型时，重新运行可补装降噪模型。两者离线、单线程、依次运行。英文术语可能显示为 `[听不清]`，也可能误识别。
+安装脚本下载中英双语 [Paraformer Small INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html#csukuangfj-sherpa-onnx-paraformer-zh-small-2024-03-09-chinese-english) 和降噪模型 [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html)。重新运行可补装缺少的模型。两者离线、单线程、依次运行，每段完成后进程退出。
 
 录音结束后，所选转写后端使用临时降噪副本。试听和提交的路径保留原声。导入文件跳过降噪。降噪失败时停止转写，不上传原声。
 
@@ -27,6 +27,14 @@ pi -e ./packages/pi-audio-input/index.ts
 
 每段转写用独立的 `text` 代码块发送给 Agent。HTML 注释标明起止位置、转写来源及人工修改或录入情况。路径和手打的消息留在块外。
 
+## 选择转写模型
+
+输入 `/asr` 搜索提供商和模型。**Enter** 仅切换当前会话，**Ctrl+S** 将默认选择保存到 `audio-input.jsonc`，**Esc** 取消。按键跟随 Pi 的模型选择器。✓ 标记当前模型，★ 标记默认模型。
+
+- `/asr local` 切回内置中英双语模型。首次使用默认选它。
+- `/asr deepseek` 切到 DeepSeek。名称不完整或有多个匹配时打开筛选列表，也可用 `/asr 提供商/模型` 精确选择。
+- 切换只影响之后发起的转写。在线服务默认手动上传。设置了 `PI_AUDIO_INPUT_COMMAND` 时只能临时切换。
+
 ## 麦克风自测（仅仓库）
 
 装好本地模型和 FFmpeg 后，在仓库根目录运行 `npm run check:mic -w pi-audio-input`。先正常、再小声朗读同一句话。每轮按 **Enter** 开始录音，持续 10 秒。**Ctrl+C** 取消。
@@ -35,7 +43,7 @@ pi -e ./packages/pi-audio-input/index.ts
 
 ## 可选的在线转写
 
-将[模板](../audio-input.jsonc)复制到 `~/.pi/agent/audio-input.jsonc`（或 `$PI_CODING_AGENT_DIR/audio-input.jsonc`）。只选一个 `provider`，留空 `PI_AUDIO_INPUT_COMMAND`，重载 Pi。复用 Pi 的 DeepSeek 密钥时，整个文件只需写
+需要覆写时，将[模板](../audio-input.jsonc)复制到 `~/.pi/agent/audio-input.jsonc`（或 `$PI_CODING_AGENT_DIR/audio-input.jsonc`）。只选一个 `provider`，留空 `PI_AUDIO_INPUT_COMMAND`，重载 Pi。复用 Pi 的 DeepSeek 密钥时，整个文件只需写
 
 ```json
 { "provider": "deepseek" }

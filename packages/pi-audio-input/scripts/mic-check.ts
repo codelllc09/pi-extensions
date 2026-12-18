@@ -24,8 +24,8 @@ async function main() {
 		return;
 	}
 	accessSync(local[0], constants.X_OK);
-	accessSync(join(backend, "model/model.int8.onnx"), constants.R_OK);
-	accessSync(join(backend, "model/tokens.txt"), constants.R_OK);
+	accessSync(join(backend, "model/paraformer-small/model.int8.onnx"), constants.R_OK);
+	accessSync(join(backend, "model/paraformer-small/tokens.txt"), constants.R_OK);
 	await run("pw-record", ["--version"]);
 	await run("ffmpeg", ["-version"]);
 	const ui = createInterface({ input: process.stdin, output: process.stdout });

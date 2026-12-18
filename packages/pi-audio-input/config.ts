@@ -1,10 +1,13 @@
-/** Resolve settings once per Pi instance. No backend is started while configuring. */
-import { existsSync, readFileSync } from "node:fs";
+/** Resolve settings at startup or when switching ASR. No backend is started while configuring. */
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
 import { WAVE_STYLES, type WaveStyle } from "./waveform.ts";
-import { checkDefinitions, modelId, selectService, type Service, type Definition } from "./providers.ts";
+import { selectService, type Service } from "./providers.ts";
+import { readSettings, type Selection } from "./settings.ts";
+
+export const localName = "Paraformer Small INT8 (zh + en)";
 
 export interface Config {
 	mode: "auto" | "manual" | "off";
@@ -17,10 +20,11 @@ export interface Config {
 	directory: string;
 }
 
-export function getConfig(env: NodeJS.ProcessEnv = process.env): Config {
+export function getConfig(env: NodeJS.ProcessEnv = process.env, selection?: Selection): Config {
 	const settings = readSettings();
-	const provider = settings.provider ? selectService(settings.provider, settings.providers, settings.model) : undefined;
-	const custom = env.PI_AUDIO_INPUT_COMMAND?.trim();
+	const { provider: id, model } = selection ?? settings;
+	const provider = id ? selectService(id, settings.providers, model) : undefined;
+	const custom = selection ? undefined : env.PI_AUDIO_INPUT_COMMAND?.trim();
 	if (custom && provider) throw new Error("Choose either a provider or PI_AUDIO_INPUT_COMMAND.");
 	const mode = env.PI_AUDIO_INPUT_MODE || settings.mode || (provider ? "manual" : "auto");
 	if (mode !== "auto" && mode !== "manual" && mode !== "off") {
@@ -43,7 +47,7 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): Config {
 	// Only an explicit display name may enter the prompt. Never expose the executable path.
 	const transcriber = custom
 		? env.PI_AUDIO_INPUT_TRANSCRIBER?.trim() || "a custom speech recognition backend"
-		: provider ? provider.label : "Zipformer Small CTC INT8 (sherpa-onnx)";
+		: provider ? provider.label : localName;
 	if (custom && (transcriber.length > 80 || /[<>\p{Cc}\p{Zl}\p{Zp}]|--/u.test(transcriber))) {
 		throw new Error("PI_AUDIO_INPUT_TRANSCRIBER must be a short, single-line name without markup.");
 	}
@@ -56,46 +60,4 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		denoiser: enabled ? [...python, join(backend, "denoise.py")] : undefined,
 		directory: resolve(env.PI_AUDIO_INPUT_DIR || join(getAgentDir(), "audio-input")),
 	};
-}
-
-/** Read only Pi's user config. A checked-out project must never enable uploads. */
-function readSettings(): {
-	provider?: string; providers?: Record<string, Definition>; model?: string;
-	mode?: string; waveform?: string; denoise?: string;
-} {
-	const file = join(getAgentDir(), "audio-input.jsonc");
-	let raw: string;
-	try {
-		raw = readFileSync(file, "utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-		throw new Error("Cannot read audio-input.jsonc.");
-	}
-
-	// Preserve quoted strings. Count keys before JSON.parse discards duplicates.
-	const json = raw.replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
-		token => token.startsWith('"') ? token : " ");
-	let keys = 0;
-	const clean = json.replace(/"(?:\\.|[^"\\])*"(\s*:)?|,(?=\s*[}\]])/g, (token, colon) => {
-		if (colon) keys++;
-		return token === "," ? "" : token;
-	});
-	let settings;
-	try {
-		settings = JSON.parse(clean, function (key, value) {
-			if (key && !Array.isArray(this)) keys--;
-			return value;
-		});
-	} catch {
-		throw new Error("Invalid audio-input.jsonc syntax.");
-	}
-	if (keys !== 0) throw new Error("Duplicate setting in audio-input.jsonc.");
-	if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error("Invalid audio-input.jsonc.");
-	for (const [key, value] of Object.entries(settings)) {
-		if (key === "providers") checkDefinitions(value);
-		else if (!["provider", "model", "mode", "waveform", "denoise"].includes(key) ||
-			typeof value !== "string" || !value.trim()) throw new Error("Invalid setting in audio-input.jsonc.");
-	}
-	if (settings.model && (!settings.provider || !modelId(settings.model))) throw new Error("Invalid model in audio-input.jsonc.");
-	return settings;
 }

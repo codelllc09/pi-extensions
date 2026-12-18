@@ -1,5 +1,7 @@
 {
-  // Offline by default. Uncomment ONE provider to enable online transcription.
+  // /asr selects a model. Saving the default updates only provider and model here.
+  // With neither set, use local Paraformer Small (Chinese + English).
+  // Uncomment ONE provider to enable online transcription.
   // "provider": "azure",
   // "provider": "google",
   // "provider": "deepseek",

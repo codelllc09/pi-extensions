@@ -11,27 +11,33 @@ uv sync --frozen --no-build --managed-python --python 3.14
 stage=$(mktemp -d .model.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 release=https://github.com/k2-fsa/sherpa-onnx/releases/download
-if [[ ! -e model ]]; then
-    name=sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01
+mkdir -p model
+
+# Keep earlier Zipformer files intact. Install the bilingual weights and tokens as a pair.
+verify_asr() (
+    cd "$1" || exit 1
+    sha256sum --check --status <<'SUMS'
+3ef6c19369b912f7caf3cef8e545c5ccd1a33d9d7ec792a46668dc41c4b229ec  model.int8.onnx
+4b2d964e18b9cf139b473003b6698fb2ed9a2a5ec55b93daa677b28f578897aa  tokens.txt
+SUMS
+)
+if [[ ! -e model/paraformer-small ]]; then
+    name=sherpa-onnx-paraformer-zh-small-2024-03-09
     curl --fail --location --silent --show-error --retry 3 \
         "$release/asr-models/$name.tar.bz2" -o "$stage/model.tar.bz2"
     (
         cd "$stage"
-        echo 'b3b309f7ce4a737195fcc6963ea19b0653a7d3401580af5ae0d3e284cbb71f0b  model.tar.bz2' | sha256sum -c -
-        tar -xjf model.tar.bz2 "./$name/model.int8.onnx" "./$name/tokens.txt"
+        echo 'da92b3db5218c5be53aad53e57d1b6e63e7fc98a0e054fbdd6dbe18e9c6b1450  model.tar.bz2' | sha256sum -c -
+        tar -xjf model.tar.bz2 "$name/model.int8.onnx" "$name/tokens.txt"
+        verify_asr "$name"
     )
-    mv -T "$stage/$name" model
-fi
-if ! sha256sum --check --status <<'SUMS'
-68c9c943840f7d9cf3e8a4970ba50f404feb5277f611fa82b7e72267786fa84a  model/model.int8.onnx
-6fed8c6c248516f38e7faa19404b57413e8ce259f1cbc1fa4aebc86eac32fdfd  model/tokens.txt
-SUMS
-then
-    echo "Existing backend/model failed verification. Move it aside and retry." >&2
+    mv -T "$stage/$name" model/paraformer-small
+elif ! verify_asr model/paraformer-small; then
+    echo "Existing backend/model/paraformer-small failed verification. Move it aside and retry." >&2
     exit 1
 fi
 
-# Existing installations only need the denoiser. Verify before publishing it.
+# Verify the denoiser independently so an upgrade can reuse it.
 denoiser=dpdfnet8.onnx
 digest=2751c1f5a4e849d23a07c675b4c838158b249b42152f10cc318522dd339134f0
 if [[ -e model/$denoiser ]]; then

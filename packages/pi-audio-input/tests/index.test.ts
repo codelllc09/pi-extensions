@@ -9,7 +9,7 @@ import { type Config, getConfig } from "../config.ts";
 import { convertAudio, play, record, transcribe } from "../runtime.ts";
 import { WAVE_STYLES } from "../waveform.ts";
 
-vi.mock("../config.ts", () => ({ getConfig: vi.fn() }));
+vi.mock("../config.ts", () => ({ getConfig: vi.fn(), localName: "Local test model" }));
 vi.mock("../runtime.ts", () => ({
 	record: vi.fn(), play: vi.fn(), convertAudio: vi.fn(), transcribe: vi.fn(),
 	durationSeconds: (path: string) => {
@@ -30,6 +30,8 @@ function deferred<T>() {
 
 beforeEach(() => {
 	root = mkdtempSync(join(tmpdir(), "pi-audio-input-test-"));
+	vi.stubEnv("PI_CODING_AGENT_DIR", root);
+	vi.stubEnv("PI_AUDIO_INPUT_COMMAND", undefined);
 	vi.mocked(record).mockImplementation((file) => {
 		writeFileSync(file, "recording");
 		const { promise, resolve, reject } = deferred<void>();
@@ -43,6 +45,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.unstubAllEnvs();
 	vi.resetAllMocks();
 	rmSync(root, { recursive: true, force: true });
 });
@@ -55,6 +58,7 @@ function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dot
 	const hooks: Record<string, (...args: any[]) => any> = {};
 	const keys: Record<string, () => Promise<void>> = {};
 	let attach: (args: string) => Promise<void>;
+	let asr: (args: string) => Promise<void>;
 	let widget: Component | undefined;
 	let draft = "";
 	const listeners = new Set<(data: string) => unknown>();
@@ -62,7 +66,7 @@ function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dot
 		getEditorText: () => draft,
 		setEditorText: (value: string) => { draft = value; },
 		pasteToEditor: (value: string) => { draft += value; },
-		input: vi.fn(), select: vi.fn(), editor: vi.fn(), notify: vi.fn(),
+		input: vi.fn(), select: vi.fn(), editor: vi.fn(), notify: vi.fn(), custom: vi.fn(),
 		onTerminalInput(handler: (data: string) => unknown) {
 			listeners.add(handler);
 			return () => listeners.delete(handler);
@@ -80,8 +84,11 @@ function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dot
 		on: (name: string, handler: () => void) => { hooks[name] = handler; },
 		registerShortcut: (key: string, options: { handler: () => Promise<void> }) => { keys[key] = options.handler; },
 		registerCommand: (name: string, options: { handler: typeof attach }) => {
-			expect(name).toBe("audio");
-			attach = options.handler;
+			if (name === "asr") asr = options.handler;
+			else {
+				expect(name).toBe("audio");
+				attach = options.handler;
+			}
 		},
 	} as unknown as ExtensionAPI);
 	return {
@@ -89,6 +96,7 @@ function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dot
 		start: (mode = "tui", modelRegistry?: unknown) => hooks.session_start({}, { mode, ui, cwd: root, modelRegistry }),
 		close: () => hooks.session_shutdown(),
 		attach: (path: string) => attach(path),
+		asr: (query = "") => asr(query),
 		toggle: keys.f5,
 		capture: async () => {
 			const pending = keys.f5();
@@ -109,6 +117,44 @@ function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dot
 		input: (text: string, source = "interactive") => hooks.input({ text, source }),
 	};
 }
+
+it("keeps queued recordings local after a switch and uses the new source for later requests", async () => {
+	const h = host();
+	await h.start();
+	const pending = deferred<string>();
+	vi.mocked(transcribe).mockReturnValueOnce(pending.promise);
+	await h.capture();
+	await h.capture();
+	const next = { ...getConfig(), backend: { provider: "deepseek" as const }, transcriber: "DeepSeek ASR", mode: "manual" as const };
+	vi.mocked(getConfig).mockReturnValueOnce(next);
+	await h.asr("deepseek");
+	expect(h.ui.custom).not.toHaveBeenCalled();
+	expect(h.ui.notify).toHaveBeenCalledWith(expect.stringContaining("DeepSeek ASR"), "info");
+	pending.resolve("first");
+	await tick();
+	await h.capture();
+	expect(vi.mocked(transcribe).mock.calls.map(([backend]) => backend)).toEqual([["local-asr"], ["local-asr"]]);
+	await h.manage("[audio3]", "Transcribe");
+	expect(vi.mocked(transcribe).mock.calls[2][0]).toMatchObject({ provider: "deepseek" });
+	expect(h.input("[audio1][audio2]").text.match(/Transcribed by Test ASR/g)).toHaveLength(2);
+	expect(h.input("[audio3]").text).toContain("Transcribed by DeepSeek ASR.");
+	await h.close();
+});
+
+it("ignores a cancelled picker and a save returned by a closed session", async () => {
+	const h = host();
+	await h.start();
+	await h.asr();
+	const pending = deferred<unknown>();
+	h.ui.custom.mockReturnValueOnce(pending.promise);
+	const late = h.asr();
+	await h.start();
+	pending.resolve({ item: { value: "deepseek", selection: { provider: "deepseek" } }, save: true });
+	await late;
+	expect(readdirSync(root)).toEqual([]);
+	expect(h.ui.notify).not.toHaveBeenCalled();
+	await h.close();
+});
 
 it("renders only the active recording's waveform, time and shortcuts at the available width", async () => {
 	const h = host("off");
