@@ -4,14 +4,14 @@ import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
 import { WAVE_STYLES, type WaveStyle } from "./waveform.ts";
-import { selectService, type Service } from "./providers.ts";
-import { readSettings, type Selection } from "./settings.ts";
-
-export const localName = "Paraformer Small INT8 (zh + en)";
+import { backendDir, defaultLocal, type LocalModel } from "./local.ts";
+import type { Service } from "./providers.ts";
+import { readSettings, resolveSelection, type Selection } from "./settings.ts";
 
 export interface Config {
 	mode: "auto" | "manual" | "off";
 	backend: string[] | Service;
+	localModel?: LocalModel;
 	denoiser?: string[];
 	transcriber: string;
 	shortcut: KeyId;
@@ -22,11 +22,10 @@ export interface Config {
 
 export function getConfig(env: NodeJS.ProcessEnv = process.env, selection?: Selection): Config {
 	const settings = readSettings();
-	const { provider: id, model } = selection ?? settings;
-	const provider = id ? selectService(id, settings.providers, model) : undefined;
+	const { label, service, localModel } = resolveSelection(selection ?? settings, settings.providers);
 	const custom = selection ? undefined : env.PI_AUDIO_INPUT_COMMAND?.trim();
-	if (custom && provider) throw new Error("Choose either a provider or PI_AUDIO_INPUT_COMMAND.");
-	const mode = env.PI_AUDIO_INPUT_MODE || settings.mode || (provider ? "manual" : "auto");
+	if (custom && settings.provider) throw new Error("Choose either a provider or PI_AUDIO_INPUT_COMMAND.");
+	const mode = env.PI_AUDIO_INPUT_MODE || settings.mode || (service ? "manual" : "auto");
 	if (mode !== "auto" && mode !== "manual" && mode !== "off") {
 		throw new Error("Set mode in audio-input.jsonc or PI_AUDIO_INPUT_MODE to auto, manual or off.");
 	}
@@ -47,17 +46,20 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env, selection?: Sele
 	// Only an explicit display name may enter the prompt. Never expose the executable path.
 	const transcriber = custom
 		? env.PI_AUDIO_INPUT_TRANSCRIBER?.trim() || "a custom speech recognition backend"
-		: provider ? provider.label : localName;
+		: label;
 	if (custom && (transcriber.length > 80 || /[<>\p{Cc}\p{Zl}\p{Zp}]|--/u.test(transcriber))) {
 		throw new Error("PI_AUDIO_INPUT_TRANSCRIBER must be a short, single-line name without markup.");
 	}
-	const backend = join(import.meta.dirname, "backend");
-	const python = [join(backend, ".venv/bin/python"), "-I", "-B"];
-	const enabled = denoise === "on" || (denoise === "auto" && existsSync(join(backend, "model/dpdfnet8.onnx")));
+	const python = [join(backendDir, ".venv/bin/python"), "-I", "-B"];
+	const worker = localModel && localModel !== defaultLocal
+		? [join(backendDir, "whisper_asr.py"), join(backendDir, "model", localModel)]
+		: [join(backendDir, "transcribe.py")];
+	const enabled = denoise === "on" || (denoise === "auto" && existsSync(join(backendDir, "model/dpdfnet8.onnx")));
 	return {
 		mode, shortcut, manageShortcut, waveform, transcriber,
-		backend: custom ? [custom] : provider?.service ?? [...python, join(backend, "transcribe.py")],
-		denoiser: enabled ? [...python, join(backend, "denoise.py")] : undefined,
+		localModel: custom ? undefined : localModel,
+		backend: custom ? [custom] : service ?? [...python, ...worker],
+		denoiser: enabled ? [...python, join(backendDir, "denoise.py")] : undefined,
 		directory: resolve(env.PI_AUDIO_INPUT_DIR || join(getAgentDir(), "audio-input")),
 	};
 }

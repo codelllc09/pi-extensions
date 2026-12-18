@@ -6,7 +6,8 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { checkDefinitions, modelId, selectService, type Definition } from "./providers.ts";
+import { defaultLocal, localModels, type LocalModel } from "./local.ts";
+import { checkDefinitions, modelId, selectService, type Definition, type Service } from "./providers.ts";
 
 export interface Selection {
 	provider?: string;
@@ -24,6 +25,14 @@ export function readSettings(): Settings {
 	return parse(read(join(getAgentDir(), "audio-input.jsonc")));
 }
 
+export function resolveSelection({ provider, model }: Selection, providers?: Settings["providers"]):
+	{ label: string; localModel?: LocalModel; service?: Service } {
+	if (provider && provider !== "local") return selectService(provider, providers, model);
+	const local = localModels.find(item => item.id === (model ?? defaultLocal));
+	if (!local) throw new Error("Invalid local model in audio-input.jsonc.");
+	return { label: local.label, localModel: local.id };
+}
+
 export function saveSelection(selection: Selection) {
 	const root = getAgentDir();
 	mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -36,7 +45,7 @@ export function saveSelection(selection: Selection) {
 		if (result.status !== 0) throw new Error("Cannot lock audio-input.jsonc. Check flock or retry.");
 		const raw = read(file);
 		const settings = parse(raw);
-		if (selection.provider) selectService(selection.provider, settings.providers, selection.model);
+		resolveSelection(selection, settings.providers);
 		const updated = updateSelection(raw, selection);
 		const next = parse(updated);
 		if (next.provider !== selection.provider || next.model !== selection.model) throw new Error("Invalid ASR selection.");

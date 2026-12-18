@@ -15,6 +15,12 @@ pi -e ./packages/pi-audio-input/index.ts
 
 Setup installs [Paraformer Small INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html#csukuangfj-sherpa-onnx-paraformer-zh-small-2024-03-09-chinese-english) for Chinese and English and [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html) for noise suppression. Rerun setup to add missing weights. Both run offline on one CPU thread, one at a time, and exit after each clip.
 
+For multilingual Whisper, add one or both flags. Setup links to the Hugging Face cache and downloads missing files. Pi never downloads weights during transcription.
+
+```sh
+bash packages/pi-audio-input/backend/setup.sh --whisper-small --whisper-medium
+```
+
 After recording stops, the selected transcriber receives a temporary denoised copy. Playback and submitted paths keep the original. Imports skip denoising. If denoising fails, transcription stops before any upload.
 
 ## Use
@@ -33,7 +39,8 @@ Run `/asr` to search providers and models. **Enter** selects for this session, *
 
 Green means the required credentials are configured. Red entries cannot be selected or saved. Clicking a red entry or pressing Enter on it shows a red ✗ until you move to another row. The picker checks local settings only. Offline and custom commands stay uncolored.
 
-- `/asr local` selects the built-in bilingual model. It is the initial default.
+- `/asr local` selects `local/paraformer-small`, the initial default.
+- `/asr local/whisper-small` and `/asr local/whisper-medium` select offline Whisper. Missing models show the setup command. To save Small manually, set `"provider": "local", "model": "whisper-small"`.
 - `/asr deepseek` switches to DeepSeek. Ambiguous or partial names open the filtered list. Use `/asr provider/model` for an exact match.
 - Use `/asr minimax-cn` for China. If only the China key is configured in Pi, `/asr minimax` opens the region picker. `/asr minimax/asr-1.0` selects the international service.
 - Selection affects future transcriptions only. Cloud services default to manual upload. The attachment shows the shortcut and destination. With `PI_AUDIO_INPUT_COMMAND` set, switching is session-only.
@@ -52,7 +59,7 @@ For overrides, copy the [template](audio-input.jsonc) to `~/.pi/agent/audio-inpu
 { "provider": "deepseek" }
 ```
 
-Use **Alt+A → [audio1] → Transcribe** to upload. Remove `provider` and reload to return to offline recognition. Listing `providers` alone never enables uploads.
+Use **Alt+A → [audio1] → Transcribe** to upload. Remove `provider` and `model` and reload to restore Paraformer. Listing `providers` alone never enables uploads.
 
 - Omit `apiKey` to reuse Pi's matching API key, including `deepseek`, `minimax-cn`, `zai-coding-cn` and the four Qwen Token Plan IDs. Speech access and billing depend on your region and plan.
 - OAuth logins are never forwarded to speech APIs. To use `openai` while signed in with ChatGPT, set `OPENAI_API_KEY` or `providers.openai.apiKey`.

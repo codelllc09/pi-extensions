@@ -9,7 +9,7 @@ import { type Config, getConfig } from "../config.ts";
 import { convertAudio, play, record, transcribe } from "../runtime.ts";
 import { WAVE_STYLES } from "../waveform.ts";
 
-vi.mock("../config.ts", () => ({ getConfig: vi.fn(), localName: "Local test model" }));
+vi.mock("../config.ts", () => ({ getConfig: vi.fn() }));
 vi.mock("../runtime.ts", () => ({
 	record: vi.fn(), play: vi.fn(), convertAudio: vi.fn(), transcribe: vi.fn(),
 	durationSeconds: (path: string) => {

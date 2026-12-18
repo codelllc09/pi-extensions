@@ -64,7 +64,7 @@ export function selectService(id: string, definitions?: Record<string, Definitio
 export function checkDefinitions(value: unknown): asserts value is Record<string, Definition> {
 	if (!object(value)) throw invalid();
 	for (const [id, def] of Object.entries(value)) {
-		if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id) || !object(def)) throw invalid();
+		if (id === "local" || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id) || !object(def)) throw invalid();
 		const provider = Object.hasOwn(catalog, id) ? id as Provider : undefined;
 		const allowed = ["apiKey", "maxAudioSeconds", "maxAudioBytes"];
 		if (provider) allowed.push(...Object.keys(credentials[provider] ?? {}));

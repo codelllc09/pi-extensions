@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionContext, InputEvent, InputEventResult } fro
 import { matchesKey, replaceControlCharacters, truncateToWidth } from "@earendil-works/pi-tui";
 import { type Config, getConfig } from "./config.ts";
 import { chooseAsr } from "./asr.ts";
+import { installHint } from "./local.ts";
 import { credentialStatus, lookupPiKey, piKeyStatus } from "./pi-key.ts";
 import { saveSelection } from "./settings.ts";
 import { convertAudio, durationSeconds, play, record, transcribe } from "./runtime.ts";
@@ -147,11 +148,13 @@ function openSession(ctx: ExtensionContext, config: Config) {
 			if (!picked || closed) return;
 			const { item, save } = picked;
 			const next = getConfig(process.env, item.value === "custom" ? undefined : item.selection);
+			const hint = installHint(next.localModel);
+			if (hint) return ui.notify(hint, "warning");
 			// Credentials or overrides can disappear while the picker is open.
 			if (!Array.isArray(next.backend) &&
 				!credentialStatus(next.backend, (id, url) => piKeyStatus(modelRegistry, id, url)).configured) return;
 			if (save) saveSelection(item.selection);
-			config = { ...config, backend: next.backend, transcriber: next.transcriber, mode: next.mode };
+			config = { ...config, backend: next.backend, localModel: next.localModel, transcriber: next.transcriber, mode: next.mode };
 			const online = !Array.isArray(config.backend);
 			const status = config.mode === "off" ? "transcription off" : online && config.mode === "auto"
 				? "automatic upload" : config.mode === "manual" ? "manual · " + config.manageShortcut : "automatic";
@@ -261,6 +264,8 @@ function openSession(ctx: ExtensionContext, config: Config) {
 			if (job.signal.aborted) return;
 			let converted: string | undefined;
 			try {
+				const hint = installHint(target.localModel);
+				if (hint) throw new Error(hint);
 				if (!clip.recorded) {
 					try {
 						// A ready-to-use WAV needs neither FFmpeg nor a second file.

@@ -1,10 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { catalog } from "../catalog.ts";
 import { getConfig } from "../config";
+import { installHint } from "../local.ts";
 
 let dir: string;
 const template = readFileSync(resolve(import.meta.dirname, "../audio-input.jsonc"), "utf8");
@@ -19,10 +20,36 @@ afterEach(() => {
 });
 
 describe("audio settings", () => {
+	it("checks the optional local worker and all Whisper files without loading it", () => {
+		const id = "whisper-small";
+		const hint = "Run backend/setup.sh --whisper-small";
+		const model = join(dir, "model", id);
+		mkdirSync(model, { recursive: true });
+		expect(installHint(id, dir)).toBe(hint);
+		for (const file of ["model.bin", "config.json", "tokenizer.json", "vocabulary.txt"]) {
+			writeFileSync(join(model, file), "");
+		}
+		expect(installHint(id, dir)).toBe(hint);
+		mkdirSync(join(dir, ".venv/bin"), { recursive: true });
+		writeFileSync(join(dir, ".venv/bin/python"), "");
+		expect(installHint(id, dir)).toBeUndefined();
+		rmSync(join(model, "tokenizer.json"));
+		expect(installHint(id, dir)).toBe(hint);
+	});
+	it("resolves the local template without allowing a remote service to shadow local models", () => {
+		configure(template.replace('// "provider": "local"', '"provider": "local"'));
+		expect(getConfig({})).toMatchObject({ localModel: "whisper-small", mode: "auto" });
+		expect(() => getConfig({ PI_AUDIO_INPUT_COMMAND: "custom" })).toThrow(/either/);
+		configure(JSON.stringify({ providers: { local: {
+			api: "openai-transcriptions", baseUrl: "https://example.invalid/v1", models: [{ id: "whisper-small" }],
+		} } }));
+		expect(() => getConfig({})).toThrow(/audio-input.jsonc/);
+	});
 	it("uses the package-local backend independently of the project directory", () => {
 		const backend = resolve(import.meta.dirname, "../backend");
 		expect(getConfig({ PI_AUDIO_INPUT_DENOISE: "off" })).toEqual({
 			mode: "auto", shortcut: "alt+m", manageShortcut: "alt+a", waveform: "dots",
+			localModel: "paraformer-small",
 			transcriber: "Paraformer Small INT8 (zh + en)",
 			backend: [join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py")],
 			directory: join(getAgentDir(), "audio-input"),
@@ -50,9 +77,10 @@ describe("audio settings", () => {
 	});
 	it("selects at most one provider, initially manual, by uncommenting the template", () => {
 		const names = [...template.matchAll(/\/\/ "provider": "([\w-]+)"/g)].map(match => match[1]);
-		expect(names.slice(0, 2)).toEqual(["azure", "google"]);
-		expect(names.sort()).toEqual(Object.keys(catalog).sort());
-		for (const provider of names) {
+		const online = names.filter(provider => provider !== "local");
+		expect(online.slice(0, 2)).toEqual(["azure", "google"]);
+		expect(online.sort()).toEqual(Object.keys(catalog).sort());
+		for (const provider of online) {
 			const entry = `"provider": "${provider}"`;
 			configure(template.replace("// " + entry, entry));
 			expect(getConfig({})).toMatchObject({ backend: { provider }, mode: "manual" });

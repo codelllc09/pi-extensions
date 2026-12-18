@@ -2,10 +2,11 @@
 import { DynamicBorder, getSelectListTheme, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { fuzzyFilter, Input, SelectList, truncateToWidth, type SelectItem } from "@earendil-works/pi-tui";
 import { catalog } from "./catalog.ts";
-import { localName, type Config } from "./config.ts";
+import type { Config } from "./config.ts";
+import { defaultLocal, installHint, localModels } from "./local.ts";
 import { selectService } from "./providers.ts";
 import { credentialStatus, piKeyStatus } from "./pi-key.ts";
-import { readSettings, type Settings, type Selection } from "./settings.ts";
+import { readSettings, resolveSelection, type Settings, type Selection } from "./settings.ts";
 
 interface Choice extends SelectItem {
 	selection: Selection;
@@ -124,15 +125,20 @@ export function colorChoice(item: Choice, theme: Pick<Theme, "fg">) {
 export function choices(settings: Settings, current: Config, custom: boolean,
 	auth: (id: string, baseUrl?: string) => ReturnType<typeof piKeyStatus>) {
 	const active = currentId(current);
-	const saved = settings.provider ? selectService(settings.provider, settings.providers, settings.model).service : undefined;
-	const defaultId = saved ? key(saved.id!, saved.model) : custom ? "custom" : "local";
+	const { service, localModel } = resolveSelection(settings, settings.providers);
+	const defaultId = service ? key(service.id!, service.model) : custom ? "custom" : key("local", localModel);
 	const result: Choice[] = [];
 	function add(value: string, name: string, description: string, selection: Selection, configured?: boolean) {
 		const flags = (active === value ? "✓" : "") + (defaultId === value ? "★" : "");
 		const preferred = configured !== false || settings.provider === selection.provider;
 		result.push({ value, label: (flags ? flags + " " : "") + name, description, selection, configured, preferred });
 	}
-	add("local", "local", "Offline · " + localName, {});
+	for (const { id, label } of localModels) {
+		const value = key("local", id);
+		const hint = installHint(id);
+		const description = "Offline · " + (hint ?? label);
+		add(value, value, description, id === defaultLocal ? {} : { provider: "local", model: id });
+	}
 	if (custom) add("custom", "custom", "PI_AUDIO_INPUT_COMMAND", {});
 	const ids = new Set([...Object.keys(catalog), ...Object.keys(settings.providers ?? {})]);
 	for (const id of ids) {
@@ -158,12 +164,13 @@ function key(id: string, model?: string) {
 
 function currentId(config: Config) {
 	const { backend } = config;
-	if (Array.isArray(backend)) return backend.length === 1 ? "custom" : "local";
+	if (Array.isArray(backend)) return config.localModel ? key("local", config.localModel) : "custom";
 	return key(backend.id ?? backend.provider, backend.model);
 }
 
 export function exactChoice(items: Choice[], query: string) {
 	if (!query) return undefined;
+	if (query === "local" || query === defaultLocal) query = key("local", defaultLocal);
 	const exact = items.find(item => item.value === query);
 	if (exact) return exact;
 	const matches = items.filter(({ selection }) => selection.provider === query || selection.model === query);

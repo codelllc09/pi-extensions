@@ -5,10 +5,12 @@ import unittest
 import wave
 from array import array
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 backend = runpy.run_path(str(Path(__file__).resolve().parents[1] / "backend/transcribe.py"))
 denoiser = runpy.run_path(str(Path(__file__).resolve().parents[1] / "backend/denoise.py"))
+whisper = runpy.run_path(str(Path(__file__).resolve().parents[1] / "backend/whisper_asr.py"))
 
 
 class TranscriptionTest(unittest.TestCase):
@@ -81,6 +83,58 @@ class TranscriptionTest(unittest.TestCase):
     def test_real_model_silence(self):
         self.write_audio()
         self.assertEqual(backend["transcribe"](self.path), "")
+
+    def whisper_model(self):
+        model = Path(self.path).parent
+        for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt"):
+            (model / name).touch()
+        return model
+
+    def test_whisper_rejects_incomplete_or_remote_models(self):
+        self.write_audio(samples=array("h", [1]))
+        model = self.whisper_model()
+        (model / "tokenizer.json").unlink()
+        with self.assertRaises(FileNotFoundError):
+            whisper["transcribe"](model, self.path)
+        with self.assertRaises(FileNotFoundError):
+            whisper["transcribe"](Path("small"), self.path)
+
+    def test_whisper_silence_and_invalid_audio_need_no_engine(self):
+        model = self.whisper_model()
+        self.write_audio()
+        self.assertEqual(whisper["transcribe"](model, self.path), "")
+        self.write_audio(8000)
+        with self.assertRaises(ValueError):
+            whisper["transcribe"](model, self.path)
+
+    def test_whisper_offline_cpu_and_lossless_windows(self):
+        model = self.whisper_model()
+        rate = 16000
+        source = array("h", [1024]) * (91 * rate + 1)
+        quiet = 88 * rate
+        source[quiet - 320:quiet + 320] = array("h", [0]) * 640
+        self.write_audio(samples=source)
+        # The base test environment need not install either optional dependency.
+        package, np = MagicMock(), MagicMock()
+        decode = package.WhisperModel.return_value.transcribe
+        decode.side_effect = [
+            (iter([SimpleNamespace(text=" 测试"), SimpleNamespace(text=" API")]), None),
+            (iter([SimpleNamespace(text=" second ")]), None),
+        ]
+        with patch.dict("sys.modules", faster_whisper=package, numpy=np):
+            self.assertEqual(whisper["transcribe"](model, self.path), "测试 API\nsecond")
+        package.WhisperModel.assert_called_once_with(
+            str(model), device="cpu", compute_type="int8",
+            cpu_threads=1, num_workers=1, local_files_only=True,
+        )
+        chunks = [call.args[0] for call in np.asarray.call_args_list]
+        self.assertEqual(len(chunks[0]), quiet)
+        self.assertEqual(chunks[0] + chunks[1], source)
+        self.assertEqual(decode.call_count, 2)
+        for call in decode.call_args_list:
+            self.assertEqual(call.kwargs, dict(
+                language=None, beam_size=5, vad_filter=True, condition_on_previous_text=False,
+            ))
 
     def test_pcm16_clips_without_overflow(self):
         samples = denoiser["pcm16"]([-2, -1, -0.5, 0, 0.5, 1, 2])

@@ -24,7 +24,7 @@ afterEach(() => {
 
 it("starts offline even with a Pi key and searches configured providers first without showing credentials", () => {
 	const items = choices({}, getConfig({}), false, id => id === "zai-coding-cn" ? "key" : undefined);
-	expect(items[0]).toMatchObject({ value: "local", label: "✓★ local" });
+	expect(items[0]).toMatchObject({ value: "local/paraformer-small", label: "✓★ local/paraformer-small" });
 	expect(items[0].description).toContain("zh + en");
 	expect(search(items, "glm")[0].selection.provider).toBe("zai-coding-cn");
 	expect(exactChoice(items, "glm-asr-2512")).toBeUndefined();
@@ -32,6 +32,37 @@ it("starts offline even with a Pi key and searches configured providers first wi
 	expect(exactChoice(items, "local")?.selection).toEqual({});
 	expect(exactChoice(items, "deepseek")?.selection.provider).toBe("deepseek");
 	expect(existsSync(file)).toBe(false);
+});
+
+it("lists three offline models and keeps the saved model separate from session switches", () => {
+	const models = ["paraformer-small", "whisper-small", "whisper-medium"];
+	const items = choices({}, getConfig({}), false, () => undefined);
+	expect(items.slice(0, 3).map(item => item.value)).toEqual(models.map(id => "local/" + id));
+	expect(exactChoice(items, "local")).toBe(items[0]);
+	for (const id of models) {
+		const item = exactChoice(items, "local/" + id)!;
+		expect(exactChoice(items, id)).toBe(item);
+		expect(item.description).toContain("Offline");
+		expect(item.configured).toBeUndefined();
+	}
+	const small = exactChoice(items, "whisper-small")!.selection;
+	saveSelection(small);
+	expect(readSettings()).toEqual({ provider: "local", model: "whisper-small" });
+	const saved = getConfig({});
+	expect(saved).toMatchObject({ mode: "auto", transcriber: "Whisper Small INT8" });
+	expect(saved.backend).toEqual([expect.stringMatching(/\.venv\/bin\/python$/), "-I", "-B",
+		expect.stringMatching(/\/whisper_asr.py$/), expect.stringMatching(/\/model\/whisper-small$/)]);
+	const medium = getConfig({}, items[2].selection);
+	expect(medium.transcriber).toBe("Whisper Medium INT8");
+	expect(medium.backend).toContain(resolve(import.meta.dirname, "../backend/model/whisper-medium"));
+	const switched = choices(readSettings(), medium, false, () => undefined);
+	expect(switched[1].label).toBe("★ local/whisper-small");
+	expect(switched[2].label).toBe("✓ local/whisper-medium");
+	expect(getConfig({})).toEqual(saved);
+	expect(() => saveSelection({ provider: "local", model: "unknown" })).toThrow(/audio-input.jsonc/);
+	expect(readSettings()).toEqual(small);
+	saveSelection(items[0].selection);
+	expect(readSettings()).toEqual({});
 });
 
 it("checks each credential source without treating the saved model or OAuth login as a key", () => {
