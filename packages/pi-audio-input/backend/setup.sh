@@ -2,21 +2,19 @@
 # Install offline models next to this extension, never at Pi startup.
 set -euo pipefail
 cd "$(dirname "$0")"
-extras=()
-if [[ -L model/whisper-small || -L model/whisper-medium ]]; then
-    extras=(--extra whisper)
+if (( $# > 1 )) || [[ $# == 1 && $1 != --whisper-small ]]; then
+    echo "Usage: setup.sh [--whisper-small]" >&2
+    exit 2
 fi
-for name in "$@"; do
-    case "$name" in
-        --whisper-small|--whisper-medium) extras=(--extra whisper) ;;
-        *) echo "Usage: setup.sh [--whisper-small] [--whisper-medium]" >&2; exit 2 ;;
-    esac
-done
 # Serialize setup across the environment sync, model checks and installation.
 exec 9< .
 flock 9
 export UV_PROJECT_ENVIRONMENT="$PWD/.venv"
 # Keep optional workers installed when only repairing the default model.
+extras=()
+if [[ $# == 1 || -L model/whisper-small ]]; then
+    extras=(--extra whisper)
+fi
 uv sync --frozen --no-build --managed-python --python 3.14 "${extras[@]}"
 
 stage=$(mktemp -d .model.XXXXXXXX)
@@ -60,10 +58,9 @@ else
     mv -T "$stage/$denoiser" "model/$denoiser"
 fi
 
-for name in "$@"; do
-    id=${name#--}
-    snapshot=$(.venv/bin/python -I -B setup_whisper.py "$id")
-    ln -s "$snapshot" "$stage/$id"
-    mv -T "$stage/$id" "model/$id"
-    echo "$id ready"
-done
+if (( $# == 1 )); then
+    snapshot=$(.venv/bin/python -I -B setup_whisper.py)
+    ln -s "$snapshot" "$stage/whisper-small"
+    mv -T "$stage/whisper-small" model/whisper-small
+    echo "whisper-small ready"
+fi

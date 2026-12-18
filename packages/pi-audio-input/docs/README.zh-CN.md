@@ -15,10 +15,10 @@ pi -e ./packages/pi-audio-input/index.ts
 
 安装脚本下载中英双语 [Paraformer Small INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html#csukuangfj-sherpa-onnx-paraformer-zh-small-2024-03-09-chinese-english) 和降噪模型 [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html)。重新运行可补装缺少的模型。两者离线、单线程、依次运行，每段完成后进程退出。
 
-安装多语种 Whisper 可任选一个或两个参数。脚本链接到 Hugging Face 缓存，只下载缺少的文件。Pi 转写时不会下载权重。
+可用以下命令加装多语种 Whisper Small。脚本链接到 Hugging Face 缓存，只下载缺少的文件。Pi 转写时不会下载权重。
 
 ```sh
-bash packages/pi-audio-input/backend/setup.sh --whisper-small --whisper-medium
+bash packages/pi-audio-input/backend/setup.sh --whisper-small
 ```
 
 录音结束后，所选转写后端使用临时降噪副本。试听和提交的路径保留原声。导入文件跳过降噪。降噪失败时停止转写，不上传原声。
@@ -40,7 +40,7 @@ bash packages/pi-audio-input/backend/setup.sh --whisper-small --whisper-medium
 绿色表示所需凭据已配置。红色表示凭据不全，不能选用或保存。点击红色项或按 Enter 确认时，箭头变成红色 ✗，移到其他行后恢复。列表只检查本地配置，不联网验权。离线模型和自定义命令保持原色。
 
 - `/asr local` 切回初始默认模型 `local/paraformer-small`。
-- `/asr local/whisper-small` 和 `/asr local/whisper-medium` 选择离线 Whisper。缺少模型时显示安装命令。要手动将 Small 设为默认，填写 `"provider": "local", "model": "whisper-small"`。
+- `/asr local/whisper-small` 选择离线 Whisper Small。缺少模型时显示安装命令。要手动设为默认，填写 `"provider": "local", "model": "whisper-small"`。
 - `/asr deepseek` 切到 DeepSeek。名称不完整或有多个匹配时打开筛选列表，也可用 `/asr 提供商/模型` 精确选择。
 - `/asr minimax-cn` 选国内站。Pi 仅配置国内站密钥时，`/asr minimax` 会打开区域选择器。`/asr minimax/asr-1.0` 选国际站。
 - 切换只影响之后发起的转写。在线服务默认手动上传，附件旁会显示快捷键及上传目标。设置了 `PI_AUDIO_INPUT_COMMAND` 时只能临时切换。

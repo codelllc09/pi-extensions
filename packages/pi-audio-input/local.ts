@@ -5,7 +5,6 @@ import { join } from "node:path";
 export const localModels = [
 	{ id: "paraformer-small", label: "Paraformer Small INT8 (zh + en)" },
 	{ id: "whisper-small", label: "Whisper Small INT8" },
-	{ id: "whisper-medium", label: "Whisper Medium INT8" },
 ] as const;
 export type LocalModel = typeof localModels[number]["id"];
 export const defaultLocal = localModels[0].id;

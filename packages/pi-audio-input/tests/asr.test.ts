@@ -34,10 +34,11 @@ it("starts offline even with a Pi key and searches configured providers first wi
 	expect(existsSync(file)).toBe(false);
 });
 
-it("lists three offline models and keeps the saved model separate from session switches", () => {
-	const models = ["paraformer-small", "whisper-small", "whisper-medium"];
+it("lists only the two Small models offline and keeps the saved model separate from session switches", () => {
+	const models = ["paraformer-small", "whisper-small"];
 	const items = choices({}, getConfig({}), false, () => undefined);
-	expect(items.slice(0, 3).map(item => item.value)).toEqual(models.map(id => "local/" + id));
+	const local = items.filter(item => item.value.startsWith("local/"));
+	expect(local.map(item => item.value)).toEqual(models.map(id => "local/" + id));
 	expect(exactChoice(items, "local")).toBe(items[0]);
 	for (const id of models) {
 		const item = exactChoice(items, "local/" + id)!;
@@ -52,12 +53,11 @@ it("lists three offline models and keeps the saved model separate from session s
 	expect(saved).toMatchObject({ mode: "auto", transcriber: "Whisper Small INT8" });
 	expect(saved.backend).toEqual([expect.stringMatching(/\.venv\/bin\/python$/), "-I", "-B",
 		expect.stringMatching(/\/whisper_asr.py$/), expect.stringMatching(/\/model\/whisper-small$/)]);
-	const medium = getConfig({}, items[2].selection);
-	expect(medium.transcriber).toBe("Whisper Medium INT8");
-	expect(medium.backend).toContain(resolve(import.meta.dirname, "../backend/model/whisper-medium"));
-	const switched = choices(readSettings(), medium, false, () => undefined);
+	const paraformer = getConfig({}, items[0].selection);
+	expect(paraformer.localModel).toBe("paraformer-small");
+	const switched = choices(readSettings(), paraformer, false, () => undefined);
+	expect(switched[0].label).toBe("✓ local/paraformer-small");
 	expect(switched[1].label).toBe("★ local/whisper-small");
-	expect(switched[2].label).toBe("✓ local/whisper-medium");
 	expect(getConfig({})).toEqual(saved);
 	expect(() => saveSelection({ provider: "local", model: "unknown" })).toThrow(/audio-input.jsonc/);
 	expect(readSettings()).toEqual(small);

@@ -1,7 +1,7 @@
 {
   // /asr selects a model. Saving the default updates only provider and model here.
   // With neither set, use local Paraformer Small (Chinese + English).
-  // Optional offline Whisper after setup (or use "whisper-medium"):
+  // Optional offline Whisper Small after setup:
   // "provider": "local", "model": "whisper-small",
   // Uncomment ONE provider to enable online transcription.
   // "provider": "azure",
