@@ -11,7 +11,8 @@
   // "provider": "baidu",   // BAIDU_ACCESS_TOKEN
 
   // Online defaults to manual (Alt+A → Transcribe). Auto uploads before Enter.
-  // PI_AUDIO_INPUT_MODE and PI_AUDIO_INPUT_WAVEFORM override these settings.
+  // PI_AUDIO_INPUT_MODE, PI_AUDIO_INPUT_DENOISE and PI_AUDIO_INPUT_WAVEFORM override these settings.
   // "mode": "manual",      // manual, auto, off
+  // "denoise": "auto",     // Microphone only. auto uses DPDFNet-8 if installed, on requires it, off skips it.
   // "waveform": "dots",    // dots, dense, lines, bold, bars, mini
 }

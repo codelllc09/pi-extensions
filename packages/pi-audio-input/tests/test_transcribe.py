@@ -3,10 +3,12 @@ import runpy
 import tempfile
 import unittest
 import wave
+from array import array
 from pathlib import Path
 from unittest.mock import patch
 
 backend = runpy.run_path(str(Path(__file__).resolve().parents[1] / "backend/transcribe.py"))
+denoiser = runpy.run_path(str(Path(__file__).resolve().parents[1] / "backend/denoise.py"))
 
 
 class TranscriptionTest(unittest.TestCase):
@@ -49,6 +51,28 @@ class TranscriptionTest(unittest.TestCase):
     def test_real_model_silence(self):
         self.write_audio()
         self.assertEqual(backend["transcribe"](self.path), "")
+
+    def test_pcm16_clips_without_overflow(self):
+        samples = denoiser["pcm16"]([-2, -1, -0.5, 0, 0.5, 1, 2])
+        self.assertEqual(list(samples), [-32768, -32768, -16384, 0, 16384, 32767, 32767])
+
+    def test_denoiser_rejects_wrong_rate(self):
+        self.write_audio(8000)
+        with self.assertRaises(ValueError):
+            denoiser["denoise"](self.path, self.path + ".out")
+
+    def test_real_denoiser_preserves_partial_frame_and_source(self):
+        samples = array("h", [1000, -1000] * 4501)
+        with wave.open(self.path, "wb") as audio:
+            audio.setparams((1, 2, 16000, 0, "NONE", ""))
+            audio.writeframes(samples)
+        original = Path(self.path).read_bytes()
+        output = self.path + ".out"
+        denoiser["denoise"](self.path, output)
+        with wave.open(output, "rb") as enhanced:
+            self.assertEqual(enhanced.getparams()[:4], (1, 2, 16000, len(samples)))
+            self.assertNotEqual(enhanced.readframes(len(samples)), samples.tobytes())
+        self.assertEqual(original, Path(self.path).read_bytes())
 
 
 if __name__ == "__main__":

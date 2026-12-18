@@ -1,7 +1,7 @@
 /** File-backed audio with a bounded live preview and one transcription at a time. */
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
-import { resolve } from "node:path";
+import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import type { Provider } from "./config.ts";
 import { durationSeconds, watchWaveform, type Waveform } from "./wav.ts";
 
@@ -44,16 +44,31 @@ export async function convertAudio(input: string, output: string, signal: AbortS
 	durationSeconds(output);
 }
 
-export async function transcribe(backend: readonly string[] | Provider, file: string, signal: AbortSignal): Promise<string> {
+export async function transcribe(
+	backend: readonly string[] | Provider, file: string, signal: AbortSignal, denoiser?: readonly string[],
+): Promise<string> {
 	if (typeof backend !== "string" && !backend[0]) throw new Error("Missing transcription command.");
 	await acquire(signal);
+	let scratch: string | undefined;
 	try {
+		signal.throwIfAborted();
+		let input = resolve(file);
+		if (denoiser) {
+			// Wait for the worker to exit before loading ASR. Playback always uses the original.
+			scratch = mkdtempSync(join(dirname(input), "denoise-"));
+			const enhanced = join(scratch, "speech.wav");
+			await run("Denoising", [...denoiser, input, enhanced], signal).done;
+			if (durationSeconds(enhanced) !== durationSeconds(input)) {
+				throw new Error("Incomplete denoised audio.");
+			}
+			input = enhanced;
+		}
 		let text: string;
 		if (typeof backend === "string") {
 			const { recognize } = await import("./cloud.ts");
-			text = await recognize(backend, file, signal, TIMEOUT_MS);
+			text = await recognize(backend, input, signal, TIMEOUT_MS);
 		} else {
-			text = await run("Transcription", [...backend, resolve(file)], signal).done;
+			text = await run("Transcription", [...backend, input], signal).done;
 		}
 		if (!text) throw new Error("Transcription returned no text.");
 		if (Buffer.byteLength(text) > MAX_TEXT) throw new Error("Transcript exceeds 128 KiB.");
@@ -62,6 +77,7 @@ export async function transcribe(backend: readonly string[] | Provider, file: st
 		const next = queue.waiting.values().next().value;
 		if (next) next();
 		else queue.busy = false;
+		if (scratch) rmSync(scratch, { recursive: true, force: true });
 	}
 }
 
@@ -95,7 +111,7 @@ function aborted() {
 	return new DOMException("Audio operation cancelled.", "AbortError");
 }
 
-type Tool = "pw-record" | "pw-play" | "ffmpeg" | "Transcription";
+type Tool = "pw-record" | "pw-play" | "ffmpeg" | "Denoising" | "Transcription";
 
 function run(tool: Tool, command: readonly string[], signal: AbortSignal) {
 	if (signal.aborted) throw aborted();
@@ -135,7 +151,7 @@ function run(tool: Tool, command: readonly string[], signal: AbortSignal) {
 		timer = setTimeout(timeout, 2000);
 	}
 	const done = new Promise<string>((accept, reject) => {
-		if (capture || tool === "ffmpeg") timer = setTimeout(timeout, TIMEOUT_MS);
+		if (capture || tool === "ffmpeg" || tool === "Denoising") timer = setTimeout(timeout, TIMEOUT_MS);
 		signal.addEventListener("abort", cancel, { once: true });
 		process.once("exit", cancel);
 		let output: Buffer | undefined;
@@ -156,6 +172,7 @@ function run(tool: Tool, command: readonly string[], signal: AbortSignal) {
 			// pw-record 1.6.12 exits 1 on SIGINT. record() still verifies the final WAV.
 			const stopped = tool === "pw-record" && stopping && code === 1;
 			if (error) reject(error);
+			else if (code !== 0 && tool === "Denoising") reject(new Error("Denoising failed. Run backend/setup.sh or disable denoising."));
 			else if (code !== 0 && !stopped) reject(new Error(`${tool} failed${code == null ? "" : ` (exit ${code})`}.`));
 			else if (tool === "pw-record" && !stopping) reject(new Error("Recording stopped unexpectedly."));
 			else accept(output?.toString("utf8", 0, length).trim() ?? "");

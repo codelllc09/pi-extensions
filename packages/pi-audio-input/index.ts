@@ -232,7 +232,8 @@ function openSession({ ui, cwd }: ExtensionContext, config: Config) {
 						clip.seconds = durationSeconds(converted);
 					}
 				}
-				const text = await transcribe(config.backend, converted ?? clip.path, job.signal);
+				const text = await transcribe(config.backend, converted ?? clip.path, job.signal,
+					clip.recorded ? config.denoiser : undefined);
 				if (!job.signal.aborted) {
 					clip.transcript = {
 						text: text.split(/\r?\n/).map(replaceControlCharacters).join("\n"),

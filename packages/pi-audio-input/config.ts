@@ -1,5 +1,5 @@
 /** Resolve settings once per Pi instance. No backend is started while configuring. */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
@@ -19,6 +19,7 @@ export type Provider = keyof typeof providers;
 export interface Config {
 	mode: "auto" | "manual" | "off";
 	backend: string[] | Provider;
+	denoiser?: string[];
 	transcriber: string;
 	shortcut: KeyId;
 	manageShortcut: KeyId;
@@ -38,6 +39,10 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): Config {
 	if (mode !== "auto" && mode !== "manual" && mode !== "off") {
 		throw new Error("Set mode in audio-input.jsonc or PI_AUDIO_INPUT_MODE to auto, manual or off.");
 	}
+	const denoise = env.PI_AUDIO_INPUT_DENOISE || settings.denoise || "auto";
+	if (denoise !== "auto" && denoise !== "on" && denoise !== "off") {
+		throw new Error("Set denoise in audio-input.jsonc or PI_AUDIO_INPUT_DENOISE to auto, on or off.");
+	}
 	const shortcut = (env.PI_AUDIO_INPUT_KEY?.trim() || "alt+m") as KeyId;
 	const manageShortcut = (env.PI_AUDIO_INPUT_MANAGE_KEY?.trim() || "alt+a") as KeyId;
 	if (shortcut.toLowerCase() === manageShortcut.toLowerCase()) {
@@ -56,17 +61,18 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		throw new Error("PI_AUDIO_INPUT_TRANSCRIBER must be a short, single-line name without markup.");
 	}
 	const backend = join(import.meta.dirname, "backend");
+	const python = [join(backend, ".venv/bin/python"), "-I", "-B"];
+	const enabled = denoise === "on" || (denoise === "auto" && existsSync(join(backend, "model/dpdfnet8.onnx")));
 	return {
 		mode, shortcut, manageShortcut, waveform, transcriber,
-		backend: custom ? [custom] : provider ?? [
-			join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py"),
-		],
+		backend: custom ? [custom] : provider ?? [...python, join(backend, "transcribe.py")],
+		denoiser: enabled ? [...python, join(backend, "denoise.py")] : undefined,
 		directory: resolve(env.PI_AUDIO_INPUT_DIR || join(getAgentDir(), "audio-input")),
 	};
 }
 
 /** Read only Pi's user config. A checked-out project must never enable uploads. */
-function readSettings(): { provider?: Provider; mode?: string; waveform?: string } {
+function readSettings(): { provider?: Provider; mode?: string; waveform?: string; denoise?: string } {
 	const file = join(getAgentDir(), "audio-input.jsonc");
 	let raw: string;
 	try {
@@ -92,8 +98,8 @@ function readSettings(): { provider?: Provider; mode?: string; waveform?: string
 	}
 	if (!settings || typeof settings !== "object" || Array.isArray(settings) ||
 		Object.entries(settings).some(([key, value]) =>
-			!["provider", "mode", "waveform"].includes(key) || typeof value !== "string" || !value.trim())) {
-		throw new Error("Expected provider, mode or waveform strings in audio-input.jsonc.");
+			!["provider", "mode", "waveform", "denoise"].includes(key) || typeof value !== "string" || !value.trim())) {
+		throw new Error("Expected provider, mode, waveform or denoise strings in audio-input.jsonc.");
 	}
 	if (keys !== Object.keys(settings).length) throw new Error("Duplicate setting in audio-input.jsonc. Choose one provider.");
 	return settings;

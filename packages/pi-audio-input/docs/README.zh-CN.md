@@ -6,14 +6,16 @@
 
 ## 启动
 
-需要 Linux 和 PipeWire（`pw-record`、`pw-play`）。导入非 16 kHz 单声道 PCM16 WAV 时需要 FFmpeg。备好 uv、curl、tar 和 bzip2，在仓库根目录运行
+需要 Linux 和 PipeWire（`pw-record`、`pw-play`）。导入非 16 kHz 单声道 PCM16 WAV 时需要 FFmpeg。备好 uv、curl、flock、tar 和 bzip2，在仓库根目录运行
 
 ```sh
 bash packages/pi-audio-input/backend/setup.sh
 pi -e ./packages/pi-audio-input/index.ts
 ```
 
-安装脚本下载[中文 Zipformer Small CTC INT8 模型](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/small-online-models.html)，创建独立 Python 环境。转写离线、单线程运行，每段完成后进程退出。英文术语可能显示为 `[听不清]`，也可能误识别。
+安装脚本下载[中文 Zipformer Small CTC INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/small-online-models.html) 和 [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html)。已有转写模型时，重新运行可补装降噪模型。两者离线、单线程、依次运行。英文术语可能显示为 `[听不清]`，也可能误识别。
+
+录音结束后，所选转写后端使用临时降噪副本。试听和提交的路径保留原声。导入文件跳过降噪。降噪失败时停止转写，不上传原声。
 
 ## 使用
 
@@ -49,11 +51,12 @@ pi -e ./packages/pi-audio-input/index.ts
 
 ## 设置
 
-JSONC 文件也可以设置 `mode` 和 `waveform`。环境变量优先。
+JSONC 文件也可以设置 `mode`、`denoise` 和 `waveform`。环境变量优先。
 
 | 环境变量 | 取值 |
 |---|---|
 | `PI_AUDIO_INPUT_MODE` | `auto`（本地和自定义命令默认）、`manual`（Alt+A 手动转写，在线默认）、`off`（只发路径） |
+| `PI_AUDIO_INPUT_DENOISE` | `auto`（默认，已安装时使用 DPDFNet-8）、`on`（要求降噪）、`off`（使用原声） |
 | `PI_AUDIO_INPUT_KEY`、`PI_AUDIO_INPUT_MANAGE_KEY` | Pi 键名，默认 `alt+m` 和 `alt+a` |
 | `PI_AUDIO_INPUT_WAVEFORM` | 居中样式 `dots`（默认点阵）、`dense`（密点）、`lines`（细线）、`bold`（粗线），单行样式 `bars`（柱状）、`mini`（微型点阵） |
 | `PI_AUDIO_INPUT_DIR` | 录音保存目录 |

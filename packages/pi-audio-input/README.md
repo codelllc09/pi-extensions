@@ -6,14 +6,16 @@ Record or attach audio in the Pi terminal editor. Listen and correct the transcr
 
 ## Start
 
-Linux with PipeWire (`pw-record`, `pw-play`). FFmpeg converts imports that aren't 16 kHz mono PCM16 WAV. From the repository root, with uv, curl, tar and bzip2 installed, run
+Linux with PipeWire (`pw-record`, `pw-play`). FFmpeg converts imports that aren't 16 kHz mono PCM16 WAV. From the repository root, with uv, curl, flock, tar and bzip2 installed, run
 
 ```sh
 bash packages/pi-audio-input/backend/setup.sh
 pi -e ./packages/pi-audio-input/index.ts
 ```
 
-Setup downloads the [Chinese Zipformer Small CTC INT8 model](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/small-online-models.html) and creates a local Python environment. Inference runs offline on one CPU thread. The worker exits after each clip. English terms may appear as `[听不清]` or be misrecognized.
+Setup installs [Chinese Zipformer Small CTC INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/small-online-models.html) and [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html). Rerun setup to add a missing denoiser. Both run offline on one CPU thread, one at a time. English terms may appear as `[听不清]` or be misrecognized.
+
+After recording stops, the selected transcriber receives a temporary denoised copy. Playback and submitted paths keep the original. Imports skip denoising. If denoising fails, transcription stops before any upload.
 
 ## Use
 
@@ -49,11 +51,12 @@ Submitted recordings stay under Pi's agent directory in `audio-input/`. Unsubmit
 
 ## Settings
 
-The JSONC file also accepts `mode` and `waveform`. Environment variables take precedence.
+The JSONC file also accepts `mode`, `denoise` and `waveform`. Environment variables take precedence.
 
 | Environment variable | Value |
 |---|---|
 | `PI_AUDIO_INPUT_MODE` | `auto` (default for local and custom commands), `manual` (Alt+A, default online), `off` (paths only) |
+| `PI_AUDIO_INPUT_DENOISE` | `auto` (default, use DPDFNet-8 if installed), `on` (require it), `off` (original recording) |
 | `PI_AUDIO_INPUT_KEY`, `PI_AUDIO_INPUT_MANAGE_KEY` | Pi key IDs, default `alt+m` and `alt+a` |
 | `PI_AUDIO_INPUT_WAVEFORM` | Centered `dots` (default), `dense`, `lines`, `bold`, or single-row `bars` and `mini` |
 | `PI_AUDIO_INPUT_DIR` | Recording directory |

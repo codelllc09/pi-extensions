@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,12 +20,27 @@ afterEach(() => {
 describe("audio settings", () => {
 	it("uses the package-local backend independently of the project directory", () => {
 		const backend = resolve(import.meta.dirname, "../backend");
-		expect(getConfig({})).toEqual({
+		expect(getConfig({ PI_AUDIO_INPUT_DENOISE: "off" })).toEqual({
 			mode: "auto", shortcut: "alt+m", manageShortcut: "alt+a", waveform: "dots",
 			transcriber: "Zipformer Small CTC INT8 (sherpa-onnx)",
 			backend: [join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py")],
 			directory: join(getAgentDir(), "audio-input"),
 		});
+	});
+	it("detects the local denoiser independently of the recognizer and respects per-instance overrides", () => {
+		const root = resolve(import.meta.dirname, "../backend");
+		const command = [join(root, ".venv/bin/python"), "-I", "-B", join(root, "denoise.py")];
+		expect(getConfig({}).denoiser).toEqual(existsSync(join(root, "model/dpdfnet8.onnx")) ? command : undefined);
+		configure('{"provider":"azure", "denoise":"on"}');
+		const previous = getConfig({});
+		expect(previous).toMatchObject({ backend: "azure", denoiser: command, mode: "manual" });
+		expect(getConfig({ PI_AUDIO_INPUT_DENOISE: "off" }).denoiser).toBeUndefined();
+		configure('{"denoise":"off"}');
+		expect(getConfig({}).denoiser).toBeUndefined();
+		expect(getConfig({ PI_AUDIO_INPUT_DENOISE: "on", PI_AUDIO_INPUT_COMMAND: "asr" }).denoiser).toEqual(command);
+		expect(previous.denoiser).toEqual(command);
+		configure('{"denoise":"unknown"}');
+		expect(() => getConfig({})).toThrow(/DENOISE/);
 	});
 	it("keeps the offline command when cloud credentials are available", () => {
 		const offline = getConfig({});
@@ -63,6 +78,7 @@ describe("audio settings", () => {
 	it("treats a custom executable as a single argument and reads settings per instance", () => {
 		expect(getConfig({
 			PI_AUDIO_INPUT_MODE: "manual", PI_AUDIO_INPUT_COMMAND: "my transcriber", PI_AUDIO_INPUT_WAVEFORM: " Lines ",
+			PI_AUDIO_INPUT_DENOISE: "off",
 			PI_AUDIO_INPUT_DIR: "my clips", PI_AUDIO_INPUT_KEY: "ctrl+f5", PI_AUDIO_INPUT_MANAGE_KEY: "f6",
 		})).toEqual({
 			mode: "manual", backend: ["my transcriber"], directory: resolve("my clips"), waveform: "lines",

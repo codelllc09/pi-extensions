@@ -1,7 +1,7 @@
 /** Exercise real child processes without opening a microphone or an audio sink. */
 import { spawnSync } from "node:child_process";
 import { getEventListeners } from "node:events";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -220,6 +220,52 @@ describe("WAV normalization", () => {
 		expect(durationSeconds(output)).toBe(0.2);
 		await expect(convertAudio(file, output, controller.signal)).rejects.toThrow(/ffmpeg/);
 		expect(durationSeconds(output)).toBe(0.2);
+	});
+});
+
+describe("microphone denoising", () => {
+	beforeEach(() => writeFileSync(file, wav()));
+
+	it("uses a private copy only for ASR and removes it even if ASR fails", async () => {
+		const denoise = node(`
+			const fs = require("node:fs");
+			const pcm = fs.readFileSync(process.argv[1]);
+			pcm.writeInt16LE(512, 44);
+			fs.writeFileSync(process.argv[2], pcm);
+		`);
+		const asr = node('emit(String(require("node:fs").readFileSync(process.argv[1]).readInt16LE(44)))');
+		await expect(transcribe(asr, file, controller.signal, denoise)).resolves.toBe("512");
+		await expect(transcribe(node("process.exit(1)"), file, controller.signal, denoise)).rejects.toThrow(/Transcription/);
+		expect(readFileSync(file)).toEqual(wav());
+		expect(readdirSync(dir)).toHaveLength(1);
+	});
+
+	it("never uploads raw or partial audio if denoising fails", async () => {
+		const request = vi.fn();
+		vi.stubGlobal("fetch", request);
+		vi.stubEnv("AZURE_SPEECH_KEY", "example");
+		vi.stubEnv("AZURE_SPEECH_REGION", "test");
+		const short = join(dir, "short.wav");
+		writeFileSync(short, wav(16000, 10));
+		const partial = [...node('require("node:fs").copyFileSync(process.argv[1], process.argv[3])'), short];
+		await expect(transcribe("azure", file, controller.signal, partial)).rejects.toThrow(/Incomplete/);
+		await expect(transcribe("azure", file, controller.signal, node("process.exit(1)"))).rejects.toThrow(/Denoising/);
+		expect(request).not.toHaveBeenCalled();
+		expect(readdirSync(dir)).toHaveLength(2);
+	});
+
+	it("cancels the worker, cleans up and releases the slot for another session", async () => {
+		const slow = node(`
+			require("node:fs").writeFileSync(process.argv[2], "partial");
+			setInterval(() => {}, 1000);
+		`);
+		const first = transcribe(node('emit("unexpected")'), file, controller.signal, slow);
+		const second = transcribe(node('emit("ok")'), file, new AbortController().signal);
+		await vi.waitFor(() => expect(readdirSync(dir, { recursive: true })).toHaveLength(3));
+		controller.abort();
+		await expect(first).rejects.toMatchObject({ name: "AbortError" });
+		await expect(second).resolves.toBe("ok");
+		expect(readdirSync(dir)).toHaveLength(1);
 	});
 });
 

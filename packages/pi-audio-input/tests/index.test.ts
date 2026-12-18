@@ -49,7 +49,7 @@ afterEach(() => {
 
 function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dots", backend: Config["backend"] = ["local-asr"]) {
 	vi.mocked(getConfig).mockReturnValue({
-		mode, waveform, directory: root, backend, shortcut: "f5", manageShortcut: "f6",
+		mode, waveform, directory: root, backend, shortcut: "f5", manageShortcut: "f6", denoiser: ["denoise"],
 		transcriber: "Test ASR",
 	});
 	const hooks: Record<string, (...args: any[]) => any> = {};
@@ -182,7 +182,7 @@ it("shows the upload destination and waits for manual cloud transcription", asyn
 	expect(transcribe).not.toHaveBeenCalled();
 	await h.manage("[audio1]", "Transcribe");
 	expect(h.ui.select).toHaveBeenLastCalledWith("[audio1] · Upload to Test ASR to transcribe", expect.any(Array));
-	expect(transcribe).toHaveBeenCalledWith("azure", expect.any(String), expect.any(AbortSignal));
+	expect(transcribe).toHaveBeenCalledWith("azure", expect.any(String), expect.any(AbortSignal), ["denoise"]);
 	expect(h.input("[audio1]").text).toContain("Transcribed by Test ASR.");
 	await h.close();
 });
@@ -235,11 +235,12 @@ it("adds a playable reference, edits its transcript, and retains the submitted f
 	expect(statSync(dirname(file)).mode & 0o777).toBe(0o700);
 	expect(h.ui.getEditorText()).toBe("Keep [fig1] [audio1] [audio2]");
 	expect(convertAudio).not.toHaveBeenCalled();
-	expect(transcribe).toHaveBeenCalledWith(["local-asr"], file, expect.any(AbortSignal));
+	expect(transcribe).toHaveBeenCalledWith(["local-asr"], file, expect.any(AbortSignal), ["denoise"]);
 	expect(h.render()?.[0]).toContain("▶ [audio2] 1.3s  请修改这个函数");
 	expect(h.click(1)).toBeUndefined();
 	expect(h.click(3)).toEqual({ handled: true });
 	expect(h.render()?.[0]).toContain("■");
+	expect(play).toHaveBeenCalledWith(file, expect.any(AbortSignal));
 	h.click(4);
 	expect(vi.mocked(play).mock.calls[0][1].aborted).toBe(true);
 	h.ui.editor.mockResolvedValue("改这里");
@@ -289,7 +290,7 @@ it("passes a compatible local WAV straight to the backend without copying it", a
 	await h.attach(file);
 	await tick();
 	expect(convertAudio).not.toHaveBeenCalled();
-	expect(transcribe).toHaveBeenCalledWith(["local-asr"], file, expect.any(AbortSignal));
+	expect(transcribe).toHaveBeenCalledWith(["local-asr"], file, expect.any(AbortSignal), undefined);
 	await h.close();
 	expect(readdirSync(root)).toEqual(["source.wav"]);
 });
@@ -305,7 +306,7 @@ it("converts an imported file only on request and never deletes the original", a
 	expect(convertAudio).not.toHaveBeenCalled();
 	await h.manage("[audio1]", "Transcribe");
 	const [, converted] = vi.mocked(convertAudio).mock.calls[0];
-	expect(transcribe).toHaveBeenCalledWith(["local-asr"], converted, expect.any(AbortSignal));
+	expect(transcribe).toHaveBeenCalledWith(["local-asr"], converted, expect.any(AbortSignal), undefined);
 	expect(existsSync(converted)).toBe(false);
 	await h.manage("[audio1]", "Remove");
 	expect(h.ui.getEditorText()).toBe("");
