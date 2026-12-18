@@ -1,7 +1,7 @@
 /** Speech services using a Bearer key. Resolve only the chosen provider without changing process.env. */
 import { profile } from "./catalog.ts";
 import { CloudError, post, required } from "./cloud-http.ts";
-import type { Service } from "./providers.ts";
+import { keyVariable, type Service } from "./providers.ts";
 
 export async function recognizeWithKey(wav: Blob, signal: AbortSignal, service: Service): Promise<string> {
 	const { provider, model, baseUrl } = service;
@@ -61,10 +61,7 @@ function transcript(value: unknown): string {
 
 async function resolveKey(service: Service) {
 	const { provider, id, apiKey, baseUrl, lookup } = service;
-	const env = provider === "huggingface" ? "HF_TOKEN" :
-		provider === "vercel-ai-gateway" ? "AI_GATEWAY_API_KEY" :
-		provider === "cloudflare-workers-ai" ? "CLOUDFLARE_API_KEY" :
-		provider.replaceAll("-", "_").toUpperCase() + "_API_KEY";
+	const env = keyVariable(provider);
 	if (apiKey !== undefined) return required(env, apiKey);
 	const key = provider !== "stepfun" && await lookup?.(id ?? provider, baseUrl);
 	if (key && key.trim()) return key.trim();

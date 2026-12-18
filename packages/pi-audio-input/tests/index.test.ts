@@ -233,6 +233,29 @@ it("shows the upload destination and waits for manual cloud transcription", asyn
 	await h.close();
 });
 
+it("does not resolve a ChatGPT login or send a newly switched OAuth token to speech APIs", async () => {
+	const h = host("manual", "dots", { provider: "openai", model: "gpt-transcribe" });
+	const registry = {
+		getAll: () => [{ provider: "openai", baseUrl: "https://api.openai.com/v1" }],
+		getProviderAuthStatus: () => ({ configured: true, source: "stored" }),
+		isUsingOAuth: vi.fn().mockReturnValue(true),
+		getApiKeyForProvider: vi.fn().mockResolvedValue("login-token"),
+		getProviderAuth: vi.fn().mockResolvedValue({ auth: { apiKey: "login-token" }, source: "OAuth" }),
+	};
+	await h.start("tui", registry);
+	await h.capture();
+	await h.manage("[audio1]", "Transcribe");
+	const [service] = vi.mocked(transcribe).mock.calls[0];
+	if (!("provider" in service)) throw new Error("Expected online service");
+	await expect(service.lookup!("openai")).resolves.toBeUndefined();
+	expect(registry.getProviderAuth).not.toHaveBeenCalled();
+	registry.isUsingOAuth.mockReturnValue(false);
+	await expect(service.lookup!("openai")).resolves.toBeUndefined();
+	expect(registry.getProviderAuth).toHaveBeenCalledOnce();
+	expect(registry.getApiKeyForProvider).not.toHaveBeenCalled();
+	await h.close();
+});
+
 it("scopes Pi credentials to one session, provider and custom endpoint origin", async () => {
 	const baseUrl = "https://example.invalid/v1";
 	const service = { provider: "openai" as const, id: "example", baseUrl, model: "speech" };
@@ -240,7 +263,9 @@ it("scopes Pi credentials to one session, provider and custom endpoint origin", 
 	const b = host("manual", "dots", service);
 	const registry = (key: string) => ({
 		getAll: () => [{ provider: "example", baseUrl: "https://example.invalid/chat" }],
-		getApiKeyForProvider: vi.fn().mockResolvedValue(key),
+		getProviderAuthStatus: () => ({ configured: true }),
+		isUsingOAuth: () => false,
+		getProviderAuth: vi.fn().mockResolvedValue({ auth: { apiKey: key }, source: "stored credential" }),
 	});
 	const first = registry("first");
 	const second = registry("second");
@@ -254,7 +279,7 @@ it("scopes Pi credentials to one session, provider and custom endpoint origin", 
 	if (!("provider" in left && "provider" in right)) throw new Error("Expected online services");
 	await expect(left.lookup!("example", "https://other.invalid")).resolves.toBeUndefined();
 	await expect(left.lookup!("another", baseUrl)).resolves.toBeUndefined();
-	expect(first.getApiKeyForProvider).not.toHaveBeenCalled();
+	expect(first.getProviderAuth).not.toHaveBeenCalled();
 	await expect(left.lookup!("example", baseUrl)).resolves.toBe("first");
 	await a.close();
 	await expect(right.lookup!("example", baseUrl)).resolves.toBe("second");

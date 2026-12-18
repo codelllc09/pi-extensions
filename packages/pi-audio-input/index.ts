@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionContext, InputEvent, InputEventResult } fro
 import { matchesKey, replaceControlCharacters, truncateToWidth } from "@earendil-works/pi-tui";
 import { type Config, getConfig } from "./config.ts";
 import { chooseAsr } from "./asr.ts";
+import { lookupPiKey } from "./pi-key.ts";
 import { saveSelection } from "./settings.ts";
 import { convertAudio, durationSeconds, play, record, transcribe } from "./runtime.ts";
 import type { Waveform } from "./wav.ts";
@@ -67,13 +68,7 @@ export default function audioInput(pi: ExtensionAPI) {
 
 function openSession(ctx: ExtensionContext, config: Config) {
 	const { ui, cwd, modelRegistry } = ctx;
-	async function lookup(id: string, baseUrl?: string) {
-		// A private ASR endpoint may only reuse a Pi key for the same provider and origin.
-		if (baseUrl && !modelRegistry.getAll().some(m =>
-			m.provider === id && URL.canParse(m.baseUrl) && new URL(m.baseUrl).origin === new URL(baseUrl).origin,
-		)) return undefined;
-		return modelRegistry.getApiKeyForProvider(id);
-	}
+	const lookup = (id: string, baseUrl?: string) => lookupPiKey(modelRegistry, id, baseUrl);
 	const clips = new Map<string, Clip>();
 	let next = 1;
 	let directory: string | undefined;

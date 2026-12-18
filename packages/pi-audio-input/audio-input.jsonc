@@ -35,7 +35,8 @@
   // "provider": "baidu",
   // "provider": "stepfun",
 
-  // Omit apiKey to reuse the matching Pi credential where supported.
+  // Omit apiKey to reuse a matching Pi API key. OAuth logins do not apply.
+  // With ChatGPT login, set OPENAI_API_KEY or override openai below.
   // An explicit apiKey overrides Pi. Use a literal, $VAR or ${VAR} in your private copy.
   "providers": {
     "azure": { "apiKey": "$AZURE_SPEECH_KEY", "region": "$AZURE_SPEECH_REGION" },

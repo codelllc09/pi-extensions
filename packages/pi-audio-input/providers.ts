@@ -30,6 +30,13 @@ const fields: Partial<Record<Provider, string[]>> = {
 	xfyun: ["appId", "apiSecret"], tencent: ["secretId"], "cloudflare-workers-ai": ["accountId"],
 };
 
+export function keyVariable(provider: Provider) {
+	if (provider === "huggingface") return "HF_TOKEN";
+	if (provider === "vercel-ai-gateway") return "AI_GATEWAY_API_KEY";
+	if (provider === "cloudflare-workers-ai") return "CLOUDFLARE_API_KEY";
+	return provider.replaceAll("-", "_").toUpperCase() + "_API_KEY";
+}
+
 export function selectService(id: string, definitions?: Record<string, Definition>, model?: string) {
 	const builtIn = Object.hasOwn(catalog, id);
 	const def = definitions && Object.hasOwn(definitions, id) ? definitions[id] : {};

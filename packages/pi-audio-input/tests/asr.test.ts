@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 it("starts offline even with a Pi key and searches configured providers first without showing credentials", () => {
-	const items = choices({}, getConfig({}), false, id => id === "zai-coding-cn");
+	const items = choices({}, getConfig({}), false, id => id === "zai-coding-cn" ? "key" : undefined);
 	expect(items[0]).toMatchObject({ value: "local", label: "✓★ local" });
 	expect(items[0].description).toContain("zh + en");
 	expect(search(items, "glm")[0].selection.provider).toBe("zai-coding-cn");
@@ -39,7 +39,7 @@ it("offers every custom model and avoids guessing when a provider has several", 
 		api: "openai-transcriptions" as const, apiKey: "private-key", baseUrl: "https://example.invalid/v1",
 		models: [{ id: "one" }, { id: "speech/two" }],
 	} } };
-	const items = choices(settings, getConfig({}), false, () => false);
+	const items = choices(settings, getConfig({}), false, () => undefined);
 	expect(exactChoice(items, "studio")).toBeUndefined();
 	expect(exactChoice(items, "studio/speech/two")?.selection).toEqual({ provider: "studio", model: "speech/two" });
 	expect(JSON.stringify(items)).not.toContain("private-key");

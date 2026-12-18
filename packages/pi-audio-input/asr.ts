@@ -3,7 +3,8 @@ import { DynamicBorder, getSelectListTheme, type ExtensionContext } from "@earen
 import { fuzzyFilter, Input, SelectList, truncateToWidth, type SelectItem } from "@earendil-works/pi-tui";
 import { catalog, profile, type Provider } from "./catalog.ts";
 import { localName, type Config } from "./config.ts";
-import { selectService } from "./providers.ts";
+import { keyVariable, selectService } from "./providers.ts";
+import { piKeyStatus } from "./pi-key.ts";
 import { readSettings, type Settings, type Selection } from "./settings.ts";
 
 interface Choice extends SelectItem {
@@ -20,7 +21,7 @@ export async function chooseAsr(ctx: ExtensionContext, current: Config, args: st
 	const { ui, modelRegistry } = ctx;
 	const settings = readSettings();
 	const custom = !!process.env.PI_AUDIO_INPUT_COMMAND?.trim();
-	const items = choices(settings, current, custom, id => !!modelRegistry?.getProviderAuthStatus?.(id)?.configured);
+	const items = choices(settings, current, custom, (id, baseUrl) => piKeyStatus(modelRegistry, id, baseUrl));
 	const query = args.trim();
 	const exact = exactChoice(items, query);
 	if (exact) return { item: exact, save: false };
@@ -83,7 +84,8 @@ export async function chooseAsr(ctx: ExtensionContext, current: Config, args: st
 	});
 }
 
-export function choices(settings: Settings, current: Config, custom: boolean, configured: (id: string) => boolean) {
+export function choices(settings: Settings, current: Config, custom: boolean,
+	auth: (id: string, baseUrl?: string) => ReturnType<typeof piKeyStatus>) {
 	const active = currentId(current);
 	const saved = settings.provider ? selectService(settings.provider, settings.providers, settings.model).service : undefined;
 	const defaultId = saved ? key(saved.id!, saved.model) : custom ? "custom" : "local";
@@ -98,12 +100,16 @@ export function choices(settings: Settings, current: Config, custom: boolean, co
 	for (const id of ids) {
 		const def = settings.providers?.[id];
 		const entries = def?.models ?? [id === settings.provider && settings.model ? { id: settings.model } : undefined];
-		const pi = !def?.apiKey && (def?.baseUrl || (id !== "stepfun" && profile(id as Provider).api)) && configured(id);
+		const share = !def?.apiKey && (def?.baseUrl || (id !== "stepfun" && profile(id as Provider).api));
+		const status = share ? auth(id, def?.baseUrl) : undefined;
+		const env = share && !def?.baseUrl && Object.hasOwn(process.env, keyVariable(id as Provider));
+		const hint = status === "key" ? "Pi API key · " : env ? "Env API key · " :
+			status === "oauth" || (share && id === "openai") ? "API key required · " : "";
 		for (const entry of entries) {
 			const { service, label } = selectService(id, settings.providers, entry?.id);
-			const description = (pi ? "Online · Pi key · " : "Online · ") + label;
+			const description = "Online · " + hint + label;
 			add(key(id, service.model), id, description, { provider: id, model: service.model },
-				!!pi || settings.provider === id || !!def?.apiKey && !def.apiKey.includes("$"));
+				status === "key" || !!env || settings.provider === id || !!def?.apiKey && !def.apiKey.includes("$"));
 		}
 	}
 	return result.sort((a, b) => Number(b.preferred) - Number(a.preferred));

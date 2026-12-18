@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getConfig } from "../config.ts";
+import { choices, exactChoice } from "../asr.ts";
+import { lookupPiKey, piKeyStatus } from "../pi-key.ts";
 import { required } from "../cloud-http.ts";
 import { recognizeWithKey } from "../cloud-key.ts";
 import { qwen } from "../cloud-speech.ts";
@@ -30,9 +32,39 @@ afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
 });
 
-it("uses the named Pi 1.10 credentials at the three first-party endpoints only", async () => {
+it("keeps ChatGPT login out of OpenAI ASR and accepts a separate key without logging out", async () => {
+	vi.stubEnv("OPENAI_API_KEY", undefined);
+	const authPath = join(root, "auth.json");
+	writeFileSync(authPath, JSON.stringify({ openai: {
+		type: "oauth", access: "sample-login", refresh: "sample-refresh", expires: Date.now() + 3600000,
+	} }));
+	const registry = new ModelRegistry(await ModelRuntime.create({ authPath, modelsPath: null, allowModelNetwork: false }));
+	const resolve = vi.spyOn(registry, "getProviderAuth");
+	const status = (id: string) => piKeyStatus(registry, id);
+	const option = () => exactChoice(choices({}, getConfig({}), false, status), "openai");
+	expect(registry.getProviderAuthStatus("openai").configured).toBe(true);
+	expect(status("openai")).toBe("oauth");
+	expect(option()?.description).toContain("API key required");
+	expect(option()?.preferred).toBe(false);
+	const { service } = selectService("openai");
+	service.lookup = id => lookupPiKey(registry, id);
+	await expect(recognizeWithKey(upload, signal, service)).rejects.toThrow(/OPENAI_API_KEY/);
+	expect(request).not.toHaveBeenCalled();
+	vi.stubEnv("OPENAI_API_KEY", "sample-env");
+	expect(option()?.description).toContain("Env API key");
+	expect(option()?.preferred).toBe(true);
+	for (const apiKey of [undefined, "sample-override"]) {
+		request.mockResolvedValueOnce(Response.json({ text: "ok" }));
+		await recognizeWithKey(upload, signal, { ...service, apiKey });
+		expect(request.mock.calls.at(-1)![1]?.headers).toEqual({ Authorization: "Bearer " + (apiKey ?? "sample-env") });
+	}
+	expect(resolve).not.toHaveBeenCalled();
+});
+
+it("uses the named Pi 1.10 API keys at the first-party endpoints only", async () => {
 	const authPath = join(root, "auth.json");
 	const cases = [
+		["openai", "openai", "https://api.openai.com/v1/audio/transcriptions", "gpt-transcribe"],
 		["deepseek", "deepseek", "https://api.deepseek.com/v1/tools/asr", null],
 		["minimax-cn", "minimax-cn", "https://api.minimax.cn/v1/speech_to_text", "asr-1.0"],
 		["zai-coding-cn", "zai-coding-cn", "https://open.bigmodel.cn/api/paas/v4/audio/transcriptions", "glm-asr-2512"],
@@ -40,12 +72,13 @@ it("uses the named Pi 1.10 credentials at the three first-party endpoints only",
 	const credentials = cases.map(([, id]) => [id, { type: "api_key", key: "sample-" + id }]);
 	writeFileSync(authPath, JSON.stringify(Object.fromEntries(credentials)));
 	const registry = new ModelRegistry(await ModelRuntime.create({
-		authPath, modelsPath: null, allowModelNetwork: false, refreshOnCreate: false,
+		authPath, modelsPath: null, allowModelNetwork: false,
 	}));
 	for (const [id, pi, url, model] of cases) {
 		request.mockResolvedValueOnce(Response.json({ text: "测试" }));
 		const { service } = selectService(id);
-		service.lookup = name => registry.getApiKeyForProvider(name);
+		expect(piKeyStatus(registry, id)).toBe("key");
+		service.lookup = name => lookupPiKey(registry, name);
 		expect(await recognizeWithKey(upload, signal, service)).toBe("测试");
 		const [target, init] = request.mock.calls.at(-1)!;
 		expect(target).toBe(url);
@@ -56,7 +89,7 @@ it("uses the named Pi 1.10 credentials at the three first-party endpoints only",
 		expect(audio.name).toBe("clip.wav");
 		expect(Buffer.from(await audio.arrayBuffer())).toEqual(wav);
 	}
-	expect(request).toHaveBeenCalledTimes(3);
+	expect(request).toHaveBeenCalledTimes(cases.length);
 });
 
 it("interpolates Pi templates once and never falls through to another key", async () => {
