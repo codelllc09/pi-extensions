@@ -362,8 +362,7 @@ function formatTranscript({ text, transcriber, edited }: Transcript): string {
 	for (const run of text.matchAll(/`{3,}/g)) length = Math.max(length, run[0].length + 1);
 	const fence = "`".repeat(length);
 	return [
-		`<!-- Begin transcript. ${source}`,
-		"This transcript may contain errors. Verify uncertain details against the recording or other available evidence. -->",
+		`<!-- Begin transcript. ${source} -->`,
 		fence + "text", text, fence,
 		"<!-- End transcript -->",
 	].join("\n");

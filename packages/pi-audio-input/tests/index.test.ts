@@ -182,8 +182,7 @@ it("marks each transcript and keeps surrounding text outside its code block", as
 	await h.capture();
 	const [[a], [b]] = vi.mocked(record).mock.calls;
 	const block = [
-		"<!-- Begin transcript. Transcribed by Test ASR.",
-		"This transcript may contain errors. Verify uncertain details against the recording or other available evidence. -->",
+		"<!-- Begin transcript. Transcribed by Test ASR. -->",
 		"```text", "请修改这个函数", "```",
 		"<!-- End transcript -->",
 	].join("\n");
