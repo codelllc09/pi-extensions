@@ -116,6 +116,12 @@ function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dot
 		render: (width = 80) => widget?.render(width),
 		click: (x: number, y = 0) => widget?.handleMouse?.({ type: "click", button: "left", x, y } as TuiMouseEvent),
 		input: (text: string, source = "interactive") => hooks.input({ text, source }),
+		// Pi clears the submitted draft before running extension input handlers.
+		enter: () => {
+			const text = draft;
+			ui.setEditorText("");
+			return hooks.input({ text, source: "interactive" });
+		},
 	};
 }
 
@@ -502,6 +508,9 @@ it("keeps embedded Markdown fences inside a user-supplied transcript", async () 
 	expect(h.input("[audio1]").text).toContain("Transcribed by Test ASR.");
 	h.ui.editor.mockResolvedValue("");
 	await h.manage("[audio1]", "Edit transcript");
+	expect(await h.enter()).toEqual({ action: "handled" });
+	expect(h.ui.getEditorText()).toBe("[audio1]");
+	await h.manage("[audio1]", "Use path only");
 	expect(h.input("[audio1]").text).toBe(`[audio: ${vi.mocked(record).mock.calls[0][0]}]`);
 	await h.close();
 });
@@ -539,27 +548,127 @@ it("adds a playable reference, edits its transcript, and retains the submitted f
 	expect(h.ui.notify).not.toHaveBeenCalled();
 });
 
-it("restores pending or failed submissions, does not enqueue twice and supports retry", async () => {
+it("sends once after the referenced ASR finishes, leaving the next draft alone", async () => {
+	const h = host("auto", "dots", { provider: "minimax-cn" });
+	await h.start();
+	const first = deferred<string>();
+	const later = deferred<string>();
+	vi.mocked(transcribe).mockReturnValueOnce(first.promise).mockReturnValueOnce(later.promise);
+	h.ui.setEditorText("before ");
+	await h.capture();
+	await h.capture();
+	h.ui.setEditorText("before [audio1] after");
+	const sent = vi.fn();
+	const submission = Promise.resolve(h.enter()).then(sent);
+	await tick();
+	expect(sent).not.toHaveBeenCalled();
+	expect(h.ui.getEditorText()).toBe("");
+	expect(h.render()?.join("")).toContain("Transcribing…");
+	h.ui.setEditorText("next draft");
+	first.resolve("first transcript");
+	await submission;
+	expect(sent).toHaveBeenCalledOnce();
+	const result = sent.mock.calls[0][0];
+	expect(result.action).toBe("transform");
+	expect(result.text).toMatch(/^before \[audio: /);
+	expect(result.text).toContain("\n```text\nfirst transcript\n```\n<!-- End transcript -->\n after");
+	expect(h.ui.getEditorText()).toBe("next draft");
+	expect(h.render()).toEqual([]);
+	later.resolve("unrelated");
+	await h.close();
+});
+
+it("waits for all clips including live denoising and expands duplicate references in draft order", async () => {
+	const h = host();
+	await h.start();
+	const { tail } = simulateLiveRecording();
+	const second = deferred<string>();
+	vi.mocked(transcribe).mockResolvedValueOnce("one").mockReturnValueOnce(second.promise);
+	await h.capture();
+	await h.capture();
+	h.ui.setEditorText("[audio2] [audio1] [audio2]");
+	const sent = vi.fn();
+	const submission = Promise.resolve(h.enter()).then(sent);
+	tail.resolve({ path: "enhanced.wav", readyAt: performance.now() });
+	await tick();
+	expect(sent).not.toHaveBeenCalled();
+	expect(transcribe).toHaveBeenCalledTimes(2);
+	expect(h.ui.getEditorText()).toBe("");
+	second.resolve("two");
+	await submission;
+	expect(sent.mock.calls[0][0].text.match(/\b(one|two)\b/g)).toEqual(["two", "one", "two"]);
+	expect(h.render()).toEqual([]);
+	await h.close();
+});
+
+it("never uploads or sends a manual clip implicitly", async () => {
+	const h = host("manual", "dots", { provider: "azure" });
+	await h.start();
+	await h.capture();
+	expect(await h.enter()).toEqual({ action: "handled" });
+	expect(h.ui.getEditorText()).toBe("[audio1]");
+	expect(transcribe).not.toHaveBeenCalled();
+	await h.manage("[audio1]", "Transcribe");
+	expect((await h.enter()).text).toContain("请修改这个函数");
+	await h.close();
+});
+
+it("keeps an empty ASR result out of the prompt and restores the unsent draft", async () => {
 	const h = host();
 	await h.start();
 	const pending = deferred<string>();
 	vi.mocked(transcribe).mockReturnValueOnce(pending.promise);
 	await h.capture();
-	h.ui.setEditorText("");
-	expect(h.input("before [audio1]")).toEqual({ action: "handled" });
-	expect(h.ui.getEditorText()).toBe("before [audio1]");
+	const submission = h.enter();
+	pending.resolve(" \t\n");
+	expect(await submission).toEqual({ action: "handled" });
+	expect(h.ui.getEditorText()).toBe("[audio1]");
+	expect(h.render()?.join("")).toContain("Transcription failed");
+	await h.close();
+});
+
+it("drops a pending send on session switch without touching the next editor", async () => {
+	const h = host();
+	await h.start();
+	const pending = deferred<string>();
+	vi.mocked(transcribe).mockReturnValueOnce(pending.promise);
+	await h.capture();
+	const submission = h.enter();
+	const switched = h.start();
+	h.ui.setEditorText("new session");
+	pending.resolve("late result");
+	await switched;
+	expect(await submission).toEqual({ action: "handled" });
+	expect(h.ui.getEditorText()).toBe("new session");
+	expect(h.render()).toEqual([]);
+	expect(h.ui.notify).not.toHaveBeenCalled();
+	await h.close();
+});
+
+it("keeps new typing intact after failure and permits retry from editor history", async () => {
+	const h = host();
+	await h.start();
+	const pending = deferred<string>();
+	vi.mocked(transcribe).mockReturnValueOnce(pending.promise);
+	await h.capture();
+	h.ui.setEditorText("before [audio1]");
+	const submission = h.enter();
+	expect(h.ui.getEditorText()).toBe("");
+	h.ui.setEditorText("typed since submit");
 	expect(transcribe).toHaveBeenCalledTimes(1);
 	pending.reject(new Error("missing backend"));
-	await tick();
+	expect(await submission).toEqual({ action: "handled" });
+	expect(h.ui.getEditorText()).toBe("typed since submit");
+	expect(h.render()).toEqual([]);
 	// A failed backend must not start a fallback or upload the clip automatically.
 	expect(transcribe).toHaveBeenCalledTimes(1);
-	h.ui.setEditorText("typed since submit");
-	expect(h.input("before [audio1]")).toEqual({ action: "handled" });
-	expect(h.ui.getEditorText()).toBe("before [audio1]\ntyped since submit");
+	h.ui.setEditorText("before [audio1]");
+	expect(await h.enter()).toEqual({ action: "handled" });
+	expect(h.ui.getEditorText()).toBe("before [audio1]");
 	await h.manage("[audio1]", "Retry");
 	expect(transcribe).toHaveBeenCalledTimes(2);
 	expect(vi.mocked(transcribe).mock.calls.map(([command]) => command)).toEqual([["local-asr"], ["local-asr"]]);
-	expect(h.input(h.ui.getEditorText()).text).toContain("请修改这个函数\n```\n<!-- End transcript -->\ntyped since submit");
+	expect((await h.enter()).text).toContain("请修改这个函数\n```\n<!-- End transcript -->");
 	await h.close();
 });
 

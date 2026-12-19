@@ -30,7 +30,8 @@ With automatic transcription, DPDFNet-8 processes the microphone locally while y
 - Click **▶** above the editor to play or stop. **Alt+A** opens the attachment menu for playback, transcription, editing, removal or adding files.
 - After transcription, select the clip under **Alt+A** for total wait time, remaining denoising time and ASR time (including any upload). Timings stay out of the prompt.
 - **Alt+A** without a label prompts for a file. You can also submit `/audio <path>` from an empty editor.
-- **Enter** expands each label into the local path and available transcript. If transcription is pending or failed, Pi restores the draft. Retry, edit or choose **Use path only** via Alt+A.
+- **Enter** clears the editor immediately. While **Transcribing…** is visible above it you can type the next message. Pi sends the original message with paths and transcripts once all its clips are ready.
+- A missing or failed transcript blocks sending. Recover the draft from editor history if you have started typing again. Use **Alt+A** to transcribe, retry, edit or explicitly choose **Use path only**. In `manual` mode, start transcription before submitting.
 
 Each transcript goes to the agent in a separate `text` code block. HTML comments mark its boundaries and identify the recognizer, user edits or manual entry. The path and your typed message stay outside the block.
 

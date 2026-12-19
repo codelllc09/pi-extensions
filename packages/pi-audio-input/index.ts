@@ -25,7 +25,8 @@ interface Clip {
 	sent: boolean;
 	seconds?: number;
 	transcript?: Transcript;
-	job?: AbortController;
+	job?: { controller: AbortController; done: Promise<void> };
+	pathOnly?: boolean;
 	timing?: string;
 	failed?: boolean;
 }
@@ -81,6 +82,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 	let waveStyle = config.waveform;
 	let player: { clip: Clip; controller: AbortController } | undefined;
 	let work = Promise.resolve();
+	let waiting = 0;
 	let refresh = () => {};
 	let closed = false;
 
@@ -108,6 +110,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 				});
 				strip = recording ? renderRecording(theme, width, waveStyle, config.shortcut, waveform) : undefined;
 				if (strip) lines.push(...strip.lines);
+				if (waiting) lines.push(truncateToWidth(theme.fg("accent", "  Transcribing…"), width));
 				return lines;
 			},
 			handleMouse(event) {
@@ -139,7 +142,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 
 	function pendingLabel(clip: Clip) {
 		const file = basename(clip.path);
-		if (config.mode !== "manual") return file;
+		if (clip.pathOnly || config.mode !== "manual") return file;
 		const action = config.manageShortcut + " → Transcribe";
 		const destination = Array.isArray(config.backend) ? "" : " · Upload to " + config.transcriber;
 		return action + destination + (clip.recorded ? "" : " · " + file);
@@ -168,18 +171,40 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		}
 	}
 
-	function submit(event: InputEvent): InputEventResult | undefined {
+	function submit(event: InputEvent) {
 		if (event.source !== "interactive" || !clips.size) return;
 		const used = references(event.text);
 		if (!used.length) return;
-		const blocked = used.find((clip) => clip.job || clip.failed || !isFile(clip.path));
+		const jobs = used.flatMap(clip => clip.job ? [clip.job] : []);
+		if (!jobs.length) return expand(event, used);
+		// Pi already cleared the editor. Keep this input hook pending, not the next draft.
+		waiting++;
+		refresh();
+		return Promise.allSettled(jobs.map(job => job.done)).then(() => {
+			waiting--;
+			refresh();
+			if (closed) return { action: "handled" } as const;
+			if (jobs.some(job => job.controller.signal.aborted)) {
+				return unsent(event, "Transcription cancelled.");
+			}
+			return expand(event, used);
+		});
+	}
+
+	function unsent(event: InputEvent, reason: string): InputEventResult {
+		// An occupied editor belongs to the next message. Pi retains the original in history.
+		const occupied = !!ui.getEditorText();
+		if (!occupied) ui.setEditorText(event.text);
+		const hint = occupied ? "Recall the message from editor history." : `Use ${config.manageShortcut} to manage audio.`;
+		ui.notify(`${reason} Message not sent. ${hint}`, "warning");
+		return { action: "handled" };
+	}
+
+	function expand(event: InputEvent, used: Clip[]): InputEventResult {
+		const blocked = used.find(clip => !isFile(clip.path) || clip.job || clip.failed || (!clip.transcript && !clip.pathOnly));
 		if (blocked) {
-			// Pi clears the editor before this hook. Preserve text typed in the meantime.
-			const draft = ui.getEditorText();
-			if (draft !== event.text) ui.setEditorText(draft ? `${event.text}\n${draft}` : event.text);
-			const reason = blocked.job ? "Still transcribing" : blocked.failed ? "Transcription failed" : "File missing";
-			ui.notify(`${blocked.label} ${reason}. Use ${config.manageShortcut} to manage audio.`, "warning");
-			return { action: "handled" };
+			const reason = !isFile(blocked.path) ? "File missing" : blocked.failed ? "Transcription failed" : "Transcript required";
+			return unsent(event, `${blocked.label} ${reason}.`);
 		}
 		const text = event.text.replace(/\[audio[1-9]\d*\]/g, (label, offset: number) => {
 			const clip = clips.get(label);
@@ -254,7 +279,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		const draft = ui.getEditorText();
 		let label: string;
 		do label = `[audio${next++}]`; while (draft.includes(label));
-		const clip: Clip = { label, path, recorded: seconds !== undefined, seconds, sent: false };
+		const clip: Clip = { label, path, recorded: seconds !== undefined, seconds, sent: false, pathOnly: config.mode === "off" };
 		clips.set(label, clip);
 		ui.pasteToEditor(label);
 		if (config.mode === "auto") {
@@ -276,10 +301,9 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		let cleanup: Promise<void> | undefined;
 		const cancel = () => { cleanup ??= live?.dispose().catch(report); };
 		if (live) job.signal.addEventListener("abort", cancel, { once: true });
-		clip.job = job;
+		clip.pathOnly = false;
 		clip.failed = false;
 		clip.timing = undefined;
-		refresh();
 		work = work.then(async () => {
 			let converted: string | undefined;
 			try {
@@ -312,11 +336,10 @@ function openSession(ctx: ExtensionContext, config: Config) {
 				}
 				const text = await transcribe(backend, input, job.signal, denoiser, timing);
 				if (!job.signal.aborted) {
+					const clean = text.split(/\r?\n/).map(replaceControlCharacters).join("\n").trim();
+					if (!clean) throw new Error("Transcription returned no text.");
 					clip.timing = formatTimings(performance.now() - start, timing, !!live);
-					clip.transcript = {
-						text: text.split(/\r?\n/).map(replaceControlCharacters).join("\n"),
-						transcriber: target.transcriber,
-					};
+					clip.transcript = { text: clean, transcriber: target.transcriber };
 				}
 			} catch (error) {
 				if (!job.signal.aborted) {
@@ -330,10 +353,12 @@ function openSession(ctx: ExtensionContext, config: Config) {
 				job.signal.removeEventListener("abort", cancel);
 				if (live) await (cleanup ?? live.dispose().catch(report));
 				if (converted) discard(converted);
-				if (clip.job === job) clip.job = undefined;
+				if (clip.job?.controller === job) clip.job = undefined;
 				refresh();
 			}
 		});
+		clip.job = { controller: job, done: work };
+		refresh();
 	}
 
 	async function manage() {
@@ -347,7 +372,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		const actions = [player?.clip === clip ? "Stop" : "Play"];
 		if (config.mode !== "off") {
 			if (!clip.job) actions.push(clip.failed ? "Retry" : "Transcribe", "Edit transcript");
-			if (clip.job || clip.failed || clip.transcript) actions.push("Use path only");
+			if (!clip.pathOnly) actions.push("Use path only");
 		}
 		const target = config;
 		const online = !Array.isArray(target.backend) && target.mode !== "off";
@@ -369,13 +394,15 @@ function openSession(ctx: ExtensionContext, config: Config) {
 				if (closed || text === undefined) return;
 				if (text !== previous?.text) {
 					clip.transcript = text ? { text, transcriber: previous?.transcriber, edited: true } : undefined;
+					clip.pathOnly = false;
 				}
 				clip.failed = false;
 				break;
 			}
 			case "Use path only":
-				clip.job?.abort();
+				clip.job?.controller.abort();
 				clip.job = undefined;
+				clip.pathOnly = true;
 				clip.timing = undefined;
 				clip.transcript = undefined;
 				clip.failed = false;
@@ -383,7 +410,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 			case "Remove":
 				ui.setEditorText(ui.getEditorText().replaceAll(clip.label, ""));
 				if (player?.clip === clip) player.controller.abort();
-				clip.job?.abort();
+				clip.job?.controller.abort();
 				clips.delete(clip.label);
 				if (clip.recorded && !clip.sent) discard(clip.path);
 		}
@@ -431,7 +458,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		ui.setWidget(WIDGET, undefined);
 		recording?.cancel();
 		player?.controller.abort();
-		for (const clip of clips.values()) clip.job?.abort();
+		for (const clip of clips.values()) clip.job?.controller.abort();
 		await Promise.allSettled([recording?.done, work]);
 		for (const clip of clips.values()) if (clip.recorded && !clip.sent) discard(clip.path);
 		if (directory) {
