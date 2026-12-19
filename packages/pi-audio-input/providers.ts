@@ -23,7 +23,15 @@ export interface Service extends Options, Limits {
 	provider: Provider;
 	model?: string;
 	id?: string;
+	maxConcurrentChunks?: number;
 	lookup?: (provider: string, baseUrl?: string) => Promise<string | undefined>;
+}
+
+export function chunkConcurrency(value: unknown = 3) {
+	if (value !== 1 && value !== 2 && value !== 3) {
+		throw new Error("Set maxConcurrentChunks in audio-input.jsonc to 1, 2 or 3.");
+	}
+	return value;
 }
 
 export const credentials: Partial<Record<Provider, Partial<Record<keyof Options, string>>>> = {

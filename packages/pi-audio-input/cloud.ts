@@ -1,5 +1,5 @@
 /** Loaded only for an explicit online request. No retries or provider fallback. */
-import type { Service } from "./providers.ts";
+import { chunkConcurrency, type Service } from "./providers.ts";
 import { profile, type Limits } from "./catalog.ts";
 import { uploadChunks } from "./wav.ts";
 import { CloudError } from "./cloud-http.ts";
@@ -18,12 +18,29 @@ export async function recognize(service: Service, file: string, signal: AbortSig
 		maxAudioSeconds: Math.min(service.maxAudioSeconds ?? Infinity, defaults.maxAudioSeconds ?? Infinity),
 		maxAudioBytes: Math.min(service.maxAudioBytes ?? Infinity, defaults.maxAudioBytes ?? Infinity),
 	});
-	for await (const wav of chunks) {
-		signal.throwIfAborted();
-		const text = await recognizePart(service, wav, signal, timeout);
-		if (text) parts.push(text);
+	const failure = new AbortController();
+	const stop = AbortSignal.any([signal, failure.signal]);
+	let next = 0;
+
+	// The async generator serves next() calls in order. Claim an index before awaiting a slice.
+	async function worker() {
+		try {
+			while (!stop.aborted) {
+				const index = next++;
+				const { value, done } = await chunks.next();
+				if (done || stop.aborted) return;
+				parts[index] = await recognizePart(service, value, stop, timeout);
+			}
+		} catch (error) {
+			failure.abort(error);
+		}
 	}
-	return parts.join("\n");
+
+	// Drain cancelled requests before releasing the transcription slot or deleting the WAV.
+	await Promise.all(Array.from({ length: chunkConcurrency(service.maxConcurrentChunks) }, worker));
+	await chunks.return(undefined);
+	stop.throwIfAborted();
+	return parts.filter(Boolean).join("\n");
 }
 
 async function recognizePart(service: Service, wav: Blob, signal: AbortSignal, timeout: number) {

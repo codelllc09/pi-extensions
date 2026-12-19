@@ -69,7 +69,11 @@ Use **Alt+A → [audio1] → Transcribe** to upload. Remove `provider` and `mode
 - Azure Speech, Google Cloud Speech, pay-as-you-go `qwen`, Doubao, iFlytek, Tencent, Baidu and StepFun use separate credentials. See the template for additional fields.
 - For an OpenAI-compatible service, set `api` to `openai-transcriptions`, specify an HTTPS `baseUrl` and list `models`. Sharing requires a matching Pi provider ID and URL origin. Otherwise supply `apiKey`.
 
-Recording and local processing have no time limit. Online requests split automatically at the model's duration or WAV size limit. Use `maxAudioSeconds` and `maxAudioBytes` on a provider or model to declare limits. The first listed model is used unless `model` selects another ID. Results stay in order. Failure stops the upload and discards partial text. **Retry** starts from the beginning.
+Recording and local processing have no time limit. Online requests split automatically at the model's duration or WAV size limit. Use `maxAudioSeconds` and `maxAudioBytes` on a provider or model to declare limits. The first listed model is used unless `model` selects another ID.
+
+Up to three chunks of one recording upload concurrently. Results follow audio order. Set `maxConcurrentChunks` at the top level of `audio-input.jsonc` to 1, 2 or 3 (default 3). Use 1 for serial requests. Separate clips and local recognition stay serial.
+
+On failure the plugin cancels outstanding requests and discards partial text. **Retry** starts from the beginning. After HTTP 429, that provider uses one request at a time for the rest of the session. The plugin never retries automatically.
 
 ## Privacy
 

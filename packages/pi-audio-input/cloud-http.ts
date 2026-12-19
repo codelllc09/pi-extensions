@@ -1,5 +1,6 @@
 /** Only explicitly safe errors reach the UI. Never show URLs, headers or response bodies. */
 export class CloudError extends Error {}
+export class RateLimitError extends CloudError {}
 
 // Pi-style literals and interpolation, without command execution or recursive expansion.
 export function required(name: string, template?: string): string {
@@ -24,6 +25,7 @@ export async function post(url: string, headers: Record<string, string>, body: s
 	const response = await fetch(url, { method: "POST", headers, body, signal, redirect: "error" });
 	if (!response.ok) {
 		await response.body?.cancel();
+		if (response.status === 429) throw new RateLimitError("Transcription rate limited (HTTP 429).");
 		throw new CloudError(`Transcription failed (HTTP ${response.status}).`);
 	}
 	// Bound the decoded response too, even when the server uses chunked transfer.

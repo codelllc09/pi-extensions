@@ -6,6 +6,7 @@ import { type Component, type TuiMouseEvent, rgbColor, visibleWidth } from "@ear
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import audioInput from "../index.ts";
 import { type Config, getConfig } from "../config.ts";
+import { RateLimitError } from "../cloud-http.ts";
 import { convertAudio, play, record, transcribe, type LiveAudio } from "../runtime.ts";
 import { WAVE_STYLES } from "../waveform.ts";
 
@@ -367,6 +368,33 @@ it("cancels the live tail when the user requests only the original path", async 
 	expect(transcribe).not.toHaveBeenCalled();
 	expect(h.ui.notify).not.toHaveBeenCalled();
 	expect(h.input("[audio1]").text).toMatch(/^\[audio: .*wav\]$/);
+	await h.close();
+});
+
+it("serializes queued clips and retries after a 429 only for that provider and session", async () => {
+	vi.stubEnv("DEEPSEEK_API_KEY", "example");
+	const initial = { provider: "minimax-cn" as const, maxConcurrentChunks: 3 };
+	const h = host("auto", "dots", initial);
+	await h.start();
+	const first = deferred<string>();
+	vi.mocked(transcribe).mockReturnValueOnce(first.promise);
+	await h.capture();
+	await h.capture();
+	expect(transcribe).toHaveBeenCalledOnce();
+	first.reject(new RateLimitError("HTTP 429"));
+	await tick();
+	expect(h.ui.notify).toHaveBeenCalledWith(expect.stringContaining("429"), "warning");
+	expect(vi.mocked(transcribe).mock.calls[1][0]).toMatchObject({ maxConcurrentChunks: 1 });
+	await h.manage("[audio1]", "Retry");
+	expect(vi.mocked(transcribe).mock.calls[2][0]).toMatchObject({ maxConcurrentChunks: 1 });
+	vi.mocked(getConfig).mockReturnValueOnce({ ...getConfig(), backend: { provider: "deepseek", maxConcurrentChunks: 3 } });
+	await h.asr("deepseek");
+	await h.capture();
+	expect(vi.mocked(transcribe).mock.calls[3][0]).toMatchObject({ provider: "deepseek", maxConcurrentChunks: 3 });
+	await h.start();
+	await h.capture();
+	expect(vi.mocked(transcribe).mock.calls[4][0]).toMatchObject({ provider: "minimax-cn", maxConcurrentChunks: 3 });
+	expect(initial.maxConcurrentChunks).toBe(3);
 	await h.close();
 });
 

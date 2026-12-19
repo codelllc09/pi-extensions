@@ -446,8 +446,71 @@ describe("online transcription", () => {
 		})).toEqual([30, 30, 5]);
 	});
 
-	it("stops on a failed or cancelled chunk without returning a partial transcript", async () => {
-		const service = { provider: "deepseek" as const, apiKey: "example", maxAudioSeconds: 1 };
+	// Hold responses so completion order and peak concurrency are independent of machine speed.
+	function pendingChunks() {
+		const replies: ((response: Response) => void)[] = [];
+		const signals: AbortSignal[] = [];
+		const audio = wav(16000, 16000 * 5);
+		for (let i = 0; i < 5; i++) audio.writeInt16LE(i + 1, 44 + 32000 * i);
+		writeFileSync(file, audio);
+		request.mockImplementation((_, init) => new Promise<Response>((resolve, reject) => {
+			const signal = init!.signal!;
+			signals.push(signal);
+			replies.push(resolve);
+			signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+		}));
+		const service = { provider: "minimax-cn" as const, apiKey: "example", model: "asr-1.0", maxAudioSeconds: 1 };
+		return { service, replies, signals };
+	}
+
+	it("defaults to three active chunks, refills a free slot and joins by audio order", async () => {
+		const { service, replies } = pendingChunks();
+		const result = transcribe(service, file, controller.signal);
+		try {
+			await vi.waitFor(() => expect(replies).toHaveLength(3));
+			replies[1](Response.json({ text: "two" }));
+			await vi.waitFor(() => expect(replies).toHaveLength(4));
+			replies[3](Response.json({ text: "four" }));
+			await vi.waitFor(() => expect(replies).toHaveLength(5));
+			replies[4](Response.json({ text: "five" }));
+			replies[2](Response.json({ text: " " }));
+			replies[0](Response.json({ text: "one" }));
+			await expect(result).resolves.toBe("one\ntwo\nfour\nfive");
+			const samples = await Promise.all(request.mock.calls.map(async ([, init]) => {
+				const part = (init!.body as FormData).get("file") as File;
+				return Buffer.from(await part.arrayBuffer()).readInt16LE(44);
+			}));
+			expect(samples).toEqual([1, 2, 3, 4, 5]);
+		} finally {
+			controller.abort();
+			await result.catch(() => {});
+		}
+	});
+
+	it.each([1, 2])("honors a cap of %i and stops every active request on cancellation", async maxConcurrentChunks => {
+		const { service, replies, signals } = pendingChunks();
+		const result = transcribe({ ...service, maxConcurrentChunks }, file, controller.signal);
+		await vi.waitFor(() => expect(replies).toHaveLength(maxConcurrentChunks));
+		controller.abort();
+		await expect(result).rejects.toMatchObject({ name: "AbortError" });
+		expect(signals.every(s => s.aborted)).toBe(true);
+		expect(request).toHaveBeenCalledTimes(maxConcurrentChunks);
+	});
+
+	it("aborts siblings on HTTP 429 and drops pending chunks without a retry", async () => {
+		const { service, replies, signals } = pendingChunks();
+		const result = transcribe(service, file, controller.signal);
+		await vi.waitFor(() => expect(replies).toHaveLength(3));
+		replies[1](new Response("private", { status: 429 }));
+		await expect(result).rejects.toThrow(/429/);
+		expect(signals[0].aborted).toBe(true);
+		expect(signals[2].aborted).toBe(true);
+		expect(request).toHaveBeenCalledTimes(3);
+		expect(controller.signal.aborted).toBe(false);
+	});
+
+	it("stops on a failed or cancelled serial chunk without returning a partial transcript", async () => {
+		const service = { provider: "deepseek" as const, apiKey: "example", maxAudioSeconds: 1, maxConcurrentChunks: 1 };
 		writeFileSync(file, wav(16000, 48000));
 		request.mockResolvedValueOnce(Response.json({ text: "partial" }))
 			.mockResolvedValueOnce(new Response("fail", { status: 429 }));

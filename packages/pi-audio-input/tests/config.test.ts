@@ -92,6 +92,18 @@ describe("audio settings", () => {
 		for (const provider of Object.keys(catalog)) expect(getConfig({}, { provider }).mode).toBe("auto");
 		expect(getConfig({ PI_AUDIO_INPUT_MODE: "manual" }, { provider: "minimax-cn" }).mode).toBe("manual");
 	});
+	it("applies the online chunk cap across model switches and rejects unsafe settings", () => {
+		const offline = getConfig({});
+		for (const limit of [1, 2, 3]) {
+			configure(JSON.stringify({ maxConcurrentChunks: limit }));
+			expect(getConfig({})).toEqual(offline);
+			expect(getConfig({}, { provider: "minimax-cn" }).backend).toMatchObject({ maxConcurrentChunks: limit });
+		}
+		for (const value of [0, 4, -1, 1.5, null, true, "2"]) {
+			configure(JSON.stringify({ maxConcurrentChunks: value }));
+			expect(() => getConfig({})).toThrow(/maxConcurrentChunks/);
+		}
+	});
 	it("honors explicit mode and waveform overrides without mutating a running session", () => {
 		configure('{ /* settings */ "provider":"azure", "mode":"auto", "waveform":"mini", }');
 		const original = getConfig({});

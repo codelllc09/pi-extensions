@@ -7,7 +7,7 @@ import {
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { defaultLocal, localModels, type LocalModel } from "./local.ts";
-import { checkDefinitions, modelId, selectService, type Definition, type Service } from "./providers.ts";
+import { checkDefinitions, chunkConcurrency, modelId, selectService, type Definition, type Service } from "./providers.ts";
 
 export interface Selection {
 	provider?: string;
@@ -16,6 +16,7 @@ export interface Selection {
 
 export interface Settings extends Selection {
 	providers?: Record<string, Definition>;
+	maxConcurrentChunks?: number;
 	mode?: string;
 	waveform?: string;
 	denoise?: string;
@@ -138,6 +139,7 @@ function parse(raw: string): Settings {
 	if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error("Invalid audio-input.jsonc.");
 	for (const [key, value] of Object.entries(settings)) {
 		if (key === "providers") checkDefinitions(value);
+		else if (key === "maxConcurrentChunks") chunkConcurrency(value);
 		else if (!["provider", "model", "mode", "waveform", "denoise"].includes(key) ||
 			typeof value !== "string" || !value.trim()) throw new Error("Invalid setting in audio-input.jsonc.");
 	}

@@ -84,6 +84,7 @@
   // Online defaults to manual (Alt+A → Transcribe). Auto uploads before Enter.
   // PI_AUDIO_INPUT_MODE, PI_AUDIO_INPUT_DENOISE and PI_AUDIO_INPUT_WAVEFORM override these settings.
   // "mode": "manual",      // manual, auto, off
+  // "maxConcurrentChunks": 3, // Online chunks per recording. Use 1, 2 or 3.
   // "denoise": "auto",     // Microphone only. auto uses DPDFNet-8 if installed, on requires it, off skips it.
   // "waveform": "dots",    // dots, dense, lines, bold, bars, mini
 }

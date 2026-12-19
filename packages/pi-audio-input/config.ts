@@ -23,6 +23,7 @@ export interface Config {
 export function getConfig(env: NodeJS.ProcessEnv = process.env, selection?: Selection): Config {
 	const settings = readSettings();
 	const { label, service, localModel } = resolveSelection(selection ?? settings, settings.providers);
+	if (service) service.maxConcurrentChunks = settings.maxConcurrentChunks;
 	const custom = selection ? undefined : env.PI_AUDIO_INPUT_COMMAND?.trim();
 	if (custom && settings.provider) throw new Error("Choose either a provider or PI_AUDIO_INPUT_COMMAND.");
 	const mode = env.PI_AUDIO_INPUT_MODE || settings.mode || (service ? "manual" : "auto");

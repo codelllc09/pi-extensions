@@ -69,7 +69,11 @@ bash packages/pi-audio-input/backend/setup.sh --whisper-small
 - Azure Speech、Google Cloud Speech、按量付费的 `qwen`、豆包、讯飞、腾讯、百度和阶跃星辰使用独立凭据。附加字段见模板。
 - 接入兼容服务时，将 `api` 设为 `openai-transcriptions`，填写 HTTPS `baseUrl` 和 `models`。复用 Pi 凭据需提供商 ID 相同且地址同源，否则需指定 `apiKey`。
 
-录音和本地处理不限时。在线转写按模型时长或 WAV 大小上限自动分片，可在提供商或模型上声明 `maxAudioSeconds` 和 `maxAudioBytes`。默认用列表首个模型，可用 `model` 指定其他 ID。结果按序合并，任一片失败即停止上传、丢弃部分结果。**Retry** 从头重试。
+录音和本地处理不限时。在线转写按模型时长或 WAV 大小上限自动分片，可在提供商或模型上声明 `maxAudioSeconds` 和 `maxAudioBytes`。默认用列表首个模型，可用 `model` 指定其他 ID。
+
+同一条录音最多并发上传 3 片，结果按录音顺序合并。`audio-input.jsonc` 顶层的 `maxConcurrentChunks` 可填 1、2 或 3，默认 3，填 1 即串行。不同录音之间及本地转写仍然串行。
+
+任一片失败即取消其余请求并丢弃部分结果，不自动重传。**Retry** 从头重试。收到 HTTP 429 后，当前会话对该提供商改用串行请求。
 
 ## 隐私
 

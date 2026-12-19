@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionContext, InputEvent, InputEventResult } fro
 import { matchesKey, replaceControlCharacters, truncateToWidth } from "@earendil-works/pi-tui";
 import { type Config, getConfig } from "./config.ts";
 import { chooseAsr } from "./asr.ts";
+import { RateLimitError } from "./cloud-http.ts";
 import { installHint } from "./local.ts";
 import { credentialStatus, lookupPiKey, piKeyStatus } from "./pi-key.ts";
 import { saveSelection } from "./settings.ts";
@@ -72,6 +73,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 	const { ui, cwd, modelRegistry } = ctx;
 	const lookup = (id: string, baseUrl?: string) => lookupPiKey(modelRegistry, id, baseUrl);
 	const clips = new Map<string, Clip>();
+	const rateLimited = new Set<string>();
 	let next = 1;
 	let directory: string | undefined;
 	let recording: ReturnType<typeof record> | undefined;
@@ -304,6 +306,10 @@ function openSession(ctx: ExtensionContext, config: Config) {
 					input = path;
 				}
 				const denoiser = clip.recorded && !live ? target.denoiser : undefined;
+				// Check at dispatch so clips already queued obey a previous HTTP 429.
+				if (!Array.isArray(backend) && rateLimited.has(backend.id ?? backend.provider)) {
+					backend.maxConcurrentChunks = 1;
+				}
 				const text = await transcribe(backend, input, job.signal, denoiser, timing);
 				if (!job.signal.aborted) {
 					clip.timing = formatTimings(performance.now() - start, timing, !!live);
@@ -315,7 +321,10 @@ function openSession(ctx: ExtensionContext, config: Config) {
 			} catch (error) {
 				if (!job.signal.aborted) {
 					clip.failed = true;
-					report(error);
+					if (!Array.isArray(backend) && error instanceof RateLimitError) {
+						rateLimited.add(backend.id ?? backend.provider);
+						ui.notify(error.message + " Using one request at a time for this provider this session.", "warning");
+					} else report(error);
 				}
 			} finally {
 				job.signal.removeEventListener("abort", cancel);
