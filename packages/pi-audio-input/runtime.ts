@@ -2,24 +2,71 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
 import type { Service } from "./providers.ts";
-import { durationSeconds, watchWaveform, type Waveform } from "./wav.ts";
+import { durationSeconds, recordingPcm, watchWaveform, type Waveform } from "./wav.ts";
 
 export { durationSeconds };
 
 const MAX_TEXT = 128 * 1024;
 const REQUEST_TIMEOUT_MS = 120_000;
 
-export function record(file: string, onFrame?: (frame: Waveform) => void) {
+export interface LiveAudio {
+	ready: Promise<{ path: string; readyAt: number }>;
+	dispose: () => Promise<void>;
+}
+
+export interface Timings {
+	denoiseMs?: number;
+	asrMs?: number;
+}
+
+export function record(file: string, onFrame?: (frame: Waveform) => void, denoiser?: readonly string[]) {
 	const controller = new AbortController();
 	const job = run("pw-record", [
 		"pw-record", "--rate=16000", "--channels=1", "--format=s16", "--container=wav", resolve(file),
 	], controller.signal);
 	const stopPreview = onFrame && watchWaveform(file, onFrame);
+	const stopped = job.done.finally(stopPreview).then(() => { durationSeconds(file); });
+	// Only one live worker per Pi process. Other sessions still get batch denoising at stop.
+	const live = denoiser && !queue.live ? streamDenoise(file, denoiser, stopped, controller) : undefined;
+	const done: Promise<LiveAudio | void> = stopped.then(() => live, async error => {
+		await live?.dispose();
+		throw error;
+	});
 	return {
 		stop: job.stop,
 		cancel: () => controller.abort(),
-		done: job.done.finally(stopPreview).then(() => { durationSeconds(file); }),
+		done,
+	};
+}
+
+function streamDenoise(file: string, command: readonly string[], stopped: Promise<void>, controller: AbortController): LiveAudio {
+	queue.live = true;
+	let scratch: string | undefined;
+	async function enhance() {
+		try {
+			scratch = mkdtempSync(join(dirname(file), "denoise-"));
+			const path = join(scratch, "speech.wav");
+			await run("Denoising", [...command, "--stream", path], controller.signal,
+				signal => recordingPcm(file, stopped, signal)).done;
+			await stopped;
+			if (durationSeconds(path) !== durationSeconds(file)) throw new Error("Incomplete denoised audio.");
+			return { path, readyAt: performance.now() };
+		} finally {
+			queue.live = false;
+		}
+	}
+	const ready = enhance();
+	// A worker may fail before the user stops. Keep the original and report the failure at attachment.
+	ready.catch(() => {});
+	return {
+		ready,
+		async dispose() {
+			controller.abort();
+			await ready.catch(() => {});
+			if (scratch) rmSync(scratch, { recursive: true, force: true });
+		},
 	};
 }
 
@@ -46,6 +93,7 @@ export async function convertAudio(input: string, output: string, signal: AbortS
 
 export async function transcribe(
 	backend: readonly string[] | Service, file: string, signal: AbortSignal, denoiser?: readonly string[],
+	timings?: Timings,
 ): Promise<string> {
 	if (!("provider" in backend) && !backend[0]) throw new Error("Missing transcription command.");
 	await acquire(signal);
@@ -54,6 +102,7 @@ export async function transcribe(
 		signal.throwIfAborted();
 		let input = resolve(file);
 		if (denoiser) {
+			const start = performance.now();
 			// Wait for the worker to exit before loading ASR. Playback always uses the original.
 			scratch = mkdtempSync(join(dirname(input), "denoise-"));
 			const enhanced = join(scratch, "speech.wav");
@@ -62,7 +111,9 @@ export async function transcribe(
 				throw new Error("Incomplete denoised audio.");
 			}
 			input = enhanced;
+			if (timings) timings.denoiseMs = performance.now() - start;
 		}
+		const start = performance.now();
 		let text: string;
 		if ("provider" in backend) {
 			const { recognize } = await import("./cloud.ts");
@@ -70,6 +121,7 @@ export async function transcribe(
 		} else {
 			text = await run("Transcription", [...backend, input], signal).done;
 		}
+		if (timings) timings.asrMs = performance.now() - start;
 		if (!text) throw new Error("Transcription returned no text.");
 		return text;
 	} finally {
@@ -82,7 +134,7 @@ export async function transcribe(
 
 // Share one model slot across Pi sessions and extension reloads to bound peak RAM.
 const KEY = Symbol.for("pi.audio-input.transcription");
-type Queue = { busy: boolean; waiting: Set<() => void> };
+type Queue = { busy: boolean; live?: boolean; waiting: Set<() => void> };
 const queue = (globalThis as Record<symbol, Queue>)[KEY] ??= { busy: false, waiting: new Set() };
 
 function acquire(signal: AbortSignal): Promise<void> {
@@ -112,7 +164,7 @@ function aborted() {
 
 type Tool = "pw-record" | "pw-play" | "ffmpeg" | "Denoising" | "Transcription";
 
-function run(tool: Tool, command: readonly string[], signal: AbortSignal) {
+function run(tool: Tool, command: readonly string[], signal: AbortSignal, input?: (signal: AbortSignal) => AsyncIterable<Buffer>) {
 	if (signal.aborted) throw aborted();
 	const capture = tool === "Transcription";
 	// Never surface the backend's argv, stderr or partial stdout on errors.
@@ -122,7 +174,7 @@ function run(tool: Tool, command: readonly string[], signal: AbortSignal) {
 	let child: ChildProcess;
 	try {
 		child = spawn(command[0], command.slice(1), {
-			detached: true, stdio: ["ignore", capture ? "pipe" : "ignore", "ignore"],
+			detached: true, stdio: [input ? "pipe" : "ignore", capture ? "pipe" : "ignore", "ignore"],
 		});
 	} catch {
 		throw failed();
@@ -163,8 +215,12 @@ function run(tool: Tool, command: readonly string[], signal: AbortSignal) {
 		});
 		child.stdout?.once("error", () => fail(new Error("Could not read transcript.")));
 		child.once("error", () => fail(failed()));
-		child.once("close", (code) => {
+		const feed = input && child.stdin && pipeline(
+			options => input(options?.signal ?? signal), child.stdin, { signal },
+		).catch(() => fail(new Error("Denoising failed while reading the recording.")));
+		child.once("close", async (code) => {
 			closed = true;
+			if (feed) await feed;
 			clearTimeout(timer);
 			process.off("exit", cancel);
 			signal.removeEventListener("abort", cancel);

@@ -21,13 +21,14 @@ To add multilingual Whisper Small, run the command below. Setup links to the Hug
 bash packages/pi-audio-input/backend/setup.sh --whisper-small
 ```
 
-After recording stops, the selected transcriber receives a temporary denoised copy. Playback and submitted paths keep the original. Imports skip denoising. If denoising fails, transcription stops before any upload.
+With automatic transcription, DPDFNet-8 processes the microphone locally while you record. Transcription and any upload wait for stop and the final samples. Manual transcription, retries and overlapping recordings that cannot start a live worker use the finished WAV. Playback and submitted paths keep the original. Imports skip denoising. If denoising fails, transcription stops before any upload.
 
 ## Use
 
 - **Alt+M** starts or stops recording. The waveform and elapsed time appear above the editor. **Esc** cancels. A label such as `[audio1]` appears in the draft.
 - Click the waveform or **↻** while recording to cycle styles for this session. Recording continues uninterrupted.
 - Click **▶** above the editor to play or stop. **Alt+A** opens the attachment menu for playback, transcription, editing, removal or adding files.
+- After transcription, select the clip under **Alt+A** for total wait time, remaining denoising time and ASR time (including any upload). Timings stay out of the prompt.
 - **Alt+A** without a label prompts for a file. You can also submit `/audio <path>` from an empty editor.
 - **Enter** expands each label into the local path and available transcript. If transcription is pending or failed, Pi restores the draft. Retry, edit or choose **Use path only** via Alt+A.
 

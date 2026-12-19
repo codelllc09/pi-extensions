@@ -1,9 +1,13 @@
 """Exercise the local recognizer after running backend/setup.sh."""
 import runpy
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import wave
 from array import array
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -144,6 +148,49 @@ class TranscriptionTest(unittest.TestCase):
         self.write_audio(8000)
         with self.assertRaises(ValueError):
             denoiser["denoise"](self.path, self.path + ".out")
+
+    def test_denoiser_rejects_incomplete_inputs_and_preserves_existing_files(self):
+        self.write_audio()
+        with open(self.path, "r+b") as wav:
+            wav.truncate(100)
+        with self.assertRaises(ValueError):
+            denoiser["denoise"](self.path, self.path + ".out")
+        for index, data in enumerate((b"", bytes(8001))):
+            with patch.object(sys, "stdin", SimpleNamespace(buffer=BytesIO(data))):
+                with self.assertRaises(ValueError):
+                    denoiser["denoise"]("--stream", self.path + str(index))
+        original = Path(self.path).read_bytes()
+        with patch.object(sys, "stdin", SimpleNamespace(buffer=BytesIO(bytes(8000)))):
+            with self.assertRaises(FileExistsError):
+                denoiser["denoise"]("--stream", self.path)
+        self.assertEqual(Path(self.path).read_bytes(), original)
+
+    def test_live_denoiser_writes_before_eof_and_matches_file_mode(self):
+        samples = array("h", [1000, -1000, 2300]) * 3201
+        self.write_audio(samples=samples)
+        offline = self.path + ".offline"
+        denoiser["denoise"](self.path, offline)
+        if sys.byteorder != "little":
+            samples.byteswap()
+        pcm = samples.tobytes()
+        live = Path(self.path + ".live")
+        command = [sys.executable, "-I", "-B", denoiser["__file__"], "--stream", str(live)]
+        with subprocess.Popen(command, stdin=subprocess.PIPE) as worker:
+            # A pipe write can end halfway through a PCM16 sample.
+            worker.stdin.write(pcm[:3001])
+            worker.stdin.flush()
+            worker.stdin.write(pcm[3001:16000])
+            worker.stdin.flush()
+            deadline = time.monotonic() + 10
+            while worker.poll() is None and time.monotonic() < deadline:
+                if live.exists() and live.stat().st_size > 44:
+                    break
+                time.sleep(0.01)
+            self.assertIsNone(worker.poll())
+            self.assertGreater(live.stat().st_size, 44)
+            worker.communicate(pcm[16000:], timeout=10)
+            self.assertEqual(worker.returncode, 0)
+        self.assertEqual(live.read_bytes(), Path(offline).read_bytes())
 
     def test_real_denoiser_preserves_partial_frame_and_source(self):
         samples = array("h", [1000, -1000] * 4501)

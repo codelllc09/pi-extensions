@@ -1,5 +1,6 @@
 /** Monitor the recorder's growing WAV without a second capture stream. */
 import { closeSync, fstatSync, openAsBlob, openSync, readSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Limits } from "./catalog.ts";
 
 const BYTES_PER_SECOND = 16000 * 2;
@@ -63,6 +64,49 @@ export function durationSeconds(file: string): number {
 		return pcmData(fd, fstatSync(fd).size, false).bytes / BYTES_PER_SECOND;
 	} finally {
 		closeSync(fd);
+	}
+}
+
+/** Follow the recorder on disk. A slow worker can catch up without dropping samples or buffering the clip. */
+export async function* recordingPcm(file: string, stopped: Promise<void>, signal: AbortSignal) {
+	let finished = false;
+	stopped.then(() => { finished = true; }, () => { finished = true; });
+	let fd: number | undefined;
+	let offset: number | undefined;
+	let sent = 0;
+	try {
+		for (;;) {
+			signal.throwIfAborted();
+			const final = finished;
+			if (final) await stopped;
+			let data;
+			try {
+				fd ??= openSync(file, "r");
+				data = pcmData(fd, fstatSync(fd).size, !final);
+			} catch (error) {
+				if (final) throw error;
+				// pw-record can still be creating the file or writing its header.
+				await delay(80, undefined, { signal });
+				continue;
+			}
+			offset ??= data.offset;
+			if (offset !== data.offset || sent > data.bytes) throw new Error("Recording changed during denoising.");
+			const end = data.bytes - data.bytes % 2;
+			while (sent < end) {
+				signal.throwIfAborted();
+				const chunk = Buffer.allocUnsafe(Math.min(end - sent, 32 * 1024));
+				if (readSync(fd, chunk, 0, chunk.length, offset + sent) !== chunk.length) {
+					throw new Error("Incomplete recording.");
+				}
+				sent += chunk.length;
+				yield chunk;
+			}
+			// Only the finalized WAV header authorizes EOF, including a partial last frame.
+			if (final) return;
+			await delay(80, undefined, { signal });
+		}
+	} finally {
+		if (fd !== undefined) closeSync(fd);
 	}
 }
 

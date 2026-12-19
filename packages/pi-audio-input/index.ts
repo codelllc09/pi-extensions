@@ -10,7 +10,7 @@ import { chooseAsr } from "./asr.ts";
 import { installHint } from "./local.ts";
 import { credentialStatus, lookupPiKey, piKeyStatus } from "./pi-key.ts";
 import { saveSelection } from "./settings.ts";
-import { convertAudio, durationSeconds, play, record, transcribe } from "./runtime.ts";
+import { convertAudio, durationSeconds, play, record, transcribe, type LiveAudio, type Timings } from "./runtime.ts";
 import type { Waveform } from "./wav.ts";
 import { renderRecording, WAVE_STYLES } from "./waveform.ts";
 
@@ -25,6 +25,7 @@ interface Clip {
 	seconds?: number;
 	transcript?: Transcript;
 	job?: AbortController;
+	timing?: string;
 	failed?: boolean;
 }
 
@@ -205,16 +206,19 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		if (recording) return recording.stop();
 		player?.controller.abort();
 		let path: string | undefined;
+		let live: LiveAudio | undefined;
 		try {
 			path = join(workspace(), `recording-${randomUUID()}.wav`);
 			recording = record(path, (frame) => {
 				waveform = frame;
 				refresh();
-			});
+			}, config.mode === "auto" ? config.denoiser : undefined);
 			refresh();
-			await recording.done;
-			if (!closed) attach(path, durationSeconds(path));
-			else discard(path);
+			live = (await recording.done) || undefined;
+			if (closed) return discard(path);
+			if (attach(path, durationSeconds(path), live)) {
+				live = undefined; // The queued job now owns the temporary WAV.
+			}
 		} catch (error) {
 			if (path) discard(path);
 			report(error);
@@ -222,6 +226,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 			recording = undefined;
 			waveform = undefined;
 			refresh();
+			await live?.dispose().catch(report);
 		}
 	}
 
@@ -236,10 +241,13 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		attach(path);
 	}
 
-	function attach(path: string, seconds?: number) {
+	function attach(path: string, seconds?: number, live?: LiveAudio) {
 		// One owner per file, even if a recording is also attached by its path.
 		for (const clip of clips.values()) {
-			if (clip.path === path) return ui.pasteToEditor(clip.label);
+			if (clip.path === path) {
+				ui.pasteToEditor(clip.label);
+				return false;
+			}
 		}
 		const draft = ui.getEditorText();
 		let label: string;
@@ -247,23 +255,33 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		const clip: Clip = { label, path, recorded: seconds !== undefined, seconds, sent: false };
 		clips.set(label, clip);
 		ui.pasteToEditor(label);
-		if (config.mode === "auto") enqueue(clip);
-		else refresh();
+		if (config.mode === "auto") {
+			enqueue(clip, config, live);
+			return true;
+		}
+		refresh();
+		return false;
 	}
 
 	// Serialize conversion too, so a burst of attachments cannot start parallel decoders.
-	function enqueue(clip: Clip, target = config) {
+	function enqueue(clip: Clip, target = config, live?: LiveAudio) {
 		if (clip.job) return;
+		const start = performance.now();
+		const timing: Timings = {};
 		// A later /asr switch must not redirect queued audio or change its source label.
 		const backend = Array.isArray(target.backend) ? target.backend : { ...target.backend, lookup };
 		const job = new AbortController();
+		let cleanup: Promise<void> | undefined;
+		const cancel = () => { cleanup ??= live?.dispose().catch(report); };
+		if (live) job.signal.addEventListener("abort", cancel, { once: true });
 		clip.job = job;
 		clip.failed = false;
+		clip.timing = undefined;
 		refresh();
 		work = work.then(async () => {
-			if (job.signal.aborted) return;
 			let converted: string | undefined;
 			try {
+				if (job.signal.aborted) return;
 				const hint = installHint(target.localModel);
 				if (hint) throw new Error(hint);
 				if (!clip.recorded) {
@@ -277,9 +295,18 @@ function openSession(ctx: ExtensionContext, config: Config) {
 						clip.seconds = durationSeconds(converted);
 					}
 				}
-				const text = await transcribe(backend, converted ?? clip.path, job.signal,
-					clip.recorded ? target.denoiser : undefined);
+				let input = converted ?? clip.path;
+				if (live) {
+					const { path, readyAt } = await live.ready;
+					job.signal.removeEventListener("abort", cancel);
+					if (job.signal.aborted) return;
+					timing.denoiseMs = Math.max(0, readyAt - start);
+					input = path;
+				}
+				const denoiser = clip.recorded && !live ? target.denoiser : undefined;
+				const text = await transcribe(backend, input, job.signal, denoiser, timing);
 				if (!job.signal.aborted) {
+					clip.timing = formatTimings(performance.now() - start, timing, !!live);
 					clip.transcript = {
 						text: text.split(/\r?\n/).map(replaceControlCharacters).join("\n"),
 						transcriber: target.transcriber,
@@ -291,6 +318,8 @@ function openSession(ctx: ExtensionContext, config: Config) {
 					report(error);
 				}
 			} finally {
+				job.signal.removeEventListener("abort", cancel);
+				if (live) await (cleanup ?? live.dispose().catch(report));
 				if (converted) discard(converted);
 				if (clip.job === job) clip.job = undefined;
 				refresh();
@@ -314,7 +343,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		const target = config;
 		const online = !Array.isArray(target.backend) && target.mode !== "off";
 		const title = online ? `${clip.label} · Upload to ${target.transcriber} to transcribe` : clip.label;
-		const action = await ui.select(title, [...actions, "Remove"]);
+		const action = await ui.select(clip.timing ? title + " · " + clip.timing : title, [...actions, "Remove"]);
 		if (closed || !action) return;
 		switch (action) {
 			case "Play":
@@ -338,6 +367,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 			case "Use path only":
 				clip.job?.abort();
 				clip.job = undefined;
+				clip.timing = undefined;
 				clip.transcript = undefined;
 				clip.failed = false;
 				break;
@@ -399,6 +429,15 @@ function openSession(ctx: ExtensionContext, config: Config) {
 			try { rmdirSync(directory); } catch { /* Keep submitted recordings and unrelated files. */ }
 		}
 	}
+}
+
+/** Total includes queueing. Streaming only counts the tail after capture. */
+function formatTimings(total: number, { denoiseMs, asrMs }: Timings, live: boolean) {
+	const seconds = (ms: number) => (ms / 1000).toFixed(2) + "s";
+	let text = "Ready in " + seconds(total);
+	if (denoiseMs !== undefined) text += (live ? " · Denoise tail " : " · Denoise ") + seconds(denoiseMs);
+	if (asrMs !== undefined) text += " · ASR " + seconds(asrMs);
+	return text;
 }
 
 /** Wrap only on submission so the preview and editor always use the plain transcript. */

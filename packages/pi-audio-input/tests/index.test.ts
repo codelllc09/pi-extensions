@@ -6,7 +6,7 @@ import { type Component, type TuiMouseEvent, rgbColor, visibleWidth } from "@ear
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import audioInput from "../index.ts";
 import { type Config, getConfig } from "../config.ts";
-import { convertAudio, play, record, transcribe } from "../runtime.ts";
+import { convertAudio, play, record, transcribe, type LiveAudio } from "../runtime.ts";
 import { WAVE_STYLES } from "../waveform.ts";
 
 vi.mock("../config.ts", () => ({ getConfig: vi.fn() }));
@@ -296,15 +296,91 @@ it("cycles the same live samples without changing the draft or another session",
 	await Promise.all([pending, otherPending]);
 });
 
+function simulateLiveRecording() {
+	const tail = deferred<Awaited<LiveAudio["ready"]>>();
+	const dispose = vi.fn(async () => { tail.reject(cancelled()); });
+	vi.mocked(record).mockImplementationOnce((path) => {
+		writeFileSync(path, "original");
+		const capture = deferred<LiveAudio>();
+		return {
+			stop: () => capture.resolve({ ready: tail.promise, dispose }),
+			cancel: () => capture.reject(cancelled()),
+			done: capture.promise,
+		};
+	});
+	return { tail, dispose };
+}
+
+it("waits for stop and the last denoised sample before ASR, retaining original playback and path", async () => {
+	const h = host("auto", "dots", { provider: "azure" });
+	await h.start();
+	const { tail, dispose } = simulateLiveRecording();
+	const pending = h.toggle();
+	const [file, , denoiser] = vi.mocked(record).mock.calls[0];
+	expect(denoiser).toEqual(["denoise"]);
+	expect(transcribe).not.toHaveBeenCalled();
+	await h.toggle();
+	await pending;
+	expect(h.ui.getEditorText()).toBe("[audio1]");
+	expect(transcribe).not.toHaveBeenCalled();
+	vi.mocked(transcribe).mockImplementationOnce(async (_, __, ___, ____, timing) => {
+		timing!.asrMs = 250;
+		return "spoken";
+	});
+	tail.resolve({ path: "enhanced.wav", readyAt: performance.now() });
+	await tick();
+	expect(transcribe).toHaveBeenCalledWith(expect.objectContaining({ provider: "azure" }),
+		"enhanced.wav", expect.any(AbortSignal), undefined, expect.objectContaining({ denoiseMs: expect.any(Number) }));
+	expect(dispose).toHaveBeenCalledOnce();
+	vi.mocked(play).mockResolvedValueOnce(undefined);
+	await h.manage("[audio1]", "Play");
+	expect(play).toHaveBeenCalledWith(file, expect.any(AbortSignal));
+	expect(h.ui.select).toHaveBeenLastCalledWith(expect.stringMatching(/Ready in .*Denoise tail .*ASR 0.25s/), expect.any(Array));
+	const sent = h.input("[audio1]").text;
+	expect(sent).toContain("[audio: " + file + "]");
+	expect(sent).not.toMatch(/enhanced|Denoise tail/);
+	await h.close();
+});
+
+it("keeps the original on live failure, blocks upload and denoises again only on retry", async () => {
+	const h = host();
+	await h.start();
+	const { tail, dispose } = simulateLiveRecording();
+	await h.capture();
+	tail.reject(new Error("Denoising failed"));
+	await tick();
+	expect(transcribe).not.toHaveBeenCalled();
+	expect(h.render()?.[0]).toContain("Transcription failed");
+	expect(dispose).toHaveBeenCalledOnce();
+	await h.manage("[audio1]", "Retry");
+	expect(vi.mocked(transcribe).mock.calls[0][3]).toEqual(["denoise"]);
+	await h.close();
+});
+
+it("cancels the live tail when the user requests only the original path", async () => {
+	const h = host();
+	await h.start();
+	const { dispose } = simulateLiveRecording();
+	await h.capture();
+	await h.manage("[audio1]", "Use path only");
+	expect(dispose).toHaveBeenCalled();
+	expect(transcribe).not.toHaveBeenCalled();
+	expect(h.ui.notify).not.toHaveBeenCalled();
+	expect(h.input("[audio1]").text).toMatch(/^\[audio: .*wav\]$/);
+	await h.close();
+});
+
 it("shows the upload destination and waits for manual cloud transcription", async () => {
 	const h = host("manual", "dots", { provider: "azure" });
 	await h.start();
 	await h.capture();
+	expect(vi.mocked(record).mock.calls[0][2]).toBeUndefined();
 	expect(transcribe).not.toHaveBeenCalled();
 	expect(h.render()?.join("")).toContain("f6 → Transcribe · Upload to Test ASR");
 	await h.manage("[audio1]", "Transcribe");
 	expect(h.ui.select).toHaveBeenLastCalledWith("[audio1] · Upload to Test ASR to transcribe", expect.any(Array));
-	expect(transcribe).toHaveBeenCalledWith(expect.objectContaining({ provider: "azure" }), expect.any(String), expect.any(AbortSignal), ["denoise"]);
+	expect(transcribe).toHaveBeenCalledWith(expect.objectContaining({ provider: "azure" }),
+		expect.any(String), expect.any(AbortSignal), ["denoise"], expect.any(Object));
 	expect(h.input("[audio1]").text).toContain("Transcribed by Test ASR.");
 	expect(h.render()?.join("")).not.toContain("Upload to");
 	await h.close();
@@ -412,7 +488,7 @@ it("adds a playable reference, edits its transcript, and retains the submitted f
 	expect(statSync(dirname(file)).mode & 0o777).toBe(0o700);
 	expect(h.ui.getEditorText()).toBe("Keep [fig1] [audio1] [audio2]");
 	expect(convertAudio).not.toHaveBeenCalled();
-	expect(transcribe).toHaveBeenCalledWith(["local-asr"], file, expect.any(AbortSignal), ["denoise"]);
+	expect(transcribe).toHaveBeenCalledWith(["local-asr"], file, expect.any(AbortSignal), ["denoise"], expect.any(Object));
 	expect(h.render()?.[0]).toContain("▶ [audio2] 1.3s  请修改这个函数");
 	expect(h.click(1)).toBeUndefined();
 	expect(h.click(3)).toEqual({ handled: true });
@@ -467,7 +543,7 @@ it("passes a compatible local WAV straight to the backend without copying it", a
 	await h.attach(file);
 	await tick();
 	expect(convertAudio).not.toHaveBeenCalled();
-	expect(transcribe).toHaveBeenCalledWith(["local-asr"], file, expect.any(AbortSignal), undefined);
+	expect(transcribe).toHaveBeenCalledWith(["local-asr"], file, expect.any(AbortSignal), undefined, expect.any(Object));
 	await h.close();
 	expect(readdirSync(root)).toEqual(["source.wav"]);
 });
@@ -483,7 +559,7 @@ it("converts an imported file only on request and never deletes the original", a
 	expect(convertAudio).not.toHaveBeenCalled();
 	await h.manage("[audio1]", "Transcribe");
 	const [, converted] = vi.mocked(convertAudio).mock.calls[0];
-	expect(transcribe).toHaveBeenCalledWith(["local-asr"], converted, expect.any(AbortSignal), undefined);
+	expect(transcribe).toHaveBeenCalledWith(["local-asr"], converted, expect.any(AbortSignal), undefined, expect.any(Object));
 	expect(existsSync(converted)).toBe(false);
 	await h.manage("[audio1]", "Remove");
 	expect(h.ui.getEditorText()).toBe("");

@@ -252,6 +252,137 @@ describe("WAV normalization", () => {
 describe("microphone denoising", () => {
 	beforeEach(() => writeFileSync(file, wav()));
 
+	function liveRecorder() {
+		rmSync(file);
+		// Live sizes remain zero until pw-record flushes its header and the last sample.
+		const input = wav(16000, 180001);
+		for (let i = 44; i < input.length; i += 2) input.writeUInt16LE(i % 65536, i);
+		writeFileSync(file + ".source", input);
+		fakeTool("pw-record", `
+			const source = fs.readFileSync(file + ".source");
+			const recording = Buffer.from(source.subarray(0, -2));
+			recording.writeUInt32LE(0, 4);
+			recording.writeUInt32LE(0, 40);
+			process.on("SIGINT", () => {
+				fs.writeFileSync(file, source);
+				process.exit(1);
+			});
+			fs.writeFileSync(file, recording);
+			fs.writeFileSync(file + ".ready", "");
+			setInterval(() => {}, 1000);
+		`);
+		return input;
+	}
+
+	it("streams every PCM sample before stop, waits for the final tail and releases the private copy", async () => {
+		const input = liveRecorder();
+		const marker = file + ".stream";
+		const denoise = [...node(`
+			const fs = require("node:fs");
+			const [source, mode, dest] = process.argv.slice(1);
+			if (mode !== "--stream") process.exit(2);
+			const chunks = [];
+			const buffer = Buffer.alloc(8192);
+			let n;
+			while ((n = fs.readSync(0, buffer))) {
+				chunks.push(Buffer.from(buffer.subarray(0, n)));
+				fs.writeFileSync(source + ".stream", "live");
+			}
+			const header = fs.readFileSync(source).subarray(0, 44);
+			const pcm = Buffer.concat(chunks);
+			pcm.writeUInt16LE(123, 0);
+			fs.writeFileSync(dest, Buffer.concat([header, pcm]));
+		`), file];
+		const recorder = record(file, undefined, denoise);
+		try {
+			await waitForFile(marker);
+			recorder.stop();
+			const live = await recorder.done;
+			if (!live) throw new Error("Missing live denoiser");
+			const { path } = await live.ready;
+			expect(readFileSync(file).equals(input)).toBe(true);
+			input.writeUInt16LE(123, 44);
+			expect(readFileSync(path).equals(input)).toBe(true);
+			await live.dispose();
+			expect(existsSync(path)).toBe(false);
+		} finally {
+			recorder.cancel();
+			await recorder.done.catch(() => {});
+		}
+	});
+
+	it("reaps a cancelled live worker without affecting another recording", async () => {
+		liveRecorder();
+		const marker = file + ".worker";
+		const slow = [...node(`
+			require("node:fs").writeFileSync(process.argv[1], String(process.pid));
+			setInterval(() => {}, 1000);
+		`), marker];
+		const first = record(file, undefined, slow);
+		const other = file + ".other";
+		writeFileSync(other + ".source", wav());
+		const second = record(other, undefined, slow);
+		try {
+			await waitForFile(marker);
+			await waitForFile(other + ".ready");
+			const pid = Number(readFileSync(marker, "utf8"));
+			first.cancel();
+			await expect(first.done).rejects.toMatchObject({ name: "AbortError" });
+			expect(() => process.kill(pid, 0)).toThrow();
+			expect(readdirSync(dir).some(x => x.startsWith("denoise-"))).toBe(false);
+			second.stop();
+			await expect(second.done).resolves.toBeUndefined();
+			expect(durationSeconds(other)).toBe(0.1);
+		} finally {
+			first.cancel();
+			second.cancel();
+			await Promise.allSettled([first.done, second.done]);
+		}
+	});
+
+	it("rejects partial output even after a clean live worker exit", async () => {
+		liveRecorder();
+		const short = file + ".short";
+		writeFileSync(short, wav(16000, 1));
+		const worker = [...node(`
+			const fs = require("node:fs");
+			const buffer = Buffer.alloc(8192);
+			while (fs.readSync(0, buffer)) {}
+			fs.copyFileSync(process.argv[1], process.argv.at(-1));
+		`), short];
+		const recorder = record(file, undefined, worker);
+		try {
+			await waitForFile(file + ".ready");
+			recorder.stop();
+			const live = await recorder.done;
+			if (!live) throw new Error("Missing live denoiser");
+			await expect(live.ready).rejects.toThrow(/Incomplete denoised audio/);
+			await live.dispose();
+			expect(readdirSync(dir).some(x => x.startsWith("denoise-"))).toBe(false);
+		} finally {
+			recorder.cancel();
+			await recorder.done.catch(() => {});
+		}
+	});
+
+	it("retains a valid recording when the live worker exits early", async () => {
+		liveRecorder();
+		const recorder = record(file, undefined, node("process.exit(7)"));
+		try {
+			await waitForFile(file + ".ready");
+			recorder.stop();
+			const live = await recorder.done;
+			if (!live) throw new Error("Missing live denoiser");
+			await expect(live.ready).rejects.toThrow(/Denoising/);
+			await live.dispose();
+			expect(readdirSync(dir).some(x => x.startsWith("denoise-"))).toBe(false);
+			expect(durationSeconds(file)).toBeGreaterThan(0);
+		} finally {
+			recorder.cancel();
+			await recorder.done.catch(() => {});
+		}
+	});
+
 	it("uses a private copy only for ASR and removes it even if ASR fails", async () => {
 		const denoise = node(`
 			const fs = require("node:fs");
