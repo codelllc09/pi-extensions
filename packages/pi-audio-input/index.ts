@@ -37,6 +37,15 @@ interface Transcript {
 	edited?: boolean;
 }
 
+interface Recording {
+	clip: Clip;
+	stop: () => void;
+	cancel: () => void;
+	done: Promise<void>;
+	frame?: Waveform;
+	caption?: string;
+}
+
 export default function audioInput(pi: ExtensionAPI) {
 	const config = getConfig();
 	let session: ReturnType<typeof openSession> | undefined;
@@ -53,7 +62,7 @@ export default function audioInput(pi: ExtensionAPI) {
 	pi.on("session_shutdown", close);
 	pi.on("input", (event) => session?.submit(event));
 	pi.registerShortcut(config.shortcut, {
-		description: "Start or stop recording audio",
+		description: "Start or stop recording audio (Enter to submit, Esc to cancel)",
 		handler: () => session?.toggleRecording(),
 	});
 	pi.registerShortcut(config.manageShortcut, {
@@ -77,8 +86,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 	const rateLimited = new Set<string>();
 	let next = 1;
 	let directory: string | undefined;
-	let recording: ReturnType<typeof record> | undefined;
-	let waveform: Waveform | undefined;
+	let recording: Recording | undefined;
 	let waveStyle = config.waveform;
 	let player: { clip: Clip; controller: AbortController } | undefined;
 	let work = Promise.resolve();
@@ -98,7 +106,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		return {
 			invalidate() {},
 			render(width) {
-				rows = clips.size ? references(ui.getEditorText()) : [];
+				rows = clips.size ? attachments() : [];
 				const lines = rows.map((clip) => {
 					const icon = player?.clip === clip ? "■" : "▶";
 					const duration = clip.seconds ? ` ${clip.seconds.toFixed(1)}s` : "";
@@ -108,7 +116,9 @@ function openSession(ctx: ExtensionContext, config: Config) {
 					const preview = replaceControlCharacters(detail.slice(0, 2 * width));
 					return truncateToWidth(`${button}${duration}  ${preview}`, width);
 				});
-				strip = recording ? renderRecording(theme, width, waveStyle, config.shortcut, waveform) : undefined;
+				strip = recording
+					? renderRecording(theme, width, waveStyle, config.shortcut, recording.frame, recording.caption)
+					: undefined;
 				if (strip) lines.push(...strip.lines);
 				if (waiting) lines.push(truncateToWidth(theme.fg("accent", "  Transcribing…"), width));
 				return lines;
@@ -160,7 +170,10 @@ function openSession(ctx: ExtensionContext, config: Config) {
 			if (!Array.isArray(next.backend) &&
 				!credentialStatus(next.backend, (id, url) => piKeyStatus(modelRegistry, id, url)).configured) return;
 			if (save) saveSelection(item.selection);
-			config = { ...config, backend: next.backend, localModel: next.localModel, transcriber: next.transcriber, mode: next.mode };
+			config = {
+				...config, backend: next.backend, localModel: next.localModel,
+				transcriber: next.transcriber, mode: next.mode, preview: next.preview,
+			};
 			const online = !Array.isArray(config.backend);
 			const status = config.mode === "off" ? "transcription off" : online && config.mode === "auto"
 				? "automatic upload" : config.mode === "manual" ? "manual · " + config.manageShortcut : "automatic";
@@ -175,20 +188,36 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		if (event.source !== "interactive" || !clips.size) return;
 		const used = references(event.text);
 		if (!used.length) return;
-		const jobs = used.flatMap(clip => clip.job ? [clip.job] : []);
-		if (!jobs.length) return expand(event, used);
+		const active = recording && used.includes(recording.clip) ? recording : undefined;
+		if (!active && !used.some(clip => clip.job)) return expand(event, used);
+		return waitForAudio(event, used, active);
+	}
+
+	async function waitForAudio(event: InputEvent, used: Clip[], active?: Recording): Promise<InputEventResult> {
 		// Pi already cleared the editor. Keep this input hook pending, not the next draft.
 		waiting++;
 		refresh();
-		return Promise.allSettled(jobs.map(job => job.done)).then(() => {
-			waiting--;
-			refresh();
-			if (closed) return { action: "handled" } as const;
+		try {
+			if (active) {
+				active.stop();
+				await active.done;
+				if (closed) return { action: "handled" };
+				if (!clips.has(active.clip.label)) {
+					const text = event.text.replaceAll(active.clip.label, "");
+					return unsent({ ...event, text }, "Recording unavailable.");
+				}
+			}
+			const jobs = used.flatMap(clip => clip.job ? [clip.job] : []);
+			await Promise.allSettled(jobs.map(job => job.done));
+			if (closed) return { action: "handled" };
 			if (jobs.some(job => job.controller.signal.aborted)) {
 				return unsent(event, "Transcription cancelled.");
 			}
 			return expand(event, used);
-		});
+		} finally {
+			waiting--;
+			refresh();
+		}
 	}
 
 	function unsent(event: InputEvent, reason: string): InputEventResult {
@@ -229,29 +258,58 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		return [...result];
 	}
 
+	function attachments() {
+		return references(ui.getEditorText()).filter(clip => clip !== recording?.clip);
+	}
+
 	async function toggleRecording() {
 		if (recording) return recording.stop();
 		player?.controller.abort();
-		let path: string | undefined;
+		try {
+			const path = join(workspace(), `recording-${randomUUID()}.wav`);
+			const automatic = config.mode === "auto";
+			const command = automatic && config.preview;
+			const recorder = record(path, frame => {
+				if (recording?.clip.path !== path) return;
+				recording.frame = frame;
+				refresh();
+			}, automatic ? config.denoiser : undefined, command ? {
+				command,
+				update: text => {
+					if (recording?.clip.path !== path) return;
+					recording.caption = text;
+					refresh();
+				},
+			} : undefined);
+			const clip = insertClip(path, true);
+			const done = finishRecording(clip, recorder.done, config);
+			recording = { clip, stop: recorder.stop, cancel: recorder.cancel, done, caption: command ? "" : undefined };
+			refresh();
+			await done;
+		} catch (error) {
+			report(error);
+		}
+	}
+
+	async function finishRecording(clip: Clip, done: Promise<LiveAudio | void>, target: Config) {
 		let live: LiveAudio | undefined;
 		try {
-			path = join(workspace(), `recording-${randomUUID()}.wav`);
-			recording = record(path, (frame) => {
-				waveform = frame;
-				refresh();
-			}, config.mode === "auto" ? config.denoiser : undefined);
-			refresh();
-			live = (await recording.done) || undefined;
-			if (closed) return discard(path);
-			if (attach(path, durationSeconds(path), live)) {
+			live = (await done) || undefined;
+			if (closed) return;
+			clip.seconds = durationSeconds(clip.path);
+			if (target.mode === "auto") {
+				enqueue(clip, target, live);
 				live = undefined; // The queued job now owns the temporary WAV.
 			}
 		} catch (error) {
-			if (path) discard(path);
+			clips.delete(clip.label);
+			discard(clip.path);
+			if (!closed && ui.getEditorText().includes(clip.label)) {
+				ui.setEditorText(ui.getEditorText().replaceAll(clip.label, ""));
+			}
 			report(error);
 		} finally {
 			recording = undefined;
-			waveform = undefined;
 			refresh();
 			await live?.dispose().catch(report);
 		}
@@ -265,29 +323,26 @@ function openSession(ctx: ExtensionContext, config: Config) {
 		if (!isFile(path) || path !== replaceControlCharacters(path)) {
 			return ui.notify("Choose a local audio file.", "error");
 		}
-		attach(path);
-	}
-
-	function attach(path: string, seconds?: number, live?: LiveAudio) {
 		// One owner per file, even if a recording is also attached by its path.
 		for (const clip of clips.values()) {
 			if (clip.path === path) {
 				ui.pasteToEditor(clip.label);
-				return false;
+				return;
 			}
 		}
+		const clip = insertClip(path, false);
+		if (config.mode === "auto") enqueue(clip);
+		else refresh();
+	}
+
+	function insertClip(path: string, recorded: boolean) {
 		const draft = ui.getEditorText();
 		let label: string;
 		do label = `[audio${next++}]`; while (draft.includes(label));
-		const clip: Clip = { label, path, recorded: seconds !== undefined, seconds, sent: false, pathOnly: config.mode === "off" };
+		const clip: Clip = { label, path, recorded, sent: false, pathOnly: config.mode === "off" };
 		clips.set(label, clip);
 		ui.pasteToEditor(label);
-		if (config.mode === "auto") {
-			enqueue(clip, config, live);
-			return true;
-		}
-		refresh();
-		return false;
+		return clip;
 	}
 
 	// Serialize conversion too, so a burst of attachments cannot start parallel decoders.
@@ -362,7 +417,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 	}
 
 	async function manage() {
-		const visible = references(ui.getEditorText());
+		const visible = attachments();
 		if (!visible.length) return attachFile("");
 		const selection = await ui.select("Audio attachments", [...visible.map((clip) => clip.label), ATTACH]);
 		if (closed || !selection) return;

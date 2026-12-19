@@ -2,6 +2,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 import type { Service } from "./providers.ts";
 import { durationSeconds, recordingPcm, watchWaveform, type Waveform } from "./wav.ts";
@@ -21,16 +22,24 @@ export interface Timings {
 	asrMs?: number;
 }
 
-export function record(file: string, onFrame?: (frame: Waveform) => void, denoiser?: readonly string[]) {
+interface Captions {
+	command: readonly string[];
+	update: (text: string) => void;
+}
+
+export function record(
+	file: string, onFrame?: (frame: Waveform) => void, denoiser?: readonly string[], captions?: Captions,
+) {
 	const controller = new AbortController();
 	const job = run("pw-record", [
 		"pw-record", "--rate=16000", "--channels=1", "--format=s16", "--container=wav", resolve(file),
 	], controller.signal);
-	const stopPreview = onFrame && watchWaveform(file, onFrame);
-	const stopped = job.done.finally(stopPreview).then(() => { durationSeconds(file); });
-	// Only one live worker per Pi process. Other sessions still get batch denoising at stop.
+	const stopWaveform = onFrame && watchWaveform(file, onFrame);
+	const stopped = job.done.finally(stopWaveform).then(() => { durationSeconds(file); });
+	// One live denoiser per Pi process. Other sessions still get batch denoising at stop.
 	const live = denoiser && !queue.live ? streamDenoise(file, denoiser, stopped, controller) : undefined;
-	const done: Promise<LiveAudio | void> = stopped.then(() => live, async error => {
+	const preview = captions && !queue.preview && !queue.busy ? streamCaptions(file, captions, stopped) : undefined;
+	const done: Promise<LiveAudio | void> = stopped.finally(() => preview).then(() => live, async error => {
 		await live?.dispose();
 		throw error;
 	});
@@ -39,6 +48,22 @@ export function record(file: string, onFrame?: (frame: Waveform) => void, denois
 		cancel: () => controller.abort(),
 		done,
 	};
+}
+
+// One optional preview worker across sessions. Never wait for a final caption or reuse it as ASR output.
+async function streamCaptions(file: string, captions: Captions, stopped: Promise<void>) {
+	queue.preview = true;
+	const controller = new AbortController();
+	const stop = () => controller.abort();
+	stopped.then(stop, stop);
+	try {
+		await run("Preview", captions.command, controller.signal,
+			signal => recordingPcm(file, stopped, signal), captions.update).done;
+	} catch {
+		// Preview failure must not cancel the microphone, denoiser or final ASR.
+	} finally {
+		queue.preview = false;
+	}
 }
 
 function streamDenoise(file: string, command: readonly string[], stopped: Promise<void>, controller: AbortController): LiveAudio {
@@ -134,7 +159,7 @@ export async function transcribe(
 
 // Share one model slot across Pi sessions and extension reloads to bound peak RAM.
 const KEY = Symbol.for("pi.audio-input.transcription");
-type Queue = { busy: boolean; live?: boolean; waiting: Set<() => void> };
+type Queue = { busy: boolean; live?: boolean; preview?: boolean; waiting: Set<() => void> };
 const queue = (globalThis as Record<symbol, Queue>)[KEY] ??= { busy: false, waiting: new Set() };
 
 function acquire(signal: AbortSignal): Promise<void> {
@@ -162,11 +187,14 @@ function aborted() {
 	return new DOMException("Audio operation cancelled.", "AbortError");
 }
 
-type Tool = "pw-record" | "pw-play" | "ffmpeg" | "Denoising" | "Transcription";
+type Tool = "pw-record" | "pw-play" | "ffmpeg" | "Denoising" | "Transcription" | "Preview";
 
-function run(tool: Tool, command: readonly string[], signal: AbortSignal, input?: (signal: AbortSignal) => AsyncIterable<Buffer>) {
+function run(
+	tool: Tool, command: readonly string[], signal: AbortSignal,
+	input?: (signal: AbortSignal) => AsyncIterable<Buffer>, onLine?: (text: string) => void,
+) {
 	if (signal.aborted) throw aborted();
-	const capture = tool === "Transcription";
+	const capture = tool === "Transcription" || !!onLine;
 	// Never surface the backend's argv, stderr or partial stdout on errors.
 	const failed = () => new Error(tool === "Transcription"
 		? "Could not start transcription. Run backend/setup.sh or check PI_AUDIO_INPUT_COMMAND."
@@ -207,17 +235,23 @@ function run(tool: Tool, command: readonly string[], signal: AbortSignal, input?
 		process.once("exit", cancel);
 		let output: Buffer | undefined;
 		let length = 0;
-		child.stdout?.on("data", (chunk: Buffer) => {
-			if (error) return;
-			if (length + chunk.length > MAX_TEXT) return fail(new Error("Transcript exceeds 128 KiB."));
-			output ??= Buffer.allocUnsafe(MAX_TEXT);
-			length += chunk.copy(output, length);
-		});
+		if (onLine && child.stdout) {
+			const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+			lines.on("line", text => { if (!signal.aborted) onLine(text); });
+			lines.on("error", () => fail(new Error("Could not read preview.")));
+		} else {
+			child.stdout?.on("data", (chunk: Buffer) => {
+				if (error) return;
+				if (length + chunk.length > MAX_TEXT) return fail(new Error("Transcript exceeds 128 KiB."));
+				output ??= Buffer.allocUnsafe(MAX_TEXT);
+				length += chunk.copy(output, length);
+			});
+		}
 		child.stdout?.once("error", () => fail(new Error("Could not read transcript.")));
 		child.once("error", () => fail(failed()));
 		const feed = input && child.stdin && pipeline(
 			options => input(options?.signal ?? signal), child.stdin, { signal },
-		).catch(() => fail(new Error("Denoising failed while reading the recording.")));
+		).catch(() => fail(new Error(`${tool} failed while reading the recording.`)));
 		child.once("close", async (code) => {
 			closed = true;
 			if (feed) await feed;

@@ -4,6 +4,7 @@ import sys
 import wave
 from array import array
 from pathlib import Path
+from typing import BinaryIO
 
 import sherpa_onnx
 
@@ -15,24 +16,45 @@ def transcribe(path: str) -> str:
     with wave.open(path, "rb") as audio:
         if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, RATE):
             raise ValueError("Expected 16 kHz mono PCM16 WAV")
-        if not all((MODEL / name).is_file() for name in ("model.int8.onnx", "tokens.txt")):
-            raise FileNotFoundError("Run backend/setup.sh to install bilingual Paraformer Small.")
-        recognizer = sherpa_onnx.OfflineRecognizer.from_paraformer(
-            tokens=str(MODEL / "tokens.txt"),
-            paraformer=str(MODEL / "model.int8.onnx"),
-            num_threads=1,
-            provider="cpu",
-        )
-        parts = []
-        for samples in segments(audio):
-            # Paraformer can hallucinate words even on digital silence.
-            if not any(samples):
-                continue
-            stream = recognizer.create_stream()
-            stream.accept_waveform(RATE, array("f", (v / 32768 for v in samples)))
-            recognizer.decode_stream(stream)
-            parts.append(stream.result.text.strip())
+        recognizer = load_recognizer()
+        # Paraformer can hallucinate words even on digital silence.
+        parts = (decode(recognizer, samples) for samples in segments(audio) if any(samples))
         return mark_unknowns("\n".join(parts))
+
+
+def preview(source: BinaryIO, output: BinaryIO) -> None:
+    """Refresh a four-second caption every 800 ms. Only the final WAV supplies the prompt."""
+    recognizer = load_recognizer()
+    window = array("h")
+    step_bytes = RATE * 2 * 4 // 5
+    # Buffered stdin combines partial pipe writes. A shorter final block is superseded by the WAV.
+    while len(data := source.read(step_bytes)) == step_bytes:
+        block = array("h", data)
+        if sys.byteorder != "little":
+            block.byteswap()
+        window.extend(block)
+        del window[:-4 * RATE]
+        text = mark_unknowns(decode(recognizer, window)) if any(window) else ""
+        output.write(" ".join(text.split()).encode("utf-8") + b"\n")
+        output.flush()
+
+
+def load_recognizer() -> sherpa_onnx.OfflineRecognizer:
+    if not all((MODEL / name).is_file() for name in ("model.int8.onnx", "tokens.txt")):
+        raise FileNotFoundError("Run backend/setup.sh to install bilingual Paraformer Small.")
+    return sherpa_onnx.OfflineRecognizer.from_paraformer(
+        tokens=str(MODEL / "tokens.txt"),
+        paraformer=str(MODEL / "model.int8.onnx"),
+        num_threads=1,
+        provider="cpu",
+    )
+
+
+def decode(recognizer: sherpa_onnx.OfflineRecognizer, samples: array) -> str:
+    stream = recognizer.create_stream()
+    stream.accept_waveform(RATE, array("f", (v / 32768 for v in samples)))
+    recognizer.decode_stream(stream)
+    return stream.result.text.strip()
 
 
 def segments(audio: wave.Wave_read):
@@ -64,4 +86,7 @@ def mark_unknowns(text: str) -> str:
 
 
 if __name__ == "__main__":
-    print(transcribe(sys.argv[1]))
+    if sys.argv[1] == "--preview":
+        preview(sys.stdin.buffer, sys.stdout.buffer)
+    else:
+        print(transcribe(sys.argv[1]))

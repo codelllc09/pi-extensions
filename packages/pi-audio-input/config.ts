@@ -13,6 +13,7 @@ export interface Config {
 	backend: string[] | Service;
 	localModel?: LocalModel;
 	denoiser?: string[];
+	preview?: string[];
 	transcriber: string;
 	shortcut: KeyId;
 	manageShortcut: KeyId;
@@ -52,6 +53,12 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env, selection?: Sele
 		throw new Error("PI_AUDIO_INPUT_TRANSCRIBER must be a short, single-line name without markup.");
 	}
 	const python = [join(backendDir, ".venv/bin/python"), "-I", "-B"];
+	const preview = env.PI_AUDIO_INPUT_PREVIEW || settings.preview || "auto";
+	if (preview !== "auto" && preview !== "off") {
+		throw new Error("Set preview in audio-input.jsonc or PI_AUDIO_INPUT_PREVIEW to auto or off.");
+	}
+	const captions = mode === "auto" && preview === "auto" && existsSync(python[0]) &&
+		["tokens.txt", "model.int8.onnx"].every(file => existsSync(join(backendDir, "model/paraformer-small", file)));
 	const worker = localModel && localModel !== defaultLocal
 		? [join(backendDir, "whisper_asr.py"), join(backendDir, "model", localModel)]
 		: [join(backendDir, "transcribe.py")];
@@ -60,6 +67,7 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env, selection?: Sele
 		mode, shortcut, manageShortcut, waveform, transcriber,
 		localModel: custom ? undefined : localModel,
 		backend: custom ? [custom] : service ?? [...python, ...worker],
+		preview: captions ? [...python, join(backendDir, "transcribe.py"), "--preview"] : undefined,
 		denoiser: enabled ? [...python, join(backendDir, "denoise.py")] : undefined,
 		directory: resolve(env.PI_AUDIO_INPUT_DIR || join(getAgentDir(), "audio-input")),
 	};

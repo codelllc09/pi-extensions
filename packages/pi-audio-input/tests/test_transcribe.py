@@ -1,5 +1,6 @@
 """Exercise the local recognizer after running backend/setup.sh."""
 import runpy
+import select
 import subprocess
 import sys
 import tempfile
@@ -63,6 +64,41 @@ class TranscriptionTest(unittest.TestCase):
             chunks = stream.accept_waveform.call_args_list
             self.assertEqual([len(c.args[1]) for c in chunks], [304001, 16000])
             self.assertEqual(chunks[0].args[1][0], 1024 / 32768)
+
+    def test_preview_replaces_one_line_with_a_bounded_recent_window(self):
+        step = 12800
+        pcm = b"".join(n.to_bytes(2, "little") * step for n in range(1, 8))
+        output = BytesIO()
+        with patch.object(backend["sherpa_onnx"].OfflineRecognizer, "from_paraformer") as create:
+            recognizer = create.return_value
+            stream = recognizer.create_stream.return_value
+            stream.result.text = " 测试\n <unk> API "
+            backend["preview"](BytesIO(pcm + bytes(2 * step * 5)), output)
+            create.assert_called_once()
+            self.assertEqual(create.call_args.kwargs["num_threads"], 1)
+            chunks = [call.args[1] for call in stream.accept_waveform.call_args_list]
+            self.assertEqual([len(c) for c in chunks[:7]], [step * i for i in (1, 2, 3, 4, 5, 5, 5)])
+            self.assertEqual(chunks[6][0], 3 / 32768)
+            self.assertEqual(chunks[6][-1], 7 / 32768)
+            self.assertTrue(all(any(c) for c in chunks))
+        lines = output.getvalue().decode("utf-8").splitlines()
+        self.assertEqual(lines[:7], ["测试 [听不清]API"] * 7)
+        self.assertEqual(lines[-1], "")
+
+    def test_preview_flushes_before_eof_without_hallucinating_on_silence(self):
+        command = [sys.executable, "-I", "-B", backend["__file__"], "--preview"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+            # Pipe writes can split a sample, but each full 800 ms produces a preview.
+            worker.stdin.write(bytes(3001))
+            worker.stdin.flush()
+            worker.stdin.write(bytes(25600 - 3001))
+            worker.stdin.flush()
+            self.assertTrue(select.select([worker.stdout], [], [], 10)[0])
+            self.assertEqual(worker.stdout.readline(), b"\n")
+            self.assertIsNone(worker.poll())
+            remaining, _ = worker.communicate(bytes(320), timeout=10)
+            self.assertEqual(remaining, b"")
+            self.assertEqual(worker.returncode, 0)
 
     def test_quiet_boundary_and_odd_tail_are_lossless(self):
         rate = 16000

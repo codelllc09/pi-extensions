@@ -20,6 +20,7 @@ export interface Settings extends Selection {
 	mode?: string;
 	waveform?: string;
 	denoise?: string;
+	preview?: string;
 }
 
 export function readSettings(): Settings {
@@ -140,7 +141,7 @@ function parse(raw: string): Settings {
 	for (const [key, value] of Object.entries(settings)) {
 		if (key === "providers") checkDefinitions(value);
 		else if (key === "maxConcurrentChunks") chunkConcurrency(value);
-		else if (!["provider", "model", "mode", "waveform", "denoise"].includes(key) ||
+		else if (!["provider", "model", "mode", "waveform", "denoise", "preview"].includes(key) ||
 			typeof value !== "string" || !value.trim()) throw new Error("Invalid setting in audio-input.jsonc.");
 	}
 	if (settings.model && (!settings.provider || !modelId(settings.model))) throw new Error("Invalid model in audio-input.jsonc.");

@@ -47,13 +47,25 @@ describe("audio settings", () => {
 	});
 	it("uses the package-local backend independently of the project directory", () => {
 		const backend = resolve(import.meta.dirname, "../backend");
-		expect(getConfig({ PI_AUDIO_INPUT_DENOISE: "off" })).toEqual({
+		expect(getConfig({ PI_AUDIO_INPUT_DENOISE: "off", PI_AUDIO_INPUT_PREVIEW: "off" })).toEqual({
 			mode: "auto", shortcut: "alt+m", manageShortcut: "alt+a", waveform: "dots",
 			localModel: "paraformer-small",
 			transcriber: "Paraformer Small INT8 (zh + en)",
 			backend: [join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py")],
 			directory: join(getAgentDir(), "audio-input"),
 		});
+	});
+	it("only uses the bundled bilingual model for captions, including with cloud ASR", () => {
+		const root = resolve(import.meta.dirname, "../backend");
+		const python = join(root, ".venv/bin/python");
+		const ready = existsSync(python) && ["model.int8.onnx", "tokens.txt"].every(name =>
+			existsSync(join(root, "model/paraformer-small", name)));
+		configure('{"provider":"azure","mode":"auto","preview":"auto"}');
+		expect(getConfig({}).preview).toEqual(ready ? [python, "-I", "-B", join(root, "transcribe.py"), "--preview"] : undefined);
+		expect(getConfig({ PI_AUDIO_INPUT_PREVIEW: "off" }).preview).toBeUndefined();
+		configure('{"preview":"off"}');
+		expect(getConfig({}).preview).toBeUndefined();
+		expect(() => getConfig({ PI_AUDIO_INPUT_PREVIEW: "cloud" })).toThrow(/PREVIEW/);
 	});
 	it("detects the local denoiser independently of the recognizer and respects per-instance overrides", () => {
 		const root = resolve(import.meta.dirname, "../backend");

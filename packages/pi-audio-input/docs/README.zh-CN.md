@@ -13,7 +13,7 @@ bash packages/pi-audio-input/backend/setup.sh
 pi -e ./packages/pi-audio-input/index.ts
 ```
 
-安装脚本下载中英双语 [Paraformer Small INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html#csukuangfj-sherpa-onnx-paraformer-zh-small-2024-03-09-chinese-english) 和降噪模型 [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html)。重新运行可补装缺少的模型。两者离线、单线程、依次运行，每段完成后进程退出。
+安装脚本下载中英双语 [Paraformer Small INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html#csukuangfj-sherpa-onnx-paraformer-zh-small-2024-03-09-chinese-english) 和降噪模型 [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html)。重新运行可补装缺少的模型。各进程离线、单线程运行，每段完成后退出。
 
 可用以下命令加装多语种 Whisper Small。脚本链接到 Hugging Face 缓存，只下载缺少的文件。Pi 转写时不会下载权重。
 
@@ -25,7 +25,8 @@ bash packages/pi-audio-input/backend/setup.sh --whisper-small
 
 ## 使用
 
-- **Alt+M** 开始或停止录音。录音时，编辑器上方显示实时波形和时长。**Esc** 取消。录完后草稿里出现 `[audio1]` 等标签。
+- 按 **Alt+M** 开始录音，草稿里立即出现 `[audio1]` 等标签。再按一次停录，按 **Esc** 取消，按 **Enter** 停录并提交。
+- `auto` 模式下，本地 Paraformer 每 0.8 秒在波形旁预览最近 4 秒的语音。字幕可能变化，不写入草稿或提示词。停录后由所选 ASR 转写完整录音。本地模型未安装或繁忙时跳过预览。
 - 录音中点击波形或 **↻** 可循环切换样式，不中断录音。选择在当前会话内生效。
 - 点击编辑器上方的 **▶** 播放或停止。**Alt+A** 管理附件，可试听、转写、修改文字、移除或添加文件。
 - 转写完成后，按 **Alt+A** 选中附件，可查看总等待时间、降噪收尾耗时和识别耗时（含上传）。耗时不会发给 Agent。
@@ -86,11 +87,12 @@ bash packages/pi-audio-input/backend/setup.sh --whisper-small
 
 ## 设置
 
-JSONC 文件也可以设置 `mode`、`denoise` 和 `waveform`。环境变量优先。
+JSONC 文件也可以设置 `mode`、`preview`、`denoise` 和 `waveform`。环境变量优先。
 
 | 环境变量 | 取值 |
 |---|---|
 | `PI_AUDIO_INPUT_MODE` | `auto`（本地和自定义命令默认）、`manual`（Alt+A 手动转写，在线默认）、`off`（只发路径） |
+| `PI_AUDIO_INPUT_PREVIEW` | `auto`（默认，自动转写模式下显示本地录音字幕）或 `off`（关闭字幕） |
 | `PI_AUDIO_INPUT_DENOISE` | `auto`（默认，已安装时使用 DPDFNet-8）、`on`（要求降噪）、`off`（使用原声） |
 | `PI_AUDIO_INPUT_KEY`、`PI_AUDIO_INPUT_MANAGE_KEY` | Pi 键名，默认 `alt+m` 和 `alt+a` |
 | `PI_AUDIO_INPUT_WAVEFORM` | 居中样式 `dots`（默认点阵）、`dense`（密点）、`lines`（细线）、`bold`（粗线），单行样式 `bars`（柱状）、`mini`（微型点阵） |

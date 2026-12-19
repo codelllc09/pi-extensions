@@ -13,7 +13,7 @@ bash packages/pi-audio-input/backend/setup.sh
 pi -e ./packages/pi-audio-input/index.ts
 ```
 
-Setup installs [Paraformer Small INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html#csukuangfj-sherpa-onnx-paraformer-zh-small-2024-03-09-chinese-english) for Chinese and English and [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html) for noise suppression. Rerun setup to add missing weights. Both run offline on one CPU thread, one at a time, and exit after each clip.
+Setup installs [Paraformer Small INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html#csukuangfj-sherpa-onnx-paraformer-zh-small-2024-03-09-chinese-english) for Chinese and English and [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html) for noise suppression. Rerun setup to add missing weights. Each worker runs offline on one CPU thread and exits after each clip.
 
 To add multilingual Whisper Small, run the command below. Setup links to the Hugging Face cache and downloads missing files. Pi never downloads weights during transcription.
 
@@ -21,11 +21,12 @@ To add multilingual Whisper Small, run the command below. Setup links to the Hug
 bash packages/pi-audio-input/backend/setup.sh --whisper-small
 ```
 
-With automatic transcription, DPDFNet-8 processes the microphone locally while you record. Transcription and any upload wait for stop and the final samples. Manual transcription, retries and overlapping recordings that cannot start a live worker use the finished WAV. Playback and submitted paths keep the original. Imports skip denoising. If denoising fails, transcription stops before any upload.
+With automatic transcription, DPDFNet-8 processes the microphone locally while you record. Final transcription and any upload wait for stop and the final samples. Manual transcription, retries and overlapping recordings that cannot start a live worker use the finished WAV. Playback and submitted paths keep the original. Imports skip denoising. If denoising fails, transcription stops before any upload.
 
 ## Use
 
-- **Alt+M** starts or stops recording. The waveform and elapsed time appear above the editor. **Esc** cancels. A label such as `[audio1]` appears in the draft.
+- **Alt+M** starts recording and inserts a label such as `[audio1]`. Press it again to stop, **Esc** to cancel or **Enter** to stop and submit.
+- In `auto` mode, local Paraformer previews the last four seconds beside the waveform every 0.8 seconds. Captions may change and never enter the draft or prompt. The selected ASR processes the full recording after stop. Preview is skipped if the local worker is missing or busy.
 - Click the waveform or **↻** while recording to cycle styles for this session. Recording continues uninterrupted.
 - Click **▶** above the editor to play or stop. **Alt+A** opens the attachment menu for playback, transcription, editing, removal or adding files.
 - After transcription, select the clip under **Alt+A** for total wait time, remaining denoising time and ASR time (including any upload). Timings stay out of the prompt.
@@ -86,11 +87,12 @@ Submitted recordings stay under Pi's agent directory in `audio-input/`. Unsubmit
 
 ## Settings
 
-The JSONC file also accepts `mode`, `denoise` and `waveform`. Environment variables take precedence.
+The JSONC file also accepts `mode`, `preview`, `denoise` and `waveform`. Environment variables take precedence.
 
 | Environment variable | Value |
 |---|---|
 | `PI_AUDIO_INPUT_MODE` | `auto` (default for local and custom commands), `manual` (Alt+A, default online), `off` (paths only) |
+| `PI_AUDIO_INPUT_PREVIEW` | `auto` (default, local microphone captions in automatic mode) or `off` |
 | `PI_AUDIO_INPUT_DENOISE` | `auto` (default, use DPDFNet-8 if installed), `on` (require it), `off` (original recording) |
 | `PI_AUDIO_INPUT_KEY`, `PI_AUDIO_INPUT_MANAGE_KEY` | Pi key IDs, default `alt+m` and `alt+a` |
 | `PI_AUDIO_INPUT_WAVEFORM` | Centered `dots` (default), `dense`, `lines`, `bold`, or single-row `bars` and `mini` |

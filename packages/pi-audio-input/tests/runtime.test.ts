@@ -249,7 +249,7 @@ describe("WAV normalization", () => {
 	});
 });
 
-describe("microphone denoising", () => {
+describe("live microphone workers", () => {
 	beforeEach(() => writeFileSync(file, wav()));
 
 	function liveRecorder() {
@@ -273,6 +273,78 @@ describe("microphone denoising", () => {
 		`);
 		return input;
 	}
+
+	it("streams local PCM captions before stop, then reaps the worker without waiting for more input", async () => {
+		const input = liveRecorder();
+		const command = node(`
+			const pcm = Buffer.alloc(2);
+			require("node:fs").readSync(0, pcm);
+			emit(process.pid + "\\n" + pcm.readUInt16LE(0) + "\\n");
+			const text = Buffer.from("字幕\\n");
+			emit(text.subarray(0, 2));
+			emit(text.subarray(2));
+			setInterval(() => {}, 1000);
+		`);
+		const update = vi.fn();
+		const recorder = record(file, undefined, undefined, { command, update });
+		try {
+			await vi.waitFor(() => expect(update).toHaveBeenLastCalledWith("字幕"));
+			expect(update.mock.calls[1][0]).toBe(String(input.readUInt16LE(44)));
+			const pid = Number(update.mock.calls[0][0]);
+			recorder.stop();
+			await recorder.done;
+			expect(() => process.kill(pid, 0)).toThrow();
+			expect(readFileSync(file).equals(input)).toBe(true);
+		} finally {
+			recorder.cancel();
+			await recorder.done.catch(() => {});
+		}
+	});
+
+	it("keeps recording on preview failure and releases the preview slot after cancellation", async () => {
+		liveRecorder();
+		const update = vi.fn();
+		const first = record(file, undefined, undefined, { command: node("process.exit(7)"), update });
+		await waitForFile(file + ".ready");
+		first.stop();
+		await expect(first.done).resolves.toBeUndefined();
+		const next = record(file, undefined, undefined, { command: node('emit("live\\n");setInterval(() => {}, 1000)'), update });
+		try {
+			await vi.waitFor(() => expect(update).toHaveBeenCalledWith("live"));
+			next.cancel();
+			await expect(next.done).rejects.toMatchObject({ name: "AbortError" });
+		} finally {
+			next.cancel();
+			await next.done.catch(() => {});
+		}
+	});
+
+	it("keeps simultaneous recordings independent with at most one caption worker", async () => {
+		liveRecorder();
+		const other = file + ".other";
+		writeFileSync(other + ".source", wav());
+		const command = node('emit("ready\\n");setInterval(() => {}, 1000)');
+		const update = vi.fn();
+		const skipped = vi.fn();
+		const first = record(file, undefined, undefined, { command, update });
+		const second = record(other, undefined, undefined, { command, update: skipped });
+		try {
+			await vi.waitFor(() => expect(update).toHaveBeenCalledWith("ready"));
+			await waitForFile(other + ".ready");
+			second.stop();
+			await second.done;
+			expect(skipped).not.toHaveBeenCalled();
+			expect(durationSeconds(other)).toBe(0.1);
+			await waitForFile(file + ".ready");
+			first.stop();
+			await first.done;
+			expect(readFileSync(file).equals(readFileSync(file + ".source"))).toBe(true);
+		} finally {
+			first.cancel();
+			second.cancel();
+			await Promise.allSettled([first.done, second.done]);
+		}
+	});
 
 	it("streams every PCM sample before stop, waits for the final tail and releases the private copy", async () => {
 		const input = liveRecorder();

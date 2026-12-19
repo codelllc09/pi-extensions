@@ -1,6 +1,8 @@
 /** Translate a rolling window of levels into a theme-aware recording strip. */
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { mixColors, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import {
+	mixColors, replaceControlCharacters, sliceByColumn, stripTerminalSequences, truncateToWidth, visibleWidth,
+} from "@earendil-works/pi-tui";
 import { WAVE_COLUMNS, type Waveform } from "./wav.ts";
 
 // Each row maps the same eight levels to single-cell glyphs, quiet to loud.
@@ -17,7 +19,7 @@ export type WaveStyle = keyof typeof shapes;
 export const WAVE_STYLES = Object.keys(shapes) as WaveStyle[];
 
 export function renderRecording(
-	theme: Theme, width: number, style: WaveStyle, shortcut: string, frame?: Waveform,
+	theme: Theme, width: number, style: WaveStyle, shortcut: string, frame?: Waveform, preview?: string,
 ) {
 	const { levels = [], seconds = 0 } = frame ?? {};
 	const clock = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, "0")).join(":");
@@ -32,16 +34,28 @@ export function renderRecording(
 	const picker = room - visibleWidth(controls) >= 32 ? theme.fg("dim", `↻ ${style.padEnd(5)}   `) : "";
 	const suffix = picker + controls;
 	const available = room - visibleWidth(suffix);
-	const columns = Math.min(WAVE_COLUMNS, Math.max(0, available - (suffix ? 3 : 0)));
+	const content = Math.max(0, available - (suffix ? 3 : 0));
+	// Reserve room even between words so partial updates never move the click targets.
+	const captions = preview !== undefined && content >= 14;
+	const columns = Math.min(WAVE_COLUMNS, captions ? Math.floor(content * 0.4) : content);
+	const caption = captions ? "  " + theme.fg("text", latestWords(preview, content - columns - 2)) : "";
 	const end = start + columns;
 	const middle = Math.floor(shapes[style].length / 2);
 	const waves = draw(theme, style, levels, columns);
 	const lines = waves.map((row, i) => {
 		if (i !== middle) return " ".repeat(Math.min(start, width)) + row;
-		const padding = " ".repeat(Math.max(0, available - columns));
-		return truncateToWidth(prefix + row + padding + suffix, width);
+		const padding = " ".repeat(Math.max(0, available - columns - visibleWidth(caption)));
+		return truncateToWidth(prefix + row + caption + padding + suffix, width);
 	});
 	return { lines, start, end, pickerStart: width - visibleWidth(suffix), pickerWidth: visibleWidth(picker) };
+}
+
+function latestWords(preview: string, width: number) {
+	const text = replaceControlCharacters(stripTerminalSequences(preview))
+		.replace(/[\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").trim();
+	const length = visibleWidth(text);
+	if (length <= width) return text;
+	return "…" + sliceByColumn(text, length - width + 1, width - 1, true);
 }
 
 function draw(theme: Theme, style: WaveStyle, levels: readonly number[], columns: number) {

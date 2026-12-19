@@ -295,12 +295,66 @@ it("cycles the same live samples without changing the draft or another session",
 		expect(h.render()?.join("")).toContain("↻ " + style);
 	}
 	expect(h.render()?.[2]).toContain("00:04");
-	expect(h.ui.getEditorText()).toBe("[audio1]");
+	expect(h.ui.getEditorText()).toBe("[audio1][audio2]");
 	expect(record).toHaveBeenCalledTimes(3);
 	expect(play).not.toHaveBeenCalled();
 	await h.close();
 	await other.close();
 	await Promise.all([pending, otherPending]);
+});
+
+it("keeps rolling captions outside the draft and uses only final ASR when Enter stops recording", async () => {
+	const h = host("auto", "dots", { provider: "minimax-cn" });
+	vi.mocked(getConfig).mockReturnValue({ ...getConfig(), preview: ["local-preview"] });
+	await h.start();
+	const final = deferred<string>();
+	vi.mocked(transcribe).mockReturnValueOnce(final.promise);
+	h.ui.setEditorText("request ");
+	const recording = h.toggle();
+	const captions = vi.mocked(record).mock.calls[0][3]!;
+	expect(captions.command).toEqual(["local-preview"]);
+	captions.update("临时字幕");
+	expect(h.render(110)?.[1]).toContain("临时字幕");
+	captions.update("修改函数");
+	expect(h.render(110)?.[1]).toContain("修改函数");
+	expect(h.render(110)?.join("")).not.toContain("临时字幕");
+	expect(h.ui.getEditorText()).toBe("request [audio1]");
+	expect(transcribe).not.toHaveBeenCalled();
+	const sent = h.enter();
+	expect(h.ui.getEditorText()).toBe("");
+	await recording;
+	captions.update("过期字幕");
+	expect(h.render()?.join("").trim()).toBe("Transcribing…");
+	h.ui.setEditorText("next");
+	final.resolve("final result");
+	const result = await sent;
+	expect(result.action).toBe("transform");
+	expect(result.text).toContain("request [audio: ");
+	expect(result.text).toContain("final result");
+	expect(result.text).not.toMatch(/字幕|修改函数/);
+	expect(h.ui.getEditorText()).toBe("next");
+	expect(h.render()).toEqual([]);
+	expect(transcribe).toHaveBeenCalledOnce();
+	await h.close();
+});
+
+it("cancels just the active marker and ignores captions from a previous recording", async () => {
+	const h = host();
+	vi.mocked(getConfig).mockReturnValue({ ...getConfig(), preview: ["local-preview"] });
+	await h.start();
+	h.ui.setEditorText("a ");
+	const first = h.toggle();
+	const update = vi.mocked(record).mock.calls[0][3]!.update;
+	h.ui.pasteToEditor(" b");
+	[...h.listeners][0]("\x1b");
+	await first;
+	expect(h.ui.getEditorText()).toBe("a  b");
+	const second = h.toggle();
+	update("stale");
+	expect(h.render()?.join("")).not.toContain("stale");
+	expect(transcribe).not.toHaveBeenCalled();
+	await h.close();
+	await second;
 });
 
 function simulateLiveRecording() {
