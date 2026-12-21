@@ -35,7 +35,7 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env, selection?: Sele
 	if (denoise !== "auto" && denoise !== "on" && denoise !== "off") {
 		throw new Error("Set denoise in audio-input.jsonc or PI_AUDIO_INPUT_DENOISE to auto, on or off.");
 	}
-	const shortcut = (env.PI_AUDIO_INPUT_KEY?.trim() || "alt+m") as KeyId;
+	const shortcut = (env.PI_AUDIO_INPUT_KEY?.trim() || "alt+r") as KeyId;
 	const manageShortcut = (env.PI_AUDIO_INPUT_MANAGE_KEY?.trim() || "alt+a") as KeyId;
 	if (shortcut.toLowerCase() === manageShortcut.toLowerCase()) {
 		throw new Error("Choose distinct audio recording and management shortcuts.");

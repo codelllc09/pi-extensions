@@ -48,7 +48,7 @@ describe("audio settings", () => {
 	it("uses the package-local backend independently of the project directory", () => {
 		const backend = resolve(import.meta.dirname, "../backend");
 		expect(getConfig({ PI_AUDIO_INPUT_DENOISE: "off", PI_AUDIO_INPUT_PREVIEW: "off" })).toEqual({
-			mode: "auto", shortcut: "alt+m", manageShortcut: "alt+a", waveform: "dots",
+			mode: "auto", shortcut: "alt+r", manageShortcut: "alt+a", waveform: "dots",
 			localModel: "paraformer-small",
 			transcriber: "Paraformer Small INT8 (zh + en)",
 			backend: [join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py")],

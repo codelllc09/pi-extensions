@@ -25,7 +25,7 @@ bash packages/pi-audio-input/backend/setup.sh --whisper-small
 
 ## 使用
 
-- 按 **Alt+M** 开始录音，草稿里立即出现 `[audio1]` 等标签。再按一次停录，按 **Esc** 取消，按 **Enter** 停录并提交。
+- 按 **Alt+R** 开始录音，草稿里立即出现 `[audio1]` 等标签。再按一次停录，按 **Esc** 取消，按 **Enter** 停录并提交。
 - `auto` 模式下，本地 Paraformer 每 0.8 秒在波形旁预览最近 4 秒的语音。字幕可能变化，不写入草稿或提示词。停录后由所选 ASR 转写完整录音。本地模型未安装或繁忙时跳过预览。
 - 录音中点击波形或 **↻** 可循环切换样式，不中断录音。选择在当前会话内生效。
 - 点击编辑器上方的 **▶** 播放或停止。**Alt+A** 管理附件，可试听、转写、修改文字、移除或添加文件。
@@ -52,7 +52,7 @@ bash packages/pi-audio-input/backend/setup.sh --whisper-small
 
 装好本地模型和 FFmpeg 后，在仓库根目录运行 `npm run check:mic -w pi-audio-input`。先正常、再小声朗读同一句话。每轮按 **Enter** 开始录音，持续 10 秒。**Ctrl+C** 取消。
 
-自测比较原声、增益 +12 dB、100 Hz 陷波及两者叠加的转写与参考句相差多少个字，越少越好。全程离线，只显示分数，每轮结束后清理临时录音。**Alt+M** 不变。
+自测比较原声、增益 +12 dB、100 Hz 陷波及两者叠加的转写与参考句相差多少个字，越少越好。全程离线，只显示分数，每轮结束后清理临时录音。**Alt+R** 不变。
 
 ## 可选的在线转写
 
@@ -94,7 +94,7 @@ JSONC 文件也可以设置 `mode`、`preview`、`denoise` 和 `waveform`。环�
 | `PI_AUDIO_INPUT_MODE` | `auto`（本地和自定义命令默认）、`manual`（Alt+A 手动转写，在线默认）、`off`（只发路径） |
 | `PI_AUDIO_INPUT_PREVIEW` | `auto`（默认，自动转写模式下显示本地录音字幕）或 `off`（关闭字幕） |
 | `PI_AUDIO_INPUT_DENOISE` | `auto`（默认，已安装时使用 DPDFNet-8）、`on`（要求降噪）、`off`（使用原声） |
-| `PI_AUDIO_INPUT_KEY`、`PI_AUDIO_INPUT_MANAGE_KEY` | Pi 键名，默认 `alt+m` 和 `alt+a` |
+| `PI_AUDIO_INPUT_KEY`、`PI_AUDIO_INPUT_MANAGE_KEY` | Pi 键名，默认 `alt+r` 和 `alt+a` |
 | `PI_AUDIO_INPUT_WAVEFORM` | 居中样式 `dots`（默认点阵）、`dense`（密点）、`lines`（细线）、`bold`（粗线），单行样式 `bars`（柱状）、`mini`（微型点阵） |
 | `PI_AUDIO_INPUT_DIR` | 录音保存目录 |
 | `PI_AUDIO_INPUT_COMMAND` | 自定义可执行文件名或路径，不带参数 |
