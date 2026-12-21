@@ -36,7 +36,7 @@ beforeEach(() => {
 	vi.mocked(record).mockImplementation((file) => {
 		writeFileSync(file, "recording");
 		const { promise, resolve, reject } = deferred<void>();
-		return { stop: resolve, cancel: () => reject(cancelled()), done: promise };
+		return { stop: vi.fn(resolve), cancel: vi.fn(() => reject(cancelled())), done: promise };
 	});
 	vi.mocked(convertAudio).mockImplementation(async (_, output) => writeFileSync(output, "converted"));
 	vi.mocked(transcribe).mockResolvedValue("请修改这个函数");
@@ -122,6 +122,8 @@ function host(mode: Config["mode"] = "auto", waveform: Config["waveform"] = "dot
 			ui.setEditorText("");
 			return hooks.input({ text, source: "interactive" });
 		},
+		promptStart: () => hooks.ui_prompt_start({ type: "ui_prompt_start", reason: "ui_prompt", kind: "select" }),
+		promptEnd: () => hooks.ui_prompt_end({ type: "ui_prompt_end", reason: "ui_prompt", kind: "select" }),
 	};
 }
 
@@ -324,7 +326,10 @@ it("keeps rolling captions outside the draft and uses only final ASR when Enter 
 	expect(h.ui.getEditorText()).toBe("");
 	await recording;
 	captions.update("过期字幕");
-	expect(h.render()?.join("").trim()).toBe("Transcribing…");
+	const view = h.render()?.join("") ?? "";
+	expect(view).toContain("▶ [audio1]");
+	expect(view).toContain("Transcribing…");
+	expect(view).not.toContain("过期字幕");
 	h.ui.setEditorText("next");
 	final.resolve("final result");
 	const result = await sent;
@@ -652,6 +657,40 @@ it("waits for a clip when another extension resends queued input", async () => {
 	await h.close();
 });
 
+it("lets a waiting clip use path only or be removed from the pending message", async () => {
+	const h = host();
+	await h.start();
+	const pending = deferred<string>();
+	vi.mocked(transcribe).mockReturnValueOnce(pending.promise);
+	await h.capture();
+	const submission = h.enter();
+	await tick();
+	expect(h.render()?.join("")).toContain("Transcribing…");
+	await h.manage("[audio1]", "Use path only");
+	pending.resolve("late transcript");
+	const result = await submission;
+	expect(result).toMatchObject({ action: "transform" });
+	expect(result.text).toBe(`[audio: ${vi.mocked(record).mock.calls[0][0]}]`);
+	await h.close();
+});
+
+it("strips a removed waiting clip label from the restored message", async () => {
+	const h = host();
+	await h.start();
+	const pending = deferred<string>();
+	vi.mocked(transcribe).mockReturnValueOnce(pending.promise);
+	await h.capture();
+	h.ui.setEditorText("before [audio1] after");
+	const submission = h.enter();
+	await tick();
+	await h.manage("[audio1]", "Remove");
+	pending.resolve("late transcript");
+	expect(await submission).toEqual({ action: "handled" });
+	expect(h.ui.getEditorText()).toBe("before  after");
+	expect(h.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Audio removed."), "warning");
+	await h.close();
+});
+
 it("waits for all clips including live denoising and expands duplicate references in draft order", async () => {
 	const h = host();
 	await h.start();
@@ -839,6 +878,39 @@ it("cancels in-flight conversion on session switch and only cleans owned files",
 	expect(existsSync(file)).toBe(true);
 	expect(existsSync(other)).toBe(true);
 	expect(existsSync(converted)).toBe(false);
+	await h.close();
+});
+
+it("does not cancel a recording for Esc while a UI prompt is open", async () => {
+	const h = host("off");
+	await h.start();
+	h.ui.setEditorText("draft");
+	const recording = h.toggle();
+	expect(h.render()?.[1]).toContain("REC");
+	const input = [...h.listeners][0];
+	h.promptStart();
+	expect(input("\x1b")).toBeUndefined();
+	expect(h.render()?.[1]).toContain("REC");
+	h.promptEnd();
+	expect(input("\x1b")).toEqual({ consume: true });
+	await recording;
+	expect(h.ui.getEditorText()).toBe("draft");
+	await h.close();
+});
+
+it("stops a recording on Enter in the terminal listener", async () => {
+	const h = host();
+	await h.start();
+	const recording = h.toggle();
+	const input = [...h.listeners][0];
+	h.promptStart();
+	input("\r");
+	expect(vi.mocked(record).mock.results[0].value.stop).not.toHaveBeenCalled();
+	h.promptEnd();
+	expect(input("\r")).toBeUndefined();
+	expect(vi.mocked(record).mock.results[0].value.stop).toHaveBeenCalledOnce();
+	await recording;
+	expect(h.render()?.join("")).not.toContain("REC");
 	await h.close();
 });
 

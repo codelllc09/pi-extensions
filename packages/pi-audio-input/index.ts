@@ -48,16 +48,19 @@ interface Recording {
 
 export default function audioInput(pi: ExtensionAPI) {
 	const config = getConfig();
+	const prompts = { depth: 0 };
 	let session: ReturnType<typeof openSession> | undefined;
 	function close() {
 		const previous = session;
 		session = undefined;
 		return previous?.close();
 	}
-	pi.on("session_start", (_, ctx) => {
-		const cleanup = close();
-		if (ctx.mode === "tui") session = openSession(ctx, getConfig());
-		return cleanup;
+	pi.on("ui_prompt_start", () => { prompts.depth++; });
+	pi.on("ui_prompt_end", () => { prompts.depth = Math.max(0, prompts.depth - 1); });
+	pi.on("session_start", async (_, ctx) => {
+		await close();
+		prompts.depth = 0;
+		if (ctx.mode === "tui") session = openSession(ctx, getConfig(), prompts);
 	});
 	pi.on("session_shutdown", close);
 	pi.on("input", (event) => session?.submit(event));
@@ -79,7 +82,7 @@ export default function audioInput(pi: ExtensionAPI) {
 	});
 }
 
-function openSession(ctx: ExtensionContext, config: Config) {
+function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: number }) {
 	const { ui, cwd, modelRegistry } = ctx;
 	const lookup = (id: string, baseUrl?: string) => lookupPiKey(modelRegistry, id, baseUrl);
 	const clips = new Map<string, Clip>();
@@ -91,13 +94,20 @@ function openSession(ctx: ExtensionContext, config: Config) {
 	let player: { clip: Clip; controller: AbortController } | undefined;
 	let work = Promise.resolve();
 	let waiting = 0;
+	const waitingClips = new Map<Clip, number>();
 	let refresh = () => {};
 	let closed = false;
 
 	const unsubscribe = ui.onTerminalInput((data) => {
-		if (!recording || !matchesKey(data, "escape")) return;
-		recording.cancel();
-		return { consume: true };
+		if (!recording || prompts.depth > 0) return;
+		if (matchesKey(data, "escape")) {
+			recording.cancel();
+			return { consume: true };
+		}
+		// Pi can queue Enter behind another prompt before this input hook runs.
+		if (matchesKey(data, "enter") && references(ui.getEditorText()).includes(recording.clip)) {
+			recording.stop();
+		}
 	});
 	ui.setWidget(WIDGET, (tui, theme) => {
 		let rows: Clip[] = [];
@@ -197,6 +207,7 @@ function openSession(ctx: ExtensionContext, config: Config) {
 	async function waitForAudio(event: InputEvent, used: Clip[], active?: Recording): Promise<InputEventResult> {
 		// Pi already cleared the editor. Keep this input hook pending, not the next draft.
 		waiting++;
+		for (const clip of used) waitingClips.set(clip, (waitingClips.get(clip) ?? 0) + 1);
 		refresh();
 		try {
 			if (active) {
@@ -211,12 +222,26 @@ function openSession(ctx: ExtensionContext, config: Config) {
 			const jobs = used.flatMap(clip => clip.job ? [clip.job] : []);
 			await Promise.allSettled(jobs.map(job => job.done));
 			if (closed) return { action: "handled" };
-			if (jobs.some(job => job.controller.signal.aborted)) {
-				return unsent(event, "Transcription cancelled.");
+			const missing = used.filter(clip => !clips.has(clip.label));
+			const text = missing.reduce((value, clip) => value.replaceAll(clip.label, ""), event.text);
+			const remaining = used.filter(clip => clips.has(clip.label));
+			const cleaned = { ...event, text };
+			if (!remaining.length) {
+				if (!text.trim()) return { action: "handled" };
+				return unsent(cleaned, missing.length ? "Audio removed." : "Transcription cancelled.");
 			}
-			return expand(event, used);
+			if (jobs.some(job => job.controller.signal.aborted) &&
+				!remaining.every(clip => clip.pathOnly || clip.transcript)) {
+				return unsent(cleaned, "Transcription cancelled.");
+			}
+			return expand(cleaned, remaining);
 		} finally {
 			waiting--;
+			for (const clip of used) {
+				const count = (waitingClips.get(clip) ?? 0) - 1;
+				if (count > 0) waitingClips.set(clip, count);
+				else waitingClips.delete(clip);
+			}
 			refresh();
 		}
 	}
@@ -260,7 +285,9 @@ function openSession(ctx: ExtensionContext, config: Config) {
 	}
 
 	function attachments() {
-		return references(ui.getEditorText()).filter(clip => clip !== recording?.clip);
+		const visible = references(ui.getEditorText());
+		for (const clip of waitingClips.keys()) if (!visible.includes(clip)) visible.push(clip);
+		return visible.filter(clip => clip !== recording?.clip);
 	}
 
 	async function toggleRecording() {
