@@ -25,15 +25,22 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-/** mtime the model last saw for this path (its own successful write counts). */
-const known = new Map<string, number>();
-
+// Match pi's write tool. Its path resolver is internal to the host.
 export function resolvePath(p: string, ctx: ExtensionContext): string {
-	let s = p.trim();
-	if (s.startsWith("~/")) s = path.join(os.homedir(), s.slice(2));
-	return path.isAbsolute(s) ? s : path.resolve(ctx.cwd, s);
+	let s = p.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
+	const windows = process.platform === "win32";
+	if (windows && !s.includes("\\")) {
+		// Git Bash, WSL and Cygwin spell the drive as /d, /mnt/d or /cygdrive/d.
+		const drive = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(s);
+		if (drive) s = drive[1].toUpperCase() + ":/" + (drive[2] ?? "");
+	}
+	if (s === "~") return os.homedir();
+	if (s.startsWith("~/") || (windows && s.startsWith("~\\"))) s = path.join(os.homedir(), s.slice(2));
+	if (s.startsWith("file://")) s = fileURLToPath(s);
+	return path.isAbsolute(s) ? path.resolve(s) : path.resolve(ctx.cwd, s);
 }
 
 /** Freshness lookup that never throws; unknown/failed stats return null. */
@@ -78,6 +85,8 @@ export function decide(size: number, seenAt: number | undefined, cur: number | n
 export default function (pi: ExtensionAPI) {
 	if (process.env.PI_WRITE_GUARD === "off") return;
 
+	// Each extension instance tracks only its own successful reads and writes.
+	const known = new Map<string, number>();
 	pi.on("session_start", async () => {
 		known.clear();
 	});

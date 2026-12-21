@@ -24,6 +24,9 @@ or edited it itself this session (its own writes refresh the record, so
 consecutive writes never self-block). New and empty files always pass. Blocked
 calls return an actionable reason; `edit` is never gated.
 
+Each session keeps its own read history. The guard also checks `@path` and
+`file://` URLs, plus Git Bash, WSL and Cygwin drive paths on Windows.
+
 ## Install
 
 ```bash

@@ -35,6 +35,9 @@ describe("resolvePath", () => {
 	it("expands ~ and resolves relative paths against cwd", () => {
 		// The literal ~/ prefix is input syntax on both platforms.
 		expect(resolvePath("~/x.md", ctx)).toBe(join(homedir(), "x.md"));
+		expect(resolvePath("~", ctx)).toBe(homedir());
+		if (process.platform === "win32") expect(resolvePath("~\\x.md", ctx)).toBe(join(homedir(), "x.md"));
+		expect(resolvePath(" file.md", ctx)).toBe(join(cwd, " file.md"));
 		expect(resolvePath(join("a", "b.ts"), ctx)).toBe(join(cwd, "a", "b.ts"));
 		const absolute = join(tmpdir(), "outside.md");
 		expect(resolvePath(absolute, ctx)).toBe(absolute);

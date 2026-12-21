@@ -7,7 +7,7 @@ module.exports = {
 			comment: 'Zero npm dependencies at runtime: only node: builtins and the @earendil-works host',
 			severity: 'error',
 			from: { path: '(^|/)write-guard\\.ts$' },
-			to: { pathNot: '^(node:|child_process|fs|util|path|os|node_modules/@earendil-works)' },
+			to: { pathNot: '^(node:|child_process|fs|util|path|os|url$|node_modules/@earendil-works)' },
 		},
 		{
 			name: 'no-circular',
