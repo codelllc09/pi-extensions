@@ -15,7 +15,7 @@ Object.assign(process.env, {
 	PI_AUTOBG_TOUCH_S: "10",
 	PI_AUTOBG_CLEANUP: "0",
 });
-const { default: autobg, AutoBgState, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts } = await import("../autobg.ts");
+const { default: autobg, AutoBgState, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts, shellInvocation } = await import("../autobg.ts");
 
 function openSession(id) {
 	const handlers = {};
@@ -49,6 +49,25 @@ function openSession(id) {
 		close: handlers.session_shutdown,
 	};
 }
+
+test("shell transport keeps commands out of argv where pi expects env or stdin", () => {
+	const base = { PATH: "/bin" };
+
+	const argv = shellInvocation({ args: ["-c"] }, "echo hi", base);
+	assert.deepEqual(argv, { args: ["-c", "echo hi"], env: base, fromStdin: false });
+
+	const stdin = shellInvocation({ args: ["-s"], commandTransport: "stdin" }, "echo hi", base);
+	assert.deepEqual(stdin, { args: ["-s"], env: base, fromStdin: true });
+
+	const runner = { args: ["-c", ": runner"], commandTransport: "env" };
+	const env = shellInvocation(runner, "echo hi", base);
+	assert.deepEqual(env, {
+		args: ["-c", ": runner"],
+		env: { PATH: "/bin", PI_BASH_COMMAND: "echo hi" },
+		fromStdin: false,
+	});
+	assert.deepEqual(base, { PATH: "/bin" });
+});
 
 test("exit codes preserve failures and identify signals", () => {
 	assert.equal(shellExitCode({ exitCode: 0 }), 0);
