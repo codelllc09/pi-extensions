@@ -28,4 +28,5 @@ jobs:
           -w packages/pi-copy-reply
           -w packages/pi-quote-blocks
           -w packages/pi-session-topics
+          -w packages/pi-audio-input
       - run: npm run check -w packages/pi-transcribe
