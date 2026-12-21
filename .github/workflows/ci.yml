@@ -18,35 +18,39 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - id: install
         run: npm ci
       - run: npm run typecheck
-      # Collect independent failures after a successful install.
+
+      # Report every package even if another check fails.
+      - run: npm test -w packages/pi-img-paste
+        if: &installed ${{ !cancelled() && steps.install.outcome == 'success' }}
+      - run: npm test -w packages/pi-copy-reply
+        if: *installed
+      - run: npm test -w packages/pi-quote-blocks
+        if: *installed
+      - run: npm test -w packages/pi-session-topics
+        if: *installed
+      - run: npm test -w packages/pi-stderr-guard
+        if: *installed
+      - run: npm test -w packages/pi-write-guard
+        if: *installed
+      - run: npm test -w packages/pi-audio-input
+        if: *installed
+
       # Full ASR and slow watchdog tests stay in the local suite.
-      - name: Run fast workspace tests
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: >-
-          npm test
-          -w packages/pi-img-paste
-          -w packages/pi-copy-reply
-          -w packages/pi-quote-blocks
-          -w packages/pi-session-topics
-          -w packages/pi-audio-input
-          -w packages/pi-stderr-guard
-          -w packages/pi-write-guard
-      - name: Test task status and Bash process handling
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: >-
-          node --test --test-concurrency=1
-          packages/pi-taskwatcher/tests/run-python-tests.mjs
-          packages/pi-taskwatcher/tests/test-autobg-bash.mjs
-      - name: Check pi-transcribe
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: npm run check -w packages/pi-transcribe
+      - run: node packages/pi-taskwatcher/tests/run-python-tests.mjs
+        if: *installed
+      - run: node packages/pi-taskwatcher/tests/test-autobg-bash.mjs
+        if: *installed
+      - run: npm run check -w packages/pi-transcribe
+        if: *installed
