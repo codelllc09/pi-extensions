@@ -8,9 +8,17 @@ devDependencies 里的宿主版本各包自钉，升级前复核该包用到的 
 插件专属说明在 `.agents/skills/<插件>/SKILL.md`：**任务提到哪个插件就只读哪个 skill，
 不提及不要加载**。这些 skill 随仓库管理，不随 npm 包发布。本文件只放所有包共用的规则。
 
+## 跨平台协作
+
+- 所有插件须同时适配 Linux 与 Windows。topic 分支可以有候选提交，合入主分支前须在 Linux 与 Windows 双端测试同一个 commit。
+- 源码只通过 git 流转（push/fetch/PR 或 bundle），不用文件同步代替提交；Windows 测试使用独立检出，结束后不留未提交改动。
+- 按任务建短期分支，不按操作系统维护长期分支。任一端都可提交或提 PR，但合并目标须明确，禁止跨主题分支合并。
+- 平台差异按 `process.platform` 隔离；跨平台适配默认不改变 Linux 行为，如需改变须单独说明影响。
+- 测试使用 `os.tmpdir()`、`path.join()` 和平台条件，不写死 `/tmp`、`python3`、POSIX 信号或正斜杠路径；纯函数可显式接收平台参数以便双端单测。
+- 合入前在真实 Windows 环境补测 Git Bash、进程树、控制台编码等平台专用路径。
+
 ## 共享规则
 
-- 所有插件须同时适配 Linux 与 Windows；任何插件改动必须在 Linux 与 Windows 双端完成测试。
 - 结论必须实测：未验证的断言不写进文档、提交信息或回复。
 - README 面向用户，只写当前用法。维护约束进对应 skill，迁移原因和历史差异进 CHANGELOG。
 - UX 对齐 pi 原生习惯；入口宁少勿多，一个功能一套实现。
