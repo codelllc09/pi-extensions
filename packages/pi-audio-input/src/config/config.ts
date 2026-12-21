@@ -8,6 +8,36 @@ import { backendDir, defaultLocal, type LocalModel } from "./local.ts";
 import type { Service } from "./providers.ts";
 import { readSettings, resolveSelection, type Selection } from "./settings.ts";
 
+const KEY_SYMBOLS = new Set([
+	"`", "-", "=", "[", "]", "\\", ";", "'", ",", ".", "/",
+	"!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+", "|", "~", "{", "}", ":", "<", ">", "?",
+]);
+const KEY_NAMES = new Set([
+	"escape", "esc", "enter", "return", "tab", "space", "backspace", "delete", "insert", "clear",
+	"home", "end", "pageup", "pagedown", "up", "down", "left", "right",
+	...Array.from({ length: 12 }, (_, index) => "f" + (index + 1)),
+]);
+
+function keyId(value: string | undefined, name: string, fallback: KeyId): KeyId {
+	const trimmed = value?.trim() || fallback;
+	let rest = trimmed.toLowerCase();
+	const modifiers = new Set<string>();
+	while (true) {
+		const match = /^(ctrl|shift|alt|super)\+(.*)$/.exec(rest);
+		if (!match) break;
+		if (modifiers.has(match[1])) throw invalidShortcut(name);
+		modifiers.add(match[1]);
+		rest = match[2];
+	}
+	const valid = rest.length === 1 ? /[a-z0-9]/.test(rest) || KEY_SYMBOLS.has(rest) : KEY_NAMES.has(rest);
+	if (!valid) throw invalidShortcut(name);
+	return trimmed as KeyId;
+}
+
+function invalidShortcut(name: string) {
+	return new Error(`Set ${name} to a valid key such as alt+c.`);
+}
+
 export interface Config {
 	mode: "auto" | "manual" | "off";
 	backend: string[] | Service;
@@ -27,16 +57,16 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env, selection?: Sele
 	if (service) service.maxConcurrentChunks = settings.maxConcurrentChunks;
 	const custom = selection ? undefined : env.PI_AUDIO_INPUT_COMMAND?.trim();
 	if (custom && settings.provider) throw new Error("Choose either a provider or PI_AUDIO_INPUT_COMMAND.");
-	const mode = env.PI_AUDIO_INPUT_MODE || settings.mode || (service ? "manual" : "auto");
+	const mode = env.PI_AUDIO_INPUT_MODE?.trim() || settings.mode || (service ? "manual" : "auto");
 	if (mode !== "auto" && mode !== "manual" && mode !== "off") {
 		throw new Error("Set mode in audio-input.jsonc or PI_AUDIO_INPUT_MODE to auto, manual or off.");
 	}
-	const denoise = env.PI_AUDIO_INPUT_DENOISE || settings.denoise || "auto";
+	const denoise = env.PI_AUDIO_INPUT_DENOISE?.trim() || settings.denoise || "auto";
 	if (denoise !== "auto" && denoise !== "on" && denoise !== "off") {
 		throw new Error("Set denoise in audio-input.jsonc or PI_AUDIO_INPUT_DENOISE to auto, on or off.");
 	}
-	const shortcut = (env.PI_AUDIO_INPUT_KEY?.trim() || "alt+c") as KeyId;
-	const manageShortcut = (env.PI_AUDIO_INPUT_MANAGE_KEY?.trim() || "alt+a") as KeyId;
+	const shortcut = keyId(env.PI_AUDIO_INPUT_KEY, "PI_AUDIO_INPUT_KEY", "alt+c");
+	const manageShortcut = keyId(env.PI_AUDIO_INPUT_MANAGE_KEY, "PI_AUDIO_INPUT_MANAGE_KEY", "alt+a");
 	if (shortcut.toLowerCase() === manageShortcut.toLowerCase()) {
 		throw new Error("Choose distinct audio recording and management shortcuts.");
 	}
@@ -53,7 +83,7 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env, selection?: Sele
 		throw new Error("PI_AUDIO_INPUT_TRANSCRIBER must be a short, single-line name without markup.");
 	}
 	const python = [join(backendDir, ".venv/bin/python"), "-I", "-B"];
-	const preview = env.PI_AUDIO_INPUT_PREVIEW || settings.preview || "auto";
+	const preview = env.PI_AUDIO_INPUT_PREVIEW?.trim() || settings.preview || "auto";
 	if (preview !== "auto" && preview !== "off") {
 		throw new Error("Set preview in audio-input.jsonc or PI_AUDIO_INPUT_PREVIEW to auto or off.");
 	}

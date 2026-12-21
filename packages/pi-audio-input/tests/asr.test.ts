@@ -25,7 +25,8 @@ afterEach(() => {
 it("starts offline even with a Pi key and searches configured providers first without showing credentials", () => {
 	const items = choices({}, getConfig({}), false, id => id === "zai-coding-cn" ? "key" : undefined);
 	expect(items[0]).toMatchObject({ value: "local/paraformer-small", label: "✓★ local/paraformer-small" });
-	expect(items[0].description).toContain("zh + en");
+	expect(items[0].description).toMatch(/Offline · /);
+	expect(items[0].description).toMatch(/zh \+ en|Run backend\/setup\.sh/);
 	expect(search(items, "glm")[0].selection.provider).toBe("zai-coding-cn");
 	expect(exactChoice(items, "glm-asr-2512")).toBeUndefined();
 	expect(exactChoice(items, "zai/glm-asr-2512")?.selection.provider).toBe("zai");
@@ -124,11 +125,12 @@ it("offers the configured MiniMax region before a bare international ID without 
 it("offers every custom model and avoids guessing when a provider has several", () => {
 	const settings = { providers: { studio: {
 		api: "openai-transcriptions" as const, apiKey: "private-key", baseUrl: "https://example.invalid/v1",
-		models: [{ id: "one" }, { id: "speech/two" }],
+		models: [{ id: "one", name: "Studio One" }, { id: "speech/two" }],
 	} } };
 	const items = choices(settings, getConfig({}), false, () => undefined);
 	expect(exactChoice(items, "studio")).toBeUndefined();
 	expect(exactChoice(items, "studio/speech/two")?.selection).toEqual({ provider: "studio", model: "speech/two" });
+	expect(exactChoice(items, "studio/one")?.description).toContain("Studio One");
 	expect(JSON.stringify(items)).not.toContain("private-key");
 	expect(search(items, "studio").filter(i => i.selection.provider === "studio")).toHaveLength(2);
 });
@@ -165,6 +167,14 @@ it("keeps comments, nested fields and concurrent configuration changes on each s
 	expect(readSettings()).toEqual({ providers: { deepseek: { apiKey: "x//y,}/*keep*/" } }, mode: "manual" });
 	expect(readFileSync(file, "utf8")).toContain(nested);
 	expect(readFileSync(file, "utf8")).toContain("/*keep 1*/");
+});
+
+it("reads BOM-prefixed CRLF settings and writes updates in CRLF", () => {
+	writeFileSync(file, '\uFEFF{\r\n  // keep\r\n  "mode": "manual"\r\n}\r\n');
+	expect(readSettings()).toEqual({ mode: "manual" });
+	saveSelection({ provider: "deepseek" });
+	expect(readSettings()).toEqual({ mode: "manual", provider: "deepseek" });
+	expect(readFileSync(file, "utf8")).toContain("\r\n");
 });
 
 it("leaves a locked directory untouched and reads the latest settings on retry", () => {

@@ -176,6 +176,7 @@ it("validates nested settings without leaking secrets or permitting endpoint sub
 		{ deepseek: extra }, { "zai-coding-cn": { apiKey: "!private" } }, { "zai-coding-cn": { invalid: "private" } },
 		{ openai: { ...extra, baseUrl: "http://example.invalid" } }, { openai: { baseUrl: withCredentials.href } },
 		{ minimax: { models: [{ id: "invalid-->" }] } }, { "zai-coding-cn": { models: [{ id: "a" }, { id: "a" }] } },
+		{ "zai-coding-cn": { models: [{ id: "a", name: "bad -->" }] } },
 		{ qwen: { maxAudioSeconds: 0 } }, { "zai-coding-cn": { maxAudioBytes: 44 } },
 	]) {
 		configure({ providers });

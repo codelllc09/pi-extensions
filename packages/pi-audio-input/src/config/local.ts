@@ -11,10 +11,12 @@ export const defaultLocal = localModels[0].id;
 export const backendDir = join(import.meta.dirname, "..", "..", "backend");
 
 export function installHint(id?: LocalModel, root = backendDir) {
-	if (!id || id === defaultLocal) return;
-	const files = ["model.bin", "config.json", "tokenizer.json", "vocabulary.txt"];
+	if (!id) return;
+	const files = id === defaultLocal
+		? ["tokens.txt", "model.int8.onnx"]
+		: ["model.bin", "config.json", "tokenizer.json", "vocabulary.txt"];
 	if (!existsSync(join(root, ".venv/bin/python")) ||
 		!files.every(file => existsSync(join(root, "model", id, file)))) {
-		return "Run backend/setup.sh --" + id;
+		return id === defaultLocal ? "Run backend/setup.sh" : "Run backend/setup.sh --" + id;
 	}
 }

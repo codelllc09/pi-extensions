@@ -20,6 +20,18 @@ afterEach(() => {
 });
 
 describe("audio settings", () => {
+	it("reports missing default weights and python", () => {
+		const model = join(dir, "model", "paraformer-small");
+		expect(installHint("paraformer-small", dir)).toBe("Run backend/setup.sh");
+		mkdirSync(join(dir, ".venv/bin"), { recursive: true });
+		writeFileSync(join(dir, ".venv/bin/python"), "");
+		expect(installHint("paraformer-small", dir)).toBe("Run backend/setup.sh");
+		mkdirSync(model, { recursive: true });
+		writeFileSync(join(model, "tokens.txt"), "");
+		expect(installHint("paraformer-small", dir)).toBe("Run backend/setup.sh");
+		writeFileSync(join(model, "model.int8.onnx"), "");
+		expect(installHint("paraformer-small", dir)).toBeUndefined();
+	});
 	it("checks the optional local worker and all Whisper files without loading it", () => {
 		const id = "whisper-small";
 		const hint = "Run backend/setup.sh --whisper-small";
@@ -160,5 +172,17 @@ describe("audio settings", () => {
 		expect(() => getConfig({ PI_AUDIO_INPUT_WAVEFORM: "wave" })).toThrow(/WAVEFORM/);
 		expect(() => getConfig({ PI_AUDIO_INPUT_MODE: "of" })).toThrow(/MODE/);
 		expect(() => getConfig({ PI_AUDIO_INPUT_KEY: "Alt+A" })).toThrow(/distinct/);
+		for (const value of ["alt-c", "ctrl+shift", "alt+c+k", "ctrl+ctrl+c", "f13", "alt+"]) {
+			expect(() => getConfig({ PI_AUDIO_INPUT_KEY: value })).toThrow(/PI_AUDIO_INPUT_KEY/);
+			expect(() => getConfig({ PI_AUDIO_INPUT_MANAGE_KEY: value })).toThrow(/PI_AUDIO_INPUT_MANAGE_KEY/);
+		}
+		expect(getConfig({ PI_AUDIO_INPUT_KEY: " Alt+C ", PI_AUDIO_INPUT_MANAGE_KEY: "f6" }))
+			.toMatchObject({ shortcut: "Alt+C" });
+	});
+	it("trims mode, denoise and preview overrides", () => {
+		expect(getConfig({ PI_AUDIO_INPUT_MODE: " auto ", PI_AUDIO_INPUT_DENOISE: " off ", PI_AUDIO_INPUT_PREVIEW: " off " }))
+			.toMatchObject({ mode: "auto", denoiser: undefined, preview: undefined });
+		expect(getConfig({ PI_AUDIO_INPUT_MODE: "   ", PI_AUDIO_INPUT_DENOISE: "   ", PI_AUDIO_INPUT_PREVIEW: "   " }))
+			.toMatchObject({ mode: "auto" });
 	});
 });

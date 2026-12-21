@@ -66,7 +66,7 @@ export function saveSelection(selection: Selection) {
 
 function read(file: string) {
 	try {
-		return readFileSync(file, "utf8");
+		return readFileSync(file, "utf8").replace(/^\uFEFF/, "");
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return "{}\n";
 		throw new Error("Cannot read audio-input.jsonc.");

@@ -66,7 +66,8 @@ export function selectService(id: string, definitions?: Record<string, Definitio
 	};
 	// Show the destination, never the URL path or credentials.
 	const name = options.baseUrl ? new URL(options.baseUrl).host : profile(provider).name;
-	return { service, label: selected ? name + " · " + selected : name };
+	const modelName = entry?.name ?? selected;
+	return { service, label: selected ? name + " · " + modelName : name };
 }
 
 export function checkDefinitions(value: unknown): asserts value is Record<string, Definition> {
@@ -103,7 +104,7 @@ export function checkDefinitions(value: unknown): asserts value is Record<string
 			for (const entry of field) {
 				if (!object(entry) || !modelId(entry.id) || ids.has(entry.id) ||
 					Object.keys(entry).some(k => !["id", "name", "maxAudioSeconds", "maxAudioBytes"].includes(k)) ||
-					(entry.name !== undefined && !text(entry.name))) throw invalid();
+					(entry.name !== undefined && (!text(entry.name) || /[<>\p{Zl}\p{Zp}]|--/u.test(entry.name)))) throw invalid();
 				checkLimits(entry);
 				ids.add(entry.id);
 			}
