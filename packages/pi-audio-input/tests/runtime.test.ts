@@ -274,6 +274,15 @@ describe("WAV normalization", () => {
 		}
 	});
 
+	const ffplay = spawnSync("ffplay", ["-version"], { stdio: "ignore" });
+	it.skipIf(ffplay.status !== 0)("plays a local WAV through ffplay with a dummy audio device", async () => {
+		vi.stubEnv("SDL_AUDIODRIVER", "dummy");
+		vi.stubEnv("SDL_AUDIO_DRIVER", "dummy");
+		vi.spyOn(devices, "player").mockImplementation(path => makePlayer(path, "win32"));
+		writeFileSync(file, wav());
+		await expect(play(file, controller.signal)).resolves.toBeUndefined();
+	});
+
 	it.skipIf(ffmpeg.status !== 0)("converts 8 kHz to mono 16 kHz with FFmpeg and refuses to overwrite", async () => {
 		const output = join(dir, "normalized.wav");
 		writeFileSync(file, wav(8000));

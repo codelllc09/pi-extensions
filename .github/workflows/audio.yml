@@ -1,0 +1,74 @@
+name: Audio integration
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    paths: &audio
+      - .github/workflows/audio.yml
+      - packages/pi-audio-input/.gitattributes
+      - packages/pi-audio-input/package.json
+      - packages/pi-audio-input/backend/**
+      - packages/pi-audio-input/src/audio/**
+      - packages/pi-audio-input/src/config/local.ts
+      - packages/pi-audio-input/tests/test_*.py
+      - packages/pi-audio-input/tests/runtime.test.ts
+      - packages/pi-audio-input/tests/devices.test.ts
+  pull_request:
+    paths: *audio
+
+permissions:
+  contents: read
+
+jobs:
+  audio:
+    if: github.event.deleted != true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: false
+      - name: Install FFmpeg on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install FFmpeg on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-Location $env:RUNNER_TEMP
+          $build = 'ffmpeg-9.0.2-essentials_build'
+          $url = 'https://github.com/GyanD/codexffmpeg/releases/download/9.0.2'
+          curl.exe -fsSL --retry 3 "$url/$build.7z" -o ffmpeg.7z
+          $sha = '4705843ccaaf54257c16ad90f3e952ece33c17df964ecf7bfdbb0f49c7171077'
+          if ((Get-FileHash ffmpeg.7z).Hash -ne $sha) { throw 'FFmpeg checksum mismatch' }
+          7z x -mmt2 ffmpeg.7z
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\$build\bin"
+      - name: Record and play synthetic audio without using hardware
+        shell: bash
+        run: |
+          ffmpeg -version
+          ffplay -version
+          if [[ "$RUNNER_OS" == Windows ]]; then ffmpeg -hide_banner -devices | grep dshow; fi
+          npm ci -w packages/pi-audio-input
+          npm test -w packages/pi-audio-input -- tests/devices.test.ts tests/runtime.test.ts
+      - name: Install and test the offline model and denoiser
+        shell: bash
+        run: |
+          bash packages/pi-audio-input/backend/setup.sh
+          npm run test:backend -w packages/pi-audio-input
+          test -z "$(git status --porcelain)"
