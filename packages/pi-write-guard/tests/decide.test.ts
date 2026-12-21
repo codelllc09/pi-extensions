@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { decide, resolvePath } from "../write-guard";
 
 describe("decide", () => {
@@ -28,10 +30,13 @@ describe("decide", () => {
 });
 
 describe("resolvePath", () => {
-	const ctx = { cwd: "/tmp/project" } as never;
+	const cwd = join(tmpdir(), "project");
+	const ctx = { cwd } as never;
 	it("expands ~ and resolves relative paths against cwd", () => {
-		expect(resolvePath("~/x.md", ctx)).toMatch(/\/x\.md$/);
-		expect(resolvePath("a/b.ts", ctx)).toBe("/tmp/project/a/b.ts");
-		expect(resolvePath("/abs", ctx)).toBe("/abs");
+		// The literal ~/ prefix is input syntax on both platforms.
+		expect(resolvePath("~/x.md", ctx)).toBe(join(homedir(), "x.md"));
+		expect(resolvePath(join("a", "b.ts"), ctx)).toBe(join(cwd, "a", "b.ts"));
+		const absolute = join(tmpdir(), "outside.md");
+		expect(resolvePath(absolute, ctx)).toBe(absolute);
 	});
 });

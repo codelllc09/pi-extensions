@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
 import { setCellDimensions } from "@earendil-works/pi-tui";
 import { draftFigureNumbers, figureLabelAtColumn, figureViewport, upgradePastePaths } from "../img-paste";
 
-const TMP = "/tmp";
+// The matcher must treat spaces and regex metacharacters in the directory literally.
+const TMP = join(tmpdir(), "paste [1]");
 const U = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
-const CLIP = `${TMP}/pi-clipboard-${U}.png`;
-const CLIP_JPG = `${TMP}/pi-clipboard-${U}.jpg`;
+const PNG = `pi-clipboard-${U}.png`;
+const CLIP = join(TMP, PNG);
+const CLIP_JPG = join(TMP, `pi-clipboard-${U}.jpg`);
 const ok = (p: string) => (p.endsWith(".png") || p.endsWith(".jpg") ? Buffer.from("x") : null);
 
 describe("upgradePastePaths", () => {
@@ -13,7 +17,7 @@ describe("upgradePastePaths", () => {
 		const r = upgradePastePaths(`check this ${CLIP} please`, TMP, ok);
 		expect(r?.text).toBe(`check this [image: ${CLIP}] please`);
 		expect(r?.images).toEqual([{ data: Buffer.from("x").toString("base64"), mimeType: "image/png" }]);
-		expect(upgradePastePaths(CLIP, `${TMP}/`, ok)?.text).toBe(`[image: ${CLIP}]`);
+		expect(upgradePastePaths(CLIP, TMP + sep, ok)?.text).toBe(`[image: ${CLIP}]`);
 	});
 
 	it("dedups repeated mentions and maps extensions to MIME types", () => {
@@ -27,12 +31,12 @@ describe("upgradePastePaths", () => {
 		expect(upgradePastePaths(CLIP, TMP, () => null)).toBeUndefined();
 		expect(upgradePastePaths("no artifacts here", TMP, ok)).toBeUndefined();
 		// Outside tmpdir or wrong prefix/short-uuid: not matched.
-		expect(upgradePastePaths(`/var/tmp/pi-clipboard-${U}.png`, TMP, ok)).toBeUndefined();
-		expect(upgradePastePaths(`${TMP}/pi-clipboard-short.png`, TMP, ok)).toBeUndefined();
+		expect(upgradePastePaths(join(tmpdir(), "other", PNG), TMP, ok)).toBeUndefined();
+		expect(upgradePastePaths(join(TMP, "pi-clipboard-short.png"), TMP, ok)).toBeUndefined();
 		// Non-image extension of the same prefix: not matched.
-		expect(upgradePastePaths(`${TMP}/pi-clipboard-${U}.txt`, TMP, ok)).toBeUndefined();
+		expect(upgradePastePaths(join(TMP, `pi-clipboard-${U}.txt`), TMP, ok)).toBeUndefined();
 		// Artifacts of the retired pi-look takeover are no longer matched.
-		expect(upgradePastePaths(`${TMP}/pi-look-${U}.png`, TMP, ok)).toBeUndefined();
+		expect(upgradePastePaths(join(TMP, `pi-look-${U}.png`), TMP, ok)).toBeUndefined();
 	});
 
 	it("never double-wraps a reference; a bare second occurrence still is", () => {
@@ -42,8 +46,8 @@ describe("upgradePastePaths", () => {
 
 	it("ignores substrings of other paths", () => {
 		// A real path in the same message cannot cause a substring elsewhere to be wrapped.
-		const r = upgradePastePaths(`${CLIP}. /var${CLIP} ${CLIP}.bak`, TMP, ok);
-		expect(r?.text).toBe(`[image: ${CLIP}]. /var${CLIP} ${CLIP}.bak`);
+		const r = upgradePastePaths(`${CLIP}. prefix${CLIP} ${CLIP}.bak`, TMP, ok);
+		expect(r?.text).toBe(`[image: ${CLIP}]. prefix${CLIP} ${CLIP}.bak`);
 	});
 });
 
