@@ -185,7 +185,8 @@ function openSession(ctx: ExtensionContext, config: Config) {
 	}
 
 	function submit(event: InputEvent) {
-		if (event.source !== "interactive" || !clips.size) return;
+		// Other extensions can queue mid-turn input and resend it with source "extension".
+		if ((event.source !== "interactive" && event.source !== "extension") || !clips.size) return;
 		const used = references(event.text);
 		if (!used.length) return;
 		const active = recording && used.includes(recording.clip) ? recording : undefined;

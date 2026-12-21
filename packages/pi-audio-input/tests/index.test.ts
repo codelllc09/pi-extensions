@@ -590,8 +590,10 @@ it("adds a playable reference, edits its transcript, and retains the submitted f
 	h.ui.editor.mockResolvedValue("改这里");
 	await h.manage("[audio2]", "Edit transcript");
 	const text = h.ui.getEditorText();
-	expect(h.input(text, "extension")).toBeUndefined();
 	expect(h.input(text, "rpc")).toBeUndefined();
+	const queued = h.input(text, "extension");
+	expect(queued).toMatchObject({ action: "transform" });
+	expect(queued.text).toContain(`Keep [fig1] [audio1] [audio: ${file}]\n<!-- Begin transcript.`);
 	const sent = h.input(text);
 	expect(sent.action).toBe("transform");
 	expect(sent.text).toContain(`Keep [fig1] [audio1] [audio: ${file}]\n<!-- Begin transcript.`);
@@ -629,6 +631,24 @@ it("sends once after the referenced ASR finishes, leaving the next draft alone",
 	expect(h.ui.getEditorText()).toBe("next draft");
 	expect(h.render()).toEqual([]);
 	later.resolve("unrelated");
+	await h.close();
+});
+
+it("waits for a clip when another extension resends queued input", async () => {
+	const h = host();
+	await h.start();
+	const pending = deferred<string>();
+	vi.mocked(transcribe).mockReturnValueOnce(pending.promise);
+	await h.capture();
+	expect(await h.input("plain queued text", "extension")).toBeUndefined();
+	const submission = Promise.resolve(h.input("queued [audio1]", "extension"));
+	await tick();
+	expect(h.render()?.join("")).toContain("Transcribing…");
+	pending.resolve("queued transcript");
+	const result = await submission;
+	expect(result).toMatchObject({ action: "transform" });
+	expect(result.text).toContain("[audio: ");
+	expect(result.text).toContain("queued transcript");
 	await h.close();
 });
 
