@@ -73,7 +73,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def configure_output() -> None:
+    # Windows pipes often default to a legacy code page (GBK/cp1252); keep output UTF-8.
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
+
+
 def main() -> int:
+    configure_output()
     parser = build_parser()
     args = parser.parse_args()
     command = args.cmd

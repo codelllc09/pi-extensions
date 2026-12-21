@@ -49,6 +49,9 @@ python3 scripts/task_status.py sync --id asr --total 153 --done-file out/_done.j
 python3 scripts/task_status.py done --id asr
 ```
 
+Windows 上用 `python` 代替 `python3`；`set` 的返回结果会按当前平台给出
+解释器和带引号的脚本路径。
+
 同一台机器上，CLI 和 pi 共用任务锁。CLI 保留已有归属，使用 `sync` 前请先设置。
 `sync` 获取锁后才读取结果文件。
 

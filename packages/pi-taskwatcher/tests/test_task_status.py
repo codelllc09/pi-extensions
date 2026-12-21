@@ -42,7 +42,7 @@ class TaskStatusTest(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, "-B", SCRIPTS / "task_status.py", *args],
             env={**os.environ, "PI_TASK_STATUS_DIR": str(self.status)},
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, encoding="utf-8", timeout=5,
         )
         if success:
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -102,6 +102,28 @@ class TaskStatusTest(unittest.TestCase):
         self.cli("set", "--id", "a", "--done", "4", success=False)
         self.assertTrue(self.task.is_symlink())
         self.assertEqual(target.read_text(), '{"done":3,"total":5}')
+
+    def test_unicode_output_ignores_legacy_stdout_encoding(self):
+        script = [sys.executable, "-B", str(SCRIPTS / "task_status.py")]
+        for encoding in ("gbk", "cp1252"):
+            with self.subTest(encoding=encoding):
+                task_id = f"a-{encoding}"
+                env = {**os.environ, "PI_TASK_STATUS_DIR": str(self.status), "PYTHONIOENCODING": encoding}
+                set_result = subprocess.run(
+                    [*script, "set", "--id", task_id, "--label", "进度", "--total", "1"],
+                    env=env, capture_output=True, timeout=5,
+                )
+                self.assertEqual(set_result.returncode, 0, set_result.stderr.decode("utf-8", "replace"))
+                self.assertIn("◆ 进度 0/1", set_result.stdout.decode("utf-8"))
+                done_result = subprocess.run(
+                    [*script, "done", "--id", task_id],
+                    env=env, capture_output=True, timeout=5,
+                )
+                self.assertEqual(done_result.returncode, 0, done_result.stderr.decode("utf-8", "replace"))
+                self.assertIn("✓ 进度 1/1", done_result.stdout.decode("utf-8"))
+                ls_result = subprocess.run([*script, "ls"], env=env, capture_output=True, timeout=5)
+                self.assertEqual(ls_result.returncode, 0, ls_result.stderr.decode("utf-8", "replace"))
+                self.assertIn("✓ 进度 1/1", ls_result.stdout.decode("utf-8"))
 
     def test_fractional_progress_from_external_writer(self):
         self.task.write_text('{"done":1.5,"total":2.5}')

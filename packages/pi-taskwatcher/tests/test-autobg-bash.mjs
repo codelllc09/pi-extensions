@@ -15,7 +15,7 @@ Object.assign(process.env, {
 	PI_AUTOBG_TOUCH_S: "10",
 	PI_AUTOBG_CLEANUP: "0",
 });
-const { default: autobg, AutoBgState, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts } = await import("../autobg.ts");
+const { default: autobg, AutoBgState, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts, shellInvocation, silenceHint } = await import("../autobg.ts");
 
 function openSession(id) {
 	const handlers = {};
@@ -50,6 +50,38 @@ function openSession(id) {
 	};
 }
 
+test("shell transport keeps commands out of argv where pi expects env or stdin", () => {
+	const base = { PATH: "/bin" };
+
+	const argv = shellInvocation({ args: ["-c"] }, "echo hi", base);
+	assert.deepEqual(argv, { args: ["-c", "echo hi"], env: base, fromStdin: false });
+
+	const stdin = shellInvocation({ args: ["-s"], commandTransport: "stdin" }, "echo hi", base);
+	assert.deepEqual(stdin, { args: ["-s"], env: base, fromStdin: true });
+
+	const runner = { args: ["-c", ": runner"], commandTransport: "env" };
+	const env = shellInvocation(runner, "echo hi", base);
+	assert.deepEqual(env, {
+		args: ["-c", ": runner"],
+		env: { PATH: "/bin", PI_BASH_COMMAND: "echo hi" },
+		fromStdin: false,
+	});
+	assert.deepEqual(base, { PATH: "/bin" });
+});
+
+test("silence hints use platform-specific inspect and kill commands", () => {
+	assert.equal(
+		silenceHint(4321, "/tmp/task.log", "linux"),
+		"inspect the process (ps; the log at /tmp/task.log), " +
+			"and if it is stuck, kill 4321 and proceed differently.",
+	);
+	assert.equal(
+		silenceHint(4321, "C:\\tmp\\task.log", "win32"),
+		"inspect the process (tasklist /FI \"PID eq 4321\"; the log at C:\\tmp\\task.log), " +
+			"and if it is stuck, kill it with taskkill /PID 4321 /T /F and proceed differently.",
+	);
+});
+
 test("exit codes preserve failures and identify signals", () => {
 	assert.equal(shellExitCode({ exitCode: 0 }), 0);
 	assert.equal(shellExitCode({ exitCode: 23 }), 23);
@@ -61,6 +93,47 @@ test("preflight failures never start a background task", async () => {
 	const onData = () => assert.fail("unexpected output");
 	await assert.rejects(runBash(new AutoBgState({}), "echo x", root, { onData, signal: AbortSignal.abort() }), /aborted/);
 	await assert.rejects(runBash(new AutoBgState({}), "echo x", join(root, "absent"), { onData }), /Working directory/);
+});
+
+test("aborting a foreground command stops its child processes", { timeout: 10000 }, async () => {
+	const controller = new AbortController();
+	let output = "";
+	let pid;
+	const running = runBash(new AutoBgState({}), "node -e 'console.log(process.pid); setTimeout(() => {}, 60000)'", root, {
+		timeout: 30,
+		onData: (chunk) => { output += chunk.toString(); },
+		signal: controller.signal,
+	});
+	try {
+		for (let i = 0; i < 100 && !pid; i++) {
+			await sleep(50);
+			pid = Number(/(\d+)/.exec(output)?.[1]) || undefined;
+		}
+		assert.ok(pid, `child pid not reported: ${JSON.stringify(output)}`);
+		controller.abort();
+		await assert.rejects(running, /aborted/);
+		let alive = true;
+		for (let i = 0; i < 40; i++) {
+			await sleep(50);
+			try {
+				process.kill(pid, 0);
+			} catch {
+				alive = false;
+				break;
+			}
+		}
+		assert.equal(alive, false, `child process ${pid} survived abort`);
+	} finally {
+		controller.abort();
+		await running.catch(() => {});
+		if (pid) {
+			try {
+				process.kill(pid, "SIGKILL");
+			} catch {
+				/* already gone */
+			}
+		}
+	}
 });
 
 test("an exited shell keeps its status during the output grace period", async () => {

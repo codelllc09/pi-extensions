@@ -4,7 +4,10 @@
 
 /// <reference lib="es2024.promise" />
 
-import { createBashTool, getShellConfig, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+	createBashTool, getShellConfig, SHELL_COMMAND_ENV_VAR,
+	type ExtensionAPI, type ExtensionContext, type ShellConfig,
+} from "@earendil-works/pi-coding-agent";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import * as fs from "node:fs/promises";
@@ -189,13 +192,12 @@ export async function runBash(state: AutoBgState, command: string, cwd: string, 
 // pi chooses the shell. Node's spawn starts the process and opens its output pipes.
 function startShell(state: AutoBgState, command: string, cwd: string, env?: NodeJS.ProcessEnv) {
 	const shell = getShellConfig();
-	const fromStdin = shell.commandTransport === "stdin";
-	const args = fromStdin ? shell.args : [...shell.args, command];
+	const { args, env: shellEnv, fromStdin } = shellInvocation(shell, command, env);
 	const child = spawn(shell.shell, args, {
 		cwd,
 		// On Unix, give the shell its own process group so Esc can stop the group.
 		detached: process.platform !== "win32",
-		env: env ?? process.env,
+		env: shellEnv,
 		stdio: [fromStdin ? "pipe" : "ignore", "pipe", "pipe"],
 		windowsHide: true,
 	});
@@ -206,6 +208,21 @@ function startShell(state: AutoBgState, command: string, cwd: string, env?: Node
 		child.stdin?.end(command);
 	}
 	return child;
+}
+
+// Map pi's shell transport to spawn arguments and environment.
+// Windows Git Bash receives the command in PI_BASH_COMMAND instead of argv.
+export function shellInvocation(
+	shell: Pick<ShellConfig, "args" | "commandTransport">, command: string, env?: NodeJS.ProcessEnv,
+) {
+	const transport = shell.commandTransport ?? "argv";
+	const fromStdin = transport === "stdin";
+	const args = transport === "argv" ? [...shell.args, command] : shell.args;
+	const baseEnv = env ?? process.env;
+	const shellEnv = transport === "env"
+		? { ...baseEnv, [SHELL_COMMAND_ENV_VAR]: command }
+		: baseEnv;
+	return { args, env: shellEnv, fromStdin };
 }
 
 // The deadline hands off a running shell. An earlier exit cancels the deadline.
@@ -259,6 +276,28 @@ async function waitInForeground(child: ChildProcess, options: BashOptions, foreg
 }
 
 function killTree(pid: number) {
+	if (process.platform === "win32") {
+		// Windows has no process groups; taskkill /T stops the shell and its children.
+		const taskkill = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+		const fallback = () => {
+			try {
+				process.kill(pid, "SIGKILL");
+			} catch {
+				/* The shell may already be gone. */
+			}
+		};
+		try {
+			const child = spawn(taskkill, ["/F", "/T", "/PID", String(pid)], {
+				stdio: "ignore",
+				detached: true,
+				windowsHide: true,
+			});
+			child.once("error", fallback);
+		} catch {
+			fallback();
+		}
+		return;
+	}
 	try {
 		process.kill(-pid, "SIGKILL"); // detached process group
 	} catch {
@@ -426,6 +465,20 @@ async function updateBackground(state: AutoBgState, task: BackgroundTask) {
 	reportSilence(state, task, silent);
 }
 
+// Name the platform-specific commands for inspecting and stopping a silent task.
+export function silenceHint(
+	pid: number | undefined,
+	logPath: string,
+	platform: NodeJS.Platform = process.platform,
+): string {
+	if (platform === "win32") {
+		return `inspect the process (tasklist /FI "PID eq ${pid}"; the log at ${logPath}), ` +
+			`and if it is stuck, kill it with taskkill /PID ${pid} /T /F and proceed differently.`;
+	}
+	return `inspect the process (ps; the log at ${logPath}), ` +
+		`and if it is stuck, kill ${pid} and proceed differently.`;
+}
+
 function reportSilence(state: AutoBgState, task: BackgroundTask, silent: number) {
 	const duration = formatDuration(Date.now() - task.startedAt);
 	const { id, command, logPath, child } = task;
@@ -442,8 +495,7 @@ function reportSilence(state: AutoBgState, task: BackgroundTask, silent: number)
 			`has run ${duration} with no log output for ${formatDuration(silent)}. ` +
 			`command: ${command.trim().split("\n")[0]?.slice(0, 72)}\n` +
 			"If this is expected (quiet long run: sleep, training, transfer), ignore. " +
-			`If suspicious: inspect the process (ps; the log at ${logPath}), ` +
-			`and if it is stuck, kill ${child.pid} and proceed differently.`,
+			`If suspicious: ${silenceHint(child.pid, logPath)}`,
 	);
 }
 

@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DIR = mkdtempSync(join(tmpdir(), "task-status-e2e-"));
@@ -12,7 +12,8 @@ process.on("exit", () => rmSync(DIR, { recursive: true, force: true }));
 process.env.PI_TASK_STATUS_DIR = DIR;
 process.env.PI_TASK_REFRESH_MS = "500";
 const CLI = fileURLToPath(new URL("../scripts/task_status.py", import.meta.url));
-const run = (args) => spawnSync("python3", [CLI, ...args], { encoding: "utf-8" });
+const PYTHON = process.platform === "win32" ? "python" : "python3";
+const run = (args) => spawnSync(PYTHON, [CLI, ...args], { encoding: "utf-8" });
 
 const mod = await import("../taskwatcher.ts");
 const sent = [];
@@ -62,11 +63,15 @@ ok(lastLine().includes("E2E 4/5 80%"), `poll loop rendered external write: "${la
 console.log("3. educator text: resolved CLI path + JSON recipe");
 let r = await call({ action: "set", id: "edu", label: "Edu", total: 3 });
 const edu = r.content[0].text;
-const recipe = /python3 (.+task_status\.py) (bump .+)/.exec(edu);
-ok(recipe && isAbsolute(recipe[1]), "CLI path resolved to an absolute task_status.py");
+const recipe = new RegExp(`${PYTHON} "([^"]+task_status\\.py)" (bump .+)`).exec(edu);
+ok(recipe && isAbsolute(recipe[1]) && resolve(recipe[1]) === CLI,
+	"CLI path resolved to this package's quoted task_status.py");
 const example = run(recipe?.[2].split(/\s+/) ?? []);
 ok(example.status === 0 && example.stdout.includes("Edu 1/3"), "the suggested bump command advances the task");
 ok(edu.includes('"done":N') && edu.includes("updated"), "JSON recipe embedded");
+ok(edu.includes(process.platform === "win32"
+	? "command -v jq >/dev/null && jq --argjson"
+	: "  jq --argjson"), "jq recipe matches platform");
 ok(edu.includes("Watchdog"), "watchdog notice embedded");
 
 console.log("4. stale and hidden markers");

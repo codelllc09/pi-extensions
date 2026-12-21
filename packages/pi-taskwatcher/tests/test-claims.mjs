@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+const PYTHON = process.platform === "win32" ? "python" : "python3";
 const worker = process.argv[2] === "--claim-worker";
 const dir = worker ? process.env.PI_TASK_STATUS_DIR : await mkdtemp(join(tmpdir(), "pi-claims-"));
 const file = join(dir, "job.json");
@@ -202,7 +203,7 @@ raise SystemExit(cli.main())
 	for (const mode of ["bump", "command", "done", "auto"]) {
 		test(`CLI bump overlaps with ${mode}`, async () => {
 			await writeFile(file, JSON.stringify({ id: "job", done: 10, total: 100, updated: --updated }));
-			const cli = spawn("python3", ["-B", "-c", pauseBeforeSave, "bump", "--id", "job", "-q"], {
+			const cli = spawn(PYTHON, ["-B", "-c", pauseBeforeSave, "bump", "--id", "job", "-q"], {
 				cwd: new URL("../scripts/", import.meta.url),
 				stdio: ["pipe", "pipe", "inherit"],
 			});
