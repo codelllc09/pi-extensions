@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
 import { WAVE_STYLES, type WaveStyle } from "../audio/waveform.ts";
-import { backendDir, defaultLocal, type LocalModel } from "./local.ts";
+import { backendDir, backendPython, defaultLocal, type LocalModel } from "./local.ts";
 import type { Service } from "./providers.ts";
 import { readSettings, resolveSelection, type Selection } from "./settings.ts";
 
@@ -82,7 +82,7 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env, selection?: Sele
 	if (custom && (transcriber.length > 80 || /[<>\p{Cc}\p{Zl}\p{Zp}]|--/u.test(transcriber))) {
 		throw new Error("PI_AUDIO_INPUT_TRANSCRIBER must be a short, single-line name without markup.");
 	}
-	const python = [join(backendDir, ".venv/bin/python"), "-I", "-B"];
+	const python = [backendPython(), "-I", "-B"];
 	const preview = env.PI_AUDIO_INPUT_PREVIEW?.trim() || settings.preview || "auto";
 	if (preview !== "auto" && preview !== "off") {
 		throw new Error("Set preview in audio-input.jsonc or PI_AUDIO_INPUT_PREVIEW to auto or off.");

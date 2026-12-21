@@ -1,12 +1,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { catalog } from "../src/config/catalog.ts";
 import { getConfig } from "../src/config/config.ts";
 import { installHint } from "../src/config/local.ts";
 
+const pythonPath = process.platform === "win32" ? join(".venv", "Scripts", "python.exe") : join(".venv", "bin", "python");
+const setup = process.platform === "win32" ? "Run uv run --managed-python backend/setup.py" : "Run backend/setup.sh";
 let dir: string;
 const template = readFileSync(resolve(import.meta.dirname, "../audio-input.jsonc"), "utf8");
 const configure = (value: string) => writeFileSync(join(dir, "audio-input.jsonc"), value);
@@ -22,19 +24,19 @@ afterEach(() => {
 describe("audio settings", () => {
 	it("reports missing default weights and python", () => {
 		const model = join(dir, "model", "paraformer-small");
-		expect(installHint("paraformer-small", dir)).toBe("Run backend/setup.sh");
-		mkdirSync(join(dir, ".venv/bin"), { recursive: true });
-		writeFileSync(join(dir, ".venv/bin/python"), "");
-		expect(installHint("paraformer-small", dir)).toBe("Run backend/setup.sh");
+		expect(installHint("paraformer-small", dir)).toBe(setup);
+		mkdirSync(dirname(join(dir, pythonPath)), { recursive: true });
+		writeFileSync(join(dir, pythonPath), "");
+		expect(installHint("paraformer-small", dir)).toBe(setup);
 		mkdirSync(model, { recursive: true });
 		writeFileSync(join(model, "tokens.txt"), "");
-		expect(installHint("paraformer-small", dir)).toBe("Run backend/setup.sh");
+		expect(installHint("paraformer-small", dir)).toBe(setup);
 		writeFileSync(join(model, "model.int8.onnx"), "");
 		expect(installHint("paraformer-small", dir)).toBeUndefined();
 	});
 	it("checks the optional local worker and all Whisper files without loading it", () => {
 		const id = "whisper-small";
-		const hint = "Run backend/setup.sh --whisper-small";
+		const hint = setup + " --whisper-small";
 		const model = join(dir, "model", id);
 		mkdirSync(model, { recursive: true });
 		expect(installHint(id, dir)).toBe(hint);
@@ -42,8 +44,8 @@ describe("audio settings", () => {
 			writeFileSync(join(model, file), "");
 		}
 		expect(installHint(id, dir)).toBe(hint);
-		mkdirSync(join(dir, ".venv/bin"), { recursive: true });
-		writeFileSync(join(dir, ".venv/bin/python"), "");
+		mkdirSync(dirname(join(dir, pythonPath)), { recursive: true });
+		writeFileSync(join(dir, pythonPath), "");
 		expect(installHint(id, dir)).toBeUndefined();
 		rmSync(join(model, "tokenizer.json"));
 		expect(installHint(id, dir)).toBe(hint);
@@ -63,13 +65,13 @@ describe("audio settings", () => {
 			mode: "auto", shortcut: "alt+c", manageShortcut: "alt+a", waveform: "dots",
 			localModel: "paraformer-small",
 			transcriber: "Paraformer Small INT8 (zh + en)",
-			backend: [join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py")],
+			backend: [join(backend, pythonPath), "-I", "-B", join(backend, "transcribe.py")],
 			directory: join(getAgentDir(), "audio-input"),
 		});
 	});
 	it("only uses the bundled bilingual model for captions, including with cloud ASR", () => {
 		const root = resolve(import.meta.dirname, "../backend");
-		const python = join(root, ".venv/bin/python");
+		const python = join(root, pythonPath);
 		const ready = existsSync(python) && ["model.int8.onnx", "tokens.txt"].every(name =>
 			existsSync(join(root, "model/paraformer-small", name)));
 		configure('{"provider":"azure","mode":"auto","preview":"auto"}');
@@ -81,7 +83,7 @@ describe("audio settings", () => {
 	});
 	it("detects the local denoiser independently of the recognizer and respects per-instance overrides", () => {
 		const root = resolve(import.meta.dirname, "../backend");
-		const command = [join(root, ".venv/bin/python"), "-I", "-B", join(root, "denoise.py")];
+		const command = [join(root, pythonPath), "-I", "-B", join(root, "denoise.py")];
 		expect(getConfig({}).denoiser).toEqual(existsSync(join(root, "model/dpdfnet8.onnx")) ? command : undefined);
 		configure('{"provider":"azure", "denoise":"on"}');
 		const previous = getConfig({});

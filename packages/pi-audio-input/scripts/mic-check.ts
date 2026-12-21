@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { promisify } from "node:util";
+import { backendDir as backend, backendPython } from "../src/config/local.ts";
 import { privateDirectory } from "../src/private.ts";
 import { record, transcribe } from "../src/audio/runtime.ts";
 
 const prompt = "请在这个函数里添加一个参数，保留原来的逻辑，然后运行测试。";
 const run = promisify(execFile);
-const backend = join(import.meta.dirname, "../backend");
-const local = [join(backend, ".venv/bin/python"), "-I", "-B", join(backend, "transcribe.py")];
+const local = [backendPython(), "-I", "-B", join(backend, "transcribe.py")];
 const notch = "bandreject=frequency=100:width_type=q:width=15:precision=f64";
 const gain = "volume=12dB";
 const variants = [

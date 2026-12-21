@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as devices from "../src/audio/devices.ts";
 import { convertAudio, durationSeconds, play, record, transcribe } from "../src/audio/runtime.js";
+import { setupCommand } from "../src/config/local.ts";
 import { uploadChunks, watchWaveform } from "../src/audio/wav.ts";
 import { post } from "../src/cloud/cloud-http.ts";
 import { recognize } from "../src/cloud/cloud.ts";
@@ -689,7 +690,7 @@ describe("transcription", () => {
 		const cmd = [...node('emit("partial"); require("node:fs").writeSync(2, "secret"); process.exitCode = 17'), "token"];
 		await expect(transcribe(cmd, file, controller.signal)).rejects.toThrow(/^Transcription failed \(exit 17\)\.$/);
 		await expect(transcribe([join(dir, "secret")], file, controller.signal))
-			.rejects.toThrow(/^Could not start transcription\. Run backend\/setup.sh or check PI_AUDIO_INPUT_COMMAND\.$/);
+			.rejects.toThrow(new Error(`Could not start transcription. Run ${setupCommand} or check PI_AUDIO_INPUT_COMMAND.`));
 		await expect(transcribe([], file, controller.signal)).rejects.toThrow(/Missing/);
 		await expect(transcribe(node('emit("  ")'), file, controller.signal)).rejects.toThrow(/no text/);
 	});

@@ -41,7 +41,8 @@ def preview(source: BinaryIO, output: BinaryIO) -> None:
 
 def load_recognizer() -> sherpa_onnx.OfflineRecognizer:
     if not all((MODEL / name).is_file() for name in ("model.int8.onnx", "tokens.txt")):
-        raise FileNotFoundError("Run backend/setup.sh to install bilingual Paraformer Small.")
+        setup = "uv run --managed-python backend/setup.py" if sys.platform == "win32" else "backend/setup.sh"
+        raise FileNotFoundError(f"Run {setup} to install bilingual Paraformer Small.")
     return sherpa_onnx.OfflineRecognizer.from_paraformer(
         tokens=str(MODEL / "tokens.txt"),
         paraformer=str(MODEL / "model.int8.onnx"),
@@ -89,4 +90,4 @@ if __name__ == "__main__":
     if sys.argv[1] == "--preview":
         preview(sys.stdin.buffer, sys.stdout.buffer)
     else:
-        print(transcribe(sys.argv[1]))
+        sys.stdout.buffer.write(transcribe(sys.argv[1]).encode("utf-8") + b"\n")

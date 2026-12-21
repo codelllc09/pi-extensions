@@ -64,4 +64,4 @@ if __name__ == "__main__":
     os.environ.update(
         HF_HUB_OFFLINE="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
     )
-    sys.stdout.write(transcribe(Path(sys.argv[1]), sys.argv[2]))
+    sys.stdout.buffer.write(transcribe(Path(sys.argv[1]), sys.argv[2]).encode("utf-8"))

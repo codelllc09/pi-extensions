@@ -1,6 +1,5 @@
-"""Exercise the local recognizer after running backend/setup.sh."""
+"""Exercise the local recognizer after offline setup."""
 import runpy
-import select
 import subprocess
 import sys
 import tempfile
@@ -8,6 +7,7 @@ import time
 import unittest
 import wave
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -45,7 +45,8 @@ class TranscriptionTest(unittest.TestCase):
     def test_missing_model_reports_install_command(self):
         self.write_audio()
         with patch.dict(backend["transcribe"].__globals__, MODEL=Path(self.path).parent):
-            with self.assertRaisesRegex(FileNotFoundError, "backend/setup.sh"):
+            setup = "uv run --managed-python backend/setup.py" if sys.platform == "win32" else "backend/setup.sh"
+            with self.assertRaisesRegex(FileNotFoundError, setup):
                 backend["transcribe"](self.path)
 
     def test_cpu_and_chunk_limits(self):
@@ -93,8 +94,13 @@ class TranscriptionTest(unittest.TestCase):
             worker.stdin.flush()
             worker.stdin.write(bytes(25600 - 3001))
             worker.stdin.flush()
-            self.assertTrue(select.select([worker.stdout], [], [], 10)[0])
-            self.assertEqual(worker.stdout.readline(), b"\n")
+            # Windows select() does not accept a pipe. Kill first if the read times out.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                try:
+                    self.assertEqual(pool.submit(worker.stdout.readline).result(timeout=10), b"\n")
+                except TimeoutError:
+                    worker.kill()
+                    raise
             self.assertIsNone(worker.poll())
             remaining, _ = worker.communicate(bytes(320), timeout=10)
             self.assertEqual(remaining, b"")

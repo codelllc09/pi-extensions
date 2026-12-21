@@ -12,7 +12,7 @@
     "check:mic": "node --experimental-strip-types scripts/mic-check.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --maxWorkers=1 --minWorkers=1",
-    "test:backend": "backend/.venv/bin/python -I -B tests/test_transcribe.py"
+    "test:backend": "uv run --project backend --no-sync python -I -B tests/test_transcribe.py"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

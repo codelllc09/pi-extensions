@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 import { privateDirectory, windowsTool } from "../private.ts";
+import { setupCommand } from "../config/local.ts";
 import type { Service } from "../config/providers.ts";
 import { detectMicrophone, player, recorder } from "./devices.ts";
 import { durationSeconds, recordingPcm, watchWaveform, type Waveform } from "./wav.ts";
@@ -210,7 +211,7 @@ function run(
 	const interactive = tool === "FFmpeg recording";
 	// Never surface the backend's argv, stderr or partial stdout on errors.
 	const failed = () => new Error(tool === "Transcription"
-		? "Could not start transcription. Run backend/setup.sh or check PI_AUDIO_INPUT_COMMAND."
+		? `Could not start transcription. Run ${setupCommand} or check PI_AUDIO_INPUT_COMMAND.`
 		: `Could not start ${tool}. Check installation and permissions.`);
 	let child: ChildProcess;
 	try {
@@ -286,7 +287,7 @@ function run(
 			// pw-record 1.6.12 exits 1 on SIGINT. record() still verifies the final WAV.
 			const stopped = tool === "pw-record" && stopping && code === 1;
 			if (error) reject(error);
-			else if (code !== 0 && tool === "Denoising") reject(new Error("Denoising failed. Run backend/setup.sh or disable denoising."));
+			else if (code !== 0 && tool === "Denoising") reject(new Error(`Denoising failed. Run ${setupCommand} or disable denoising.`));
 			else if (code !== 0 && !stopped) reject(new Error(`${tool} failed${code == null ? "" : ` (exit ${code})`}.`));
 			else if ((tool === "pw-record" || interactive) && !stopping) reject(new Error("Recording stopped unexpectedly."));
 			else accept(output?.toString("utf8", 0, length).trim() ?? "");

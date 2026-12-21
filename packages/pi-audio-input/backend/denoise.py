@@ -29,7 +29,8 @@ def process(read: Callable[[], bytes], destination: str, expected: int | None = 
     config.model.provider = "cpu"
     config.model.num_threads = 1
     if not MODEL.is_file() or not config.validate():
-        raise ValueError("Run backend/setup.sh to install DPDFNet-8")
+        setup = "uv run --managed-python backend/setup.py" if sys.platform == "win32" else "backend/setup.sh"
+        raise ValueError(f"Run {setup} to install DPDFNet-8")
     model = sherpa_onnx.OnlineSpeechDenoiser(config)
     if model.sample_rate != RATE:
         raise ValueError("Expected a 16 kHz denoiser")

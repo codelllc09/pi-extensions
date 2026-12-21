@@ -9,19 +9,19 @@ Record or attach audio in the Pi terminal editor. Listen and correct the transcr
 - Linux requires PipeWire (`pw-record`, `pw-play`).
 - Windows requires `ffmpeg` with DirectShow and `ffplay` on PATH. For multiple microphones, run `ffmpeg -hide_banner -list_devices true -f dshow -i dummy` and set `PI_AUDIO_INPUT_DEVICE` to the desired audio device name.
 
-FFmpeg converts imports that aren't 16 kHz mono PCM16 WAV. For offline recognition on Linux, install uv, curl, flock, tar and bzip2. From the repository root, run
+FFmpeg converts imports that aren't 16 kHz mono PCM16 WAV. Linux uses `flock` for saving settings. For offline recognition, install uv and curl, then run from the repository root
 
 ```sh
-bash packages/pi-audio-input/backend/setup.sh
+uv run --managed-python packages/pi-audio-input/backend/setup.py
 pi -e ./packages/pi-audio-input/index.ts
 ```
 
-Setup installs [Paraformer Small INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html#csukuangfj-sherpa-onnx-paraformer-zh-small-2024-03-09-chinese-english) for Chinese and English and [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html) for noise suppression. Rerun setup to add missing weights. Each worker runs offline on one CPU thread and exits after each clip.
+The existing `bash packages/pi-audio-input/backend/setup.sh` command also works on Linux. Setup installs [Paraformer Small INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html#csukuangfj-sherpa-onnx-paraformer-zh-small-2024-03-09-chinese-english) for Chinese and English and [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html) for noise suppression. Rerun setup to add missing weights. Each worker runs offline on one CPU thread and exits after each clip.
 
 To add multilingual Whisper Small, run the command below. Setup links to the Hugging Face cache and downloads missing files. Pi never downloads weights during transcription.
 
 ```sh
-bash packages/pi-audio-input/backend/setup.sh --whisper-small
+uv run --managed-python packages/pi-audio-input/backend/setup.py --whisper-small
 ```
 
 With automatic transcription, DPDFNet-8 processes the microphone locally while you record. Final transcription and any upload wait for stop and the final samples. Manual transcription, retries and overlapping recordings that cannot start a live worker use the finished WAV. Playback and submitted paths keep the original. Imports skip denoising. If denoising fails, transcription stops before any upload.

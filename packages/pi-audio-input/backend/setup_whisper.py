@@ -1,4 +1,5 @@
 """Locate or download Whisper Small during explicit setup only."""
+import sys
 from pathlib import Path
 
 from huggingface_hub import hf_hub_download
@@ -18,4 +19,4 @@ def install() -> Path:
 
 
 if __name__ == "__main__":
-    print(install())
+    sys.stdout.buffer.write(str(install()).encode("utf-8") + b"\n")

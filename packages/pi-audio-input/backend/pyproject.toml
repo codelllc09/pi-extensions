@@ -8,4 +8,4 @@ dependencies = ["sherpa-onnx==2.0.4"]
 whisper = ["faster-whisper==1.2.1", "ctranslate2==4.9.3"]
 
 [tool.uv]
-environments = ["sys_platform == 'linux'"]
+environments = ["sys_platform == 'linux'", "sys_platform == 'win32'"]

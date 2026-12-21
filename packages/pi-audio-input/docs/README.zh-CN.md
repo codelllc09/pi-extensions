@@ -9,19 +9,19 @@
 - Linux 需要 PipeWire（`pw-record`、`pw-play`）。
 - Windows 需要将支持 DirectShow 的 `ffmpeg` 和 `ffplay` 加入 PATH。若有多个麦克风，运行 `ffmpeg -hide_banner -list_devices true -f dshow -i dummy`，将 `PI_AUDIO_INPUT_DEVICE` 设为要用的音频设备名。
 
-导入非 16 kHz 单声道 PCM16 WAV 时需要 FFmpeg。Linux 离线转写需备好 uv、curl、flock、tar 和 bzip2，在仓库根目录运行
+导入非 16 kHz 单声道 PCM16 WAV 时需要 FFmpeg。Linux 保存设置需要 `flock`。离线转写需备好 uv 和 curl，在仓库根目录运行
 
 ```sh
-bash packages/pi-audio-input/backend/setup.sh
+uv run --managed-python packages/pi-audio-input/backend/setup.py
 pi -e ./packages/pi-audio-input/index.ts
 ```
 
-安装脚本下载中英双语 [Paraformer Small INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html#csukuangfj-sherpa-onnx-paraformer-zh-small-2024-03-09-chinese-english) 和降噪模型 [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html)。重新运行可补装缺少的模型。各进程离线、单线程运行，每段完成后退出。
+Linux 也可用 `bash packages/pi-audio-input/backend/setup.sh`。安装脚本下载中英双语 [Paraformer Small INT8](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-paraformer/paraformer-models.html#csukuangfj-sherpa-onnx-paraformer-zh-small-2024-03-09-chinese-english) 和降噪模型 [DPDFNet-8](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html)。重新运行可补装缺少的模型。各进程离线、单线程运行，每段完成后退出。
 
 可用以下命令加装多语种 Whisper Small。脚本链接到 Hugging Face 缓存，只下载缺少的文件。Pi 转写时不会下载权重。
 
 ```sh
-bash packages/pi-audio-input/backend/setup.sh --whisper-small
+uv run --managed-python packages/pi-audio-input/backend/setup.py --whisper-small
 ```
 
 自动转写时，DPDFNet-8 在本地边录边降噪，停录并处理完尾帧后才开始转写或上传。手动转写、重试或其他会话占用实时降噪进程时，使用完整录音降噪。试听和提交的路径保留原声。导入文件跳过降噪。降噪失败时停止转写，不上传原声。

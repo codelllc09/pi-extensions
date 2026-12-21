@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { choices, colorChoice, exactChoice, search } from "../src/ui/asr.ts";
 import { getConfig } from "../src/config/config.ts";
+import { backendDir, backendPython, setupCommand } from "../src/config/local.ts";
 import { readSettings, saveSelection } from "../src/config/settings.ts";
 
 let root: string;
@@ -25,8 +26,7 @@ afterEach(() => {
 it("starts offline even with a Pi key and searches configured providers first without showing credentials", () => {
 	const items = choices({}, getConfig({}), false, id => id === "zai-coding-cn" ? "key" : undefined);
 	expect(items[0]).toMatchObject({ value: "local/paraformer-small", label: "✓★ local/paraformer-small" });
-	expect(items[0].description).toMatch(/Offline · /);
-	expect(items[0].description).toMatch(/zh \+ en|Run backend\/setup\.sh/);
+	expect(["Offline · Paraformer Small INT8 (zh + en)", "Offline · Run " + setupCommand]).toContain(items[0].description);
 	expect(search(items, "glm")[0].selection.provider).toBe("zai-coding-cn");
 	expect(exactChoice(items, "glm-asr-2512")).toBeUndefined();
 	expect(exactChoice(items, "zai/glm-asr-2512")?.selection.provider).toBe("zai");
@@ -52,8 +52,8 @@ it("lists only the two Small models offline and keeps the saved model separate f
 	expect(readSettings()).toEqual({ provider: "local", model: "whisper-small" });
 	const saved = getConfig({});
 	expect(saved).toMatchObject({ mode: "auto", transcriber: "Whisper Small INT8" });
-	expect(saved.backend).toEqual([expect.stringMatching(/\.venv\/bin\/python$/), "-I", "-B",
-		expect.stringMatching(/\/whisper_asr.py$/), expect.stringMatching(/\/model\/whisper-small$/)]);
+	expect(saved.backend).toEqual([backendPython(), "-I", "-B", join(backendDir, "whisper_asr.py"),
+		join(backendDir, "model", "whisper-small")]);
 	const paraformer = getConfig({}, items[0].selection);
 	expect(paraformer.localModel).toBe("paraformer-small");
 	const switched = choices(readSettings(), paraformer, false, () => undefined);
