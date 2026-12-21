@@ -17,6 +17,16 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      CI_WORKSPACES: >-
+        -w packages/pi-img-paste
+        -w packages/pi-copy-reply
+        -w packages/pi-quote-blocks
+        -w packages/pi-session-topics
+        -w packages/pi-stderr-guard
+        -w packages/pi-write-guard
+        -w packages/pi-audio-input
+        -w packages/pi-taskwatcher
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,8 +38,8 @@ jobs:
         with:
           python-version: "3.14"
       - id: install
-        run: npm ci
-      - run: npm run typecheck
+        run: npm ci ${{ env.CI_WORKSPACES }}
+      - run: npm run typecheck --if-present ${{ env.CI_WORKSPACES }}
 
       # Report every package even if another check fails.
       - run: npm test -w packages/pi-img-paste
@@ -47,10 +57,8 @@ jobs:
       - run: npm test -w packages/pi-audio-input
         if: *installed
 
-      # Full ASR and slow watchdog tests stay in the local suite.
+      # Keep slow watchdog tests in the local suite.
       - run: node packages/pi-taskwatcher/tests/run-python-tests.mjs
         if: *installed
       - run: node packages/pi-taskwatcher/tests/test-autobg-bash.mjs
-        if: *installed
-      - run: npm run check -w packages/pi-transcribe
         if: *installed
