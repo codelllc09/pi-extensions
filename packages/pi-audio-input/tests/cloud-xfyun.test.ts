@@ -2,7 +2,7 @@
 import { createHmac } from "node:crypto";
 import { getEventListeners } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { xfyun } from "../cloud-xfyun.ts";
+import { xfyun } from "../src/cloud/cloud-xfyun.ts";
 
 let socket: FakeSocket;
 class FakeSocket {

@@ -2,7 +2,7 @@
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { profile } from "./catalog.ts";
 import { credentials, keyVariable, type Service } from "./providers.ts";
-import { CloudError, required } from "./cloud-http.ts";
+import { CloudError, required } from "../cloud/cloud-http.ts";
 
 export function credentialStatus(service: Service, auth: (id: string, baseUrl?: string) => ReturnType<typeof piKeyStatus>) {
 	const { provider, id, apiKey, baseUrl } = service;

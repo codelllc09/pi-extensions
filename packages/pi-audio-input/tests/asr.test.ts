@@ -6,9 +6,9 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { choices, colorChoice, exactChoice, search } from "../asr.ts";
-import { getConfig } from "../config.ts";
-import { readSettings, saveSelection } from "../settings.ts";
+import { choices, colorChoice, exactChoice, search } from "../src/ui/asr.ts";
+import { getConfig } from "../src/config/config.ts";
+import { readSettings, saveSelection } from "../src/config/settings.ts";
 
 let root: string;
 let file: string;

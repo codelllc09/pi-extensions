@@ -2,9 +2,9 @@
 import { getEventListeners } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import { capture, compare } from "../scripts/mic-check.ts";
-import { record } from "../runtime.ts";
+import { record } from "../src/audio/runtime.ts";
 
-vi.mock("../runtime.ts", () => ({ record: vi.fn(), transcribe: vi.fn() }));
+vi.mock("../src/audio/runtime.ts", () => ({ record: vi.fn(), transcribe: vi.fn() }));
 
 afterEach(() => {
 	vi.useRealTimers();

@@ -5,13 +5,13 @@ import { initTheme, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type Component, type TuiMouseEvent, rgbColor, visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import audioInput from "../index.ts";
-import { type Config, getConfig } from "../config.ts";
-import { RateLimitError } from "../cloud-http.ts";
-import { convertAudio, play, record, transcribe, type LiveAudio } from "../runtime.ts";
-import { WAVE_STYLES } from "../waveform.ts";
+import { type Config, getConfig } from "../src/config/config.ts";
+import { RateLimitError } from "../src/cloud/cloud-http.ts";
+import { convertAudio, play, record, transcribe, type LiveAudio } from "../src/audio/runtime.ts";
+import { WAVE_STYLES } from "../src/audio/waveform.ts";
 
-vi.mock("../config.ts", () => ({ getConfig: vi.fn() }));
-vi.mock("../runtime.ts", () => ({
+vi.mock("../src/config/config.ts", () => ({ getConfig: vi.fn() }));
+vi.mock("../src/audio/runtime.ts", () => ({
 	record: vi.fn(), play: vi.fn(), convertAudio: vi.fn(), transcribe: vi.fn(),
 	durationSeconds: (path: string) => {
 		if (!path.endsWith(".wav")) throw new Error("Not a PCM WAV");

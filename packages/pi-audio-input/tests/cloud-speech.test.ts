@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { azure, google, qwen } from "../cloud-speech.ts";
+import { azure, google, qwen } from "../src/cloud/cloud-speech.ts";
 
 const wav = Buffer.from("RIFF test audio");
 const signal = new AbortController().signal;

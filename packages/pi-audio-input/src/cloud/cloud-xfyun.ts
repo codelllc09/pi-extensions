@@ -1,5 +1,5 @@
 /** Send a normalized WAV to iFlytek Chinese/English dictation V2.0 as paced PCM frames. */
-import type { Service } from "./providers.ts";
+import type { Service } from "../config/providers.ts";
 import { createHmac } from "node:crypto";
 import { required } from "./cloud-http.ts";
 

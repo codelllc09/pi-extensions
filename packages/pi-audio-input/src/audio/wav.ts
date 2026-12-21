@@ -1,7 +1,7 @@
 /** Monitor the recorder's growing WAV without a second capture stream. */
 import { closeSync, fstatSync, openAsBlob, openSync, readSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Limits } from "./catalog.ts";
+import type { Limits } from "../config/catalog.ts";
 
 const BYTES_PER_SECOND = 16000 * 2;
 const BLOCK = BYTES_PER_SECOND / 20; // One column per 50 ms.

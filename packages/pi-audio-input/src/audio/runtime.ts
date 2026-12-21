@@ -4,7 +4,7 @@ import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
-import type { Service } from "./providers.ts";
+import type { Service } from "../config/providers.ts";
 import { durationSeconds, recordingPcm, watchWaveform, type Waveform } from "./wav.ts";
 
 export { durationSeconds };
@@ -141,7 +141,7 @@ export async function transcribe(
 		const start = performance.now();
 		let text: string;
 		if ("provider" in backend) {
-			const { recognize } = await import("./cloud.ts");
+			const { recognize } = await import("../cloud/cloud.ts");
 			text = await recognize(backend, input, signal, REQUEST_TIMEOUT_MS);
 		} else {
 			text = await run("Transcription", [...backend, input], signal).done;

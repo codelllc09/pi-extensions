@@ -1,6 +1,6 @@
 /** Capture all requests in memory. No account or external network is needed. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { baidu, doubao, tencent } from "../cloud-cn.ts";
+import { baidu, doubao, tencent } from "../src/cloud/cloud-cn.ts";
 
 const wav = Buffer.from("abc");
 const signal = new AbortController().signal;

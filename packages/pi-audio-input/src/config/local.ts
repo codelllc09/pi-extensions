@@ -8,7 +8,7 @@ export const localModels = [
 ] as const;
 export type LocalModel = typeof localModels[number]["id"];
 export const defaultLocal = localModels[0].id;
-export const backendDir = join(import.meta.dirname, "backend");
+export const backendDir = join(import.meta.dirname, "..", "..", "backend");
 
 export function installHint(id?: LocalModel, root = backendDir) {
 	if (!id || id === defaultLocal) return;

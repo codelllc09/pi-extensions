@@ -1,12 +1,12 @@
 /** Search speech models with the same selection and save bindings as Pi's /model. */
 import { DynamicBorder, getSelectListTheme, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { fuzzyFilter, Input, SelectList, truncateToWidth, type SelectItem } from "@earendil-works/pi-tui";
-import { catalog } from "./catalog.ts";
-import type { Config } from "./config.ts";
-import { defaultLocal, installHint, localModels } from "./local.ts";
-import { selectService } from "./providers.ts";
-import { credentialStatus, piKeyStatus } from "./pi-key.ts";
-import { readSettings, resolveSelection, type Settings, type Selection } from "./settings.ts";
+import { catalog } from "../config/catalog.ts";
+import type { Config } from "../config/config.ts";
+import { defaultLocal, installHint, localModels } from "../config/local.ts";
+import { selectService } from "../config/providers.ts";
+import { credentialStatus, piKeyStatus } from "../config/pi-key.ts";
+import { readSettings, resolveSelection, type Settings, type Selection } from "../config/settings.ts";
 
 interface Choice extends SelectItem {
 	selection: Selection;

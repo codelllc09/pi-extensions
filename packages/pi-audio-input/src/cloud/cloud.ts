@@ -1,7 +1,7 @@
 /** Loaded only for an explicit online request. No retries or provider fallback. */
-import { chunkConcurrency, type Service } from "./providers.ts";
-import { profile, type Limits } from "./catalog.ts";
-import { uploadChunks } from "./wav.ts";
+import { chunkConcurrency, type Service } from "../config/providers.ts";
+import { profile, type Limits } from "../config/catalog.ts";
+import { uploadChunks } from "../audio/wav.ts";
 import { CloudError } from "./cloud-http.ts";
 import { azure, google, qwen } from "./cloud-speech.ts";
 import { baidu, doubao, tencent } from "./cloud-cn.ts";

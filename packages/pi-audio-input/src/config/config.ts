@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
-import { WAVE_STYLES, type WaveStyle } from "./waveform.ts";
+import { WAVE_STYLES, type WaveStyle } from "../audio/waveform.ts";
 import { backendDir, defaultLocal, type LocalModel } from "./local.ts";
 import type { Service } from "./providers.ts";
 import { readSettings, resolveSelection, type Selection } from "./settings.ts";

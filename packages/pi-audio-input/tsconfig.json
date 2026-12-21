@@ -13,5 +13,5 @@
 		"allowImportingTsExtensions": true,
 		"skipLibCheck": true
 	},
-	"include": ["*.ts", "scripts/**/*.ts", "tests/**/*.ts"]
+	"include": ["*.ts", "src/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"]
 }

@@ -5,10 +5,10 @@ import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { convertAudio, durationSeconds, play, record, transcribe } from "../runtime.js";
-import { uploadChunks, watchWaveform } from "../wav.ts";
-import { post } from "../cloud-http.ts";
-import { recognize } from "../cloud.ts";
+import { convertAudio, durationSeconds, play, record, transcribe } from "../src/audio/runtime.js";
+import { uploadChunks, watchWaveform } from "../src/audio/wav.ts";
+import { post } from "../src/cloud/cloud-http.ts";
+import { recognize } from "../src/cloud/cloud.ts";
 
 let dir: string;
 let file: string;
@@ -673,7 +673,7 @@ describe("transcription", () => {
 		const skipped = new AbortController();
 		const cancelled = transcribe(hang, file + ".skipped", skipped.signal);
 		vi.resetModules();
-		const reloaded = await import("../runtime.js");
+		const reloaded = await import("../src/audio/runtime.js");
 		const next = new AbortController();
 		const command = node(`
 			try { process.kill(${pid}, 0); emit("overlap"); }

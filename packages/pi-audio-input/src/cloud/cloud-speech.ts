@@ -1,5 +1,5 @@
 /** Synchronous speech APIs for normalized mono WAV clips. */
-import type { Service } from "./providers.ts";
+import type { Service } from "../config/providers.ts";
 import { CloudError, post, required } from "./cloud-http.ts";
 
 export async function qwen(wav: Buffer, signal: AbortSignal, service: Partial<Service> = {}): Promise<string> {

@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { catalog } from "../catalog.ts";
-import { getConfig } from "../config";
-import { installHint } from "../local.ts";
+import { catalog } from "../src/config/catalog.ts";
+import { getConfig } from "../src/config/config.ts";
+import { installHint } from "../src/config/local.ts";
 
 let dir: string;
 const template = readFileSync(resolve(import.meta.dirname, "../audio-input.jsonc"), "utf8");

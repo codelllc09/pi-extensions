@@ -1,7 +1,7 @@
 /** Speech services using a Bearer key. Resolve only the chosen provider without changing process.env. */
-import { profile } from "./catalog.ts";
+import { profile } from "../config/catalog.ts";
 import { CloudError, post, required } from "./cloud-http.ts";
-import { keyVariable, type Service } from "./providers.ts";
+import { keyVariable, type Service } from "../config/providers.ts";
 
 export async function recognizeWithKey(wav: Blob, signal: AbortSignal, service: Service): Promise<string> {
 	const { provider, model, baseUrl } = service;

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { promisify } from "node:util";
-import { record, transcribe } from "../runtime.ts";
+import { record, transcribe } from "../src/audio/runtime.ts";
 
 const prompt = "请在这个函数里添加一个参数，保留原来的逻辑，然后运行测试。";
 const run = promisify(execFile);

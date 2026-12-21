@@ -1,7 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { rgbColor, sliceByColumn, visibleWidth } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
-import { renderRecording, WAVE_STYLES } from "../waveform.ts";
+import { renderRecording, WAVE_STYLES } from "../src/audio/waveform.ts";
 
 const theme = {
 	colors: { border: rgbColor(80, 160, 210), text: rgbColor(224, 224, 224), borderMuted: rgbColor(90, 90, 90) },

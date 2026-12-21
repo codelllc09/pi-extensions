@@ -1,5 +1,5 @@
 /** Single-request recognition. Only send the normalized WAV, never a file URL. */
-import type { Service } from "./providers.ts";
+import type { Service } from "../config/providers.ts";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { CloudError, post, required } from "./cloud-http.ts";
 

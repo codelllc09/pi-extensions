@@ -7,7 +7,7 @@
   "license": "MIT",
   "keywords": ["pi", "pi-extension", "pi-package", "audio", "dictation"],
   "pi": { "extensions": ["./index.ts"] },
-  "files": ["*.ts", "audio-input.jsonc", "backend/*.py", "backend/*.sh", "backend/pyproject.toml", "backend/uv.lock", "README.md", "docs", "LICENSE"],
+  "files": ["index.ts", "src", "audio-input.jsonc", "backend/*.py", "backend/*.sh", "backend/pyproject.toml", "backend/uv.lock", "README.md", "docs", "LICENSE"],
   "scripts": {
     "check:mic": "node --experimental-strip-types scripts/mic-check.ts",
     "typecheck": "tsc --noEmit",
