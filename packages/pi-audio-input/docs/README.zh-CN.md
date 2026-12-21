@@ -7,7 +7,7 @@
 ## 启动
 
 - Linux 需要 PipeWire（`pw-record`、`pw-play`）。
-- Windows 需要将支持 DirectShow 的 `ffmpeg` 和 `ffplay` 加入 PATH。若有多个麦克风，运行 `ffmpeg -hide_banner -list_devices true -f dshow -i dummy`，将 `PI_AUDIO_INPUT_DEVICE` 设为要用的音频设备名。
+- Windows 需要将支持 DirectShow 的 `ffmpeg` 和 `ffplay` 加入 PATH。保存设置和录音需要 Windows PowerShell 和支持访问控制的文件系统（如 NTFS）。若有多个麦克风，运行 `ffmpeg -hide_banner -list_devices true -f dshow -i dummy`，将 `PI_AUDIO_INPUT_DEVICE` 设为要用的音频设备名。
 
 导入非 16 kHz 单声道 PCM16 WAV 时需要 FFmpeg。Linux 保存设置需要 `flock`。离线转写需备好 uv 和 curl，在仓库根目录运行
 

@@ -13,9 +13,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-backend = runpy.run_path(str(Path(__file__).resolve().parents[1] / "backend/transcribe.py"))
-denoiser = runpy.run_path(str(Path(__file__).resolve().parents[1] / "backend/denoise.py"))
-whisper = runpy.run_path(str(Path(__file__).resolve().parents[1] / "backend/whisper_asr.py"))
+BACKEND = Path(__file__).resolve().parents[1] / "backend"
+backend = runpy.run_path(str(BACKEND / "transcribe.py"))
+denoiser = runpy.run_path(str(BACKEND / "denoise.py"))
+whisper = runpy.run_path(str(BACKEND / "whisper_asr.py"))
 
 
 class TranscriptionTest(unittest.TestCase):
@@ -58,7 +59,9 @@ class TranscriptionTest(unittest.TestCase):
             self.assertEqual(backend["transcribe"](self.path), "测试 API\n测试 API")
             self.assertEqual(create.call_args.kwargs["num_threads"], 1)
             self.assertEqual(create.call_args.kwargs["provider"], "cpu")
-            self.assertTrue(create.call_args.kwargs["paraformer"].endswith("paraformer-small/model.int8.onnx"))
+            model = BACKEND / "model" / "paraformer-small"
+            self.assertEqual(Path(create.call_args.kwargs["paraformer"]), model / "model.int8.onnx")
+            self.assertEqual(Path(create.call_args.kwargs["tokens"]), model / "tokens.txt")
             self.assertEqual(create.call_count, 1)
             self.assertEqual(recognizer.create_stream.call_count, 2)
             self.assertEqual(recognizer.decode_stream.call_count, 2)

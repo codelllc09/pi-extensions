@@ -7,7 +7,7 @@ Record or attach audio in the Pi terminal editor. Listen and correct the transcr
 ## Start
 
 - Linux requires PipeWire (`pw-record`, `pw-play`).
-- Windows requires `ffmpeg` with DirectShow and `ffplay` on PATH. For multiple microphones, run `ffmpeg -hide_banner -list_devices true -f dshow -i dummy` and set `PI_AUDIO_INPUT_DEVICE` to the desired audio device name.
+- Windows requires `ffmpeg` with DirectShow and `ffplay` on PATH. Saving settings and recordings needs Windows PowerShell and a file system with access controls such as NTFS. For multiple microphones, run `ffmpeg -hide_banner -list_devices true -f dshow -i dummy` and set `PI_AUDIO_INPUT_DEVICE` to the desired audio device name.
 
 FFmpeg converts imports that aren't 16 kHz mono PCM16 WAV. Linux uses `flock` for saving settings. For offline recognition, install uv and curl, then run from the repository root
 

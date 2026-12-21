@@ -37,13 +37,27 @@ export function windowsTool(name: string) {
 }
 
 function restrict(path: string, directory: boolean) {
-	const options = { windowsHide: true, timeout: 3000, encoding: "utf8" } as const;
-	const user = spawnSync(windowsTool("whoami"), ["/user", "/fo", "csv", "/nh"], options);
-	const sid = user.status === 0 && user.stdout.match(/"(S-1-[\d-]+)"\s*$/)?.[1];
-	const access = directory ? "(OI)(CI)F" : "F";
-	if (!sid || spawnSync(windowsTool("icacls"), [
-		path, "/inheritancelevel:r", "/grant:r", "*" + sid + ":" + access,
-	], options).status !== 0) {
-		throw new Error("Cannot restrict audio data access to the current Windows user.");
-	}
+	// Build a protected ACL from scratch. Removing inheritance alone can leave explicit grants.
+	const type = directory ? "Directory" : "File";
+	const inherit = directory ? "ContainerInherit, ObjectInherit" : "None";
+	const script = [
+		"$ErrorActionPreference = 'Stop'",
+		"$user = [Security.Principal.WindowsIdentity]::GetCurrent().User",
+		`$acl = [Security.AccessControl.${type}Security]::new()`,
+		"$acl.SetAccessRuleProtection($true, $false)",
+		`$rule = [Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl', '${inherit}', 'None', 'Allow')`,
+		"$acl.AddAccessRule($rule)",
+		`[IO.${type}]::SetAccessControl($env:PI_PRIVATE_PATH, $acl)`,
+		// Refuse to write on a volume that silently ignores Windows ACLs.
+		`$saved = [IO.${type}]::GetAccessControl($env:PI_PRIVATE_PATH)`,
+		"$rules = $saved.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])",
+		"if (!$saved.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IdentityReference -ne $user " +
+			"-or $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl' " +
+			"-or $rules[0].InheritanceFlags -ne $rule.InheritanceFlags) { exit 1 }",
+	].join("\n");
+	const powershell = windowsTool("WindowsPowerShell/v1.0/powershell");
+	const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
+		env: { ...process.env, PI_PRIVATE_PATH: path }, windowsHide: true, timeout: 5000, stdio: "ignore",
+	});
+	if (result.status !== 0) throw new Error("Cannot restrict audio data access to the current Windows user.");
 }
