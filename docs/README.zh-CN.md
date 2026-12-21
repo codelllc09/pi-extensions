@@ -37,7 +37,7 @@
 
 ## 安装
 
-两个脚本都安装到用户级 pi 配置（`~/.pi/agent/settings.json`）。
+在 Bash（Windows 用 Git Bash）中运行，确保 `PATH` 能找到 pi 和 Node.js。两个脚本都安装到用户级 pi 配置（`~/.pi/agent/settings.json`），失败时返回非零退出码。
 
 ```bash
 ./install-these-pkgs.sh          # 只装维护中的包，已发布的走 npm，私有包用本克隆目录
@@ -45,6 +45,8 @@
 ```
 
 两者都支持 `-n`，只打印命令不执行。`install-these-pkgs.sh --checkout` 从克隆目录安装同一批维护中的包。单个包也能按需下载，移入 `~/.pi/agent/extensions/<name>/` 或项目目录下的指定位置。
+
+已在 `settings.json` 和 `~/.pi/agent/npm/package.json` 中声明的 npm 包，统一在 `~/.pi/agent/npm` 下执行一次 `npm install`，沿用锁定版本。新包才走 `pi install`。
 
 ## 许可证
 

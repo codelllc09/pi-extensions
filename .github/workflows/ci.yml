@@ -56,6 +56,9 @@ jobs:
         if: *installed
       - run: npm test -w packages/pi-audio-input
         if: *installed
+      - run: bash tests/install.sh
+        shell: bash
+        if: ${{ !cancelled() }}
 
       # Keep slow watchdog tests in the local suite.
       - run: node packages/pi-taskwatcher/tests/run-python-tests.mjs

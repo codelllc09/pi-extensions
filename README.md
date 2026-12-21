@@ -37,7 +37,7 @@ Not maintained here; install with `pi install npm:<name>`.
 
 ## Install
 
-Both scripts install into the user-level pi settings (`~/.pi/agent/settings.json`).
+Run these scripts in Bash (Git Bash on Windows) with pi and Node.js on `PATH`. They install into the user-level pi settings (`~/.pi/agent/settings.json`) and exit nonzero on failure.
 
 ```bash
 ./install-these-pkgs.sh          # maintained packages from npm, private ones from this clone
