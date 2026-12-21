@@ -915,6 +915,27 @@ it("stops a recording on Enter in the terminal listener", async () => {
 	await h.close();
 });
 
+it("waits for playback to release an unsent recording before session cleanup", async () => {
+	const h = host("off");
+	await h.start();
+	await h.capture();
+	const file = vi.mocked(record).mock.calls[0][0];
+	const player = deferred<void>();
+	vi.mocked(play).mockReturnValueOnce(player.promise);
+	const playing = h.manage("[audio1]", "Play");
+	await tick();
+	const closing = h.close();
+	try {
+		await tick();
+		expect(vi.mocked(play).mock.calls[0][1].aborted).toBe(true);
+		expect(existsSync(file)).toBe(true);
+	} finally {
+		player.resolve();
+		await Promise.all([playing, closing]);
+	}
+	expect(existsSync(file)).toBe(false);
+});
+
 it("isolates recordings, cancels with Esc, and cleans up on restart or shutdown", async () => {
 	const a = host("off");
 	const b = host("off");

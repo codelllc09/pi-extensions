@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as devices from "../src/audio/devices.ts";
 import { convertAudio, durationSeconds, play, record, transcribe } from "../src/audio/runtime.js";
 import { uploadChunks, watchWaveform } from "../src/audio/wav.ts";
 import { post } from "../src/cloud/cloud-http.ts";
@@ -17,10 +18,12 @@ beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "pi-audio-runtime-"));
 	file = join(dir, "a $(echo ignored).wav");
 	controller = new AbortController();
+	vi.stubEnv("PI_AUDIO_INPUT_DEVICE", "Test microphone");
 });
 afterEach(() => {
 	controller.abort();
 	vi.useRealTimers();
+	vi.restoreAllMocks();
 	vi.unstubAllEnvs();
 	vi.unstubAllGlobals();
 	rmSync(dir, { recursive: true, force: true });
@@ -44,15 +47,28 @@ function wav(rate = 16000, samples = 1600) {
 	return buf;
 }
 
-function fakeTool(name: string, body: string) {
-	vi.stubEnv("PATH", dir);
-	writeFileSync(join(dir, name), [
-		"#!" + process.execPath,
-		'const fs = require("node:fs");',
-		"const file = process.argv.at(-1);",
-		body,
-	].join("\n"), { mode: 0o700 });
+// Run real subprocesses on both systems, substituting only the hardware executable.
+function fakeTool(name: "recorder" | "player", body: string) {
+	vi.spyOn(devices, name).mockImplementation((path: string, option?: string) => {
+		const tool = name === "recorder" ? makeRecorder(path, option) : makePlayer(path);
+		const script = `
+			const fs = require("node:fs");
+			const file = process.argv.at(-1);
+			const onStop = callback => {
+				if (process.platform === "win32") process.stdin.once("data", input => {
+					if (input.toString().trim() !== "q") process.exit(9);
+					callback();
+				});
+				else process.on("SIGINT", callback);
+			};
+			${body}
+		`;
+		return { ...tool, command: [...node(script), ...tool.command.slice(1)] };
+	});
 }
+
+const makeRecorder = devices.recorder;
+const makePlayer = devices.player;
 
 const waitForFile = (path: string) => vi.waitFor(() => expect(existsSync(path)).toBe(true));
 // Write to descriptors directly, even when Node cannot identify the sandbox's stdout socket.
@@ -64,25 +80,25 @@ const hang = node(`
 `);
 
 describe("recording and playback", () => {
-	it.each([0, 1])("accepts a finalized WAV on explicit stop with pw-record exit %i", async (code) => {
+	it.each([0, 1])("checks the finalized WAV and explicit recorder exit %i", async (code) => {
 		writeFileSync(file + ".source", wav());
-		fakeTool("pw-record", `
-			process.on("SIGINT", () => {
+		fakeTool("recorder", `
+			onStop(() => {
 				fs.copyFileSync(file + ".source", file);
 				process.exit(${code});
 			});
-			fs.writeFileSync(file + ".args", JSON.stringify(process.argv.slice(2)));
+			fs.writeFileSync(file + ".args", JSON.stringify(process.argv.slice(1)));
 			setInterval(() => {}, 1000);
 		`);
 		const recorder = record(file);
 		try {
 			await waitForFile(file + ".args");
-			expect(JSON.parse(readFileSync(file + ".args", "utf8"))).toEqual([
-				"--rate=16000", "--channels=1", "--format=s16", "--container=wav", file,
-			]);
+			const device = process.platform === "win32" ? "Test microphone" : undefined;
+			expect(JSON.parse(readFileSync(file + ".args", "utf8"))).toEqual(makeRecorder(file, device).command.slice(1));
 			recorder.stop();
 			recorder.stop();
-			await recorder.done;
+			if (device && code === 1) await expect(recorder.done).rejects.toThrow(/FFmpeg recording/);
+			else await recorder.done;
 			expect(durationSeconds(file)).toBe(0.1);
 		} finally {
 			recorder.cancel();
@@ -91,14 +107,14 @@ describe("recording and playback", () => {
 
 	it("rejects unsolicited exit 1 even if there is a valid WAV", async () => {
 		writeFileSync(file, wav());
-		fakeTool("pw-record", "process.exit(1)");
+		fakeTool("recorder", "process.exit(1)");
 		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-		await expect(record(file, vi.fn()).done).rejects.toThrow(/pw-record/);
+		await expect(record(file, vi.fn()).done).rejects.toThrow(/pw-record|FFmpeg recording/);
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
 	it("stops preview updates when recording is cancelled", async () => {
-		fakeTool("pw-record", "setInterval(() => {}, 1000)");
+		fakeTool("recorder", "setInterval(() => {}, 1000)");
 		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 		const recorder = record(file, vi.fn());
 		expect(vi.getTimerCount()).toBe(1);
@@ -108,8 +124,8 @@ describe("recording and playback", () => {
 	});
 
 	it("cancels one recorder without affecting simultaneous playback", async () => {
-		fakeTool("pw-record", "setInterval(() => {}, 1000)");
-		fakeTool("pw-play", 'fs.writeFileSync(file, "playing"); setInterval(() => {}, 1000)');
+		fakeTool("recorder", "setInterval(() => {}, 1000)");
+		fakeTool("player", 'fs.writeFileSync(file, "playing"); setInterval(() => {}, 1000)');
 		const recorder = record(file);
 		const playing = play(file, controller.signal);
 		recorder.cancel();
@@ -122,8 +138,8 @@ describe("recording and playback", () => {
 
 	it("rejects a recording with no samples after a clean stop", async () => {
 		writeFileSync(file, wav(16000, 0));
-		fakeTool("pw-record", `
-			process.on("SIGINT", () => process.exit(0));
+		fakeTool("recorder", `
+			onStop(() => process.exit(0));
 			fs.writeFileSync(file + ".ready", "");
 			setInterval(() => {}, 1000);
 		`);
@@ -239,6 +255,24 @@ describe("WAV normalization", () => {
 	});
 
 	const ffmpeg = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" });
+	it.skipIf(ffmpeg.status !== 0)("flushes a real FFmpeg recording on stop using a synthetic source", async () => {
+		const command = makeRecorder(file, "synthetic");
+		const start = command.command.indexOf("-f");
+		command.command.splice(start, 4, "-re", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000");
+		vi.spyOn(devices, "recorder").mockReturnValue(command);
+		const frame = vi.fn();
+		const mic = record(file, frame);
+		try {
+			await vi.waitFor(() => expect(frame).toHaveBeenCalled(), { timeout: 2500 });
+			mic.stop();
+			await mic.done;
+			expect(durationSeconds(file)).toBeGreaterThanOrEqual(0.05);
+		} finally {
+			mic.cancel();
+			await mic.done.catch(() => {});
+		}
+	});
+
 	it.skipIf(ffmpeg.status !== 0)("converts 8 kHz to mono 16 kHz with FFmpeg and refuses to overwrite", async () => {
 		const output = join(dir, "normalized.wav");
 		writeFileSync(file, wav(8000));
@@ -254,18 +288,18 @@ describe("live microphone workers", () => {
 
 	function liveRecorder() {
 		rmSync(file);
-		// Live sizes remain zero until pw-record flushes its header and the last sample.
+		// Live sizes remain zero until the recorder flushes its header and the last sample.
 		const input = wav(16000, 180001);
 		for (let i = 44; i < input.length; i += 2) input.writeUInt16LE(i % 65536, i);
 		writeFileSync(file + ".source", input);
-		fakeTool("pw-record", `
+		fakeTool("recorder", `
 			const source = fs.readFileSync(file + ".source");
 			const recording = Buffer.from(source.subarray(0, -2));
 			recording.writeUInt32LE(0, 4);
 			recording.writeUInt32LE(0, 40);
-			process.on("SIGINT", () => {
+			onStop(() => {
 				fs.writeFileSync(file, source);
-				process.exit(1);
+				process.exit(process.platform === "win32" ? 0 : 1);
 			});
 			fs.writeFileSync(file, recording);
 			fs.writeFileSync(file + ".ready", "");
@@ -277,12 +311,12 @@ describe("live microphone workers", () => {
 	it("streams local PCM captions before stop, then reaps the worker without waiting for more input", async () => {
 		const input = liveRecorder();
 		const command = node(`
-			const pcm = Buffer.alloc(2);
-			require("node:fs").readSync(0, pcm);
-			emit(process.pid + "\\n" + pcm.readUInt16LE(0) + "\\n");
-			const text = Buffer.from("字幕\\n");
-			emit(text.subarray(0, 2));
-			emit(text.subarray(2));
+			process.stdin.once("data", pcm => {
+				emit(process.pid + "\\n" + pcm.readUInt16LE(0) + "\\n");
+				const text = Buffer.from("字幕\\n");
+				emit(text.subarray(0, 2));
+				emit(text.subarray(2));
+			});
 			setInterval(() => {}, 1000);
 		`);
 		const update = vi.fn();
@@ -354,16 +388,16 @@ describe("live microphone workers", () => {
 			const [source, mode, dest] = process.argv.slice(1);
 			if (mode !== "--stream") process.exit(2);
 			const chunks = [];
-			const buffer = Buffer.alloc(8192);
-			let n;
-			while ((n = fs.readSync(0, buffer))) {
-				chunks.push(Buffer.from(buffer.subarray(0, n)));
+			process.stdin.on("data", chunk => {
+				chunks.push(chunk);
 				fs.writeFileSync(source + ".stream", "live");
-			}
-			const header = fs.readFileSync(source).subarray(0, 44);
-			const pcm = Buffer.concat(chunks);
-			pcm.writeUInt16LE(123, 0);
-			fs.writeFileSync(dest, Buffer.concat([header, pcm]));
+			});
+			process.stdin.on("end", () => {
+				const header = fs.readFileSync(source).subarray(0, 44);
+				const pcm = Buffer.concat(chunks);
+				pcm.writeUInt16LE(123, 0);
+				fs.writeFileSync(dest, Buffer.concat([header, pcm]));
+			});
 		`), file];
 		const recorder = record(file, undefined, denoise);
 		try {
@@ -418,9 +452,8 @@ describe("live microphone workers", () => {
 		writeFileSync(short, wav(16000, 1));
 		const worker = [...node(`
 			const fs = require("node:fs");
-			const buffer = Buffer.alloc(8192);
-			while (fs.readSync(0, buffer)) {}
-			fs.copyFileSync(process.argv[1], process.argv.at(-1));
+			process.stdin.on("end", () => fs.copyFileSync(process.argv[1], process.argv.at(-1)));
+			process.stdin.resume();
 		`), short];
 		const recorder = record(file, undefined, worker);
 		try {
@@ -689,6 +722,30 @@ describe("transcription", () => {
 		expect(existsSync(file + ".skipped")).toBe(false);
 		expect(getEventListeners(next.signal, "abort")).toHaveLength(0);
 		await expect(transcribe(hang, file, skipped.signal)).rejects.toMatchObject({ name: "AbortError" });
+	});
+
+	it("stops the wrapper and its child on cancellation", async () => {
+		const worker = node(`
+			require("node:fs").writeFileSync(process.argv[1], String(process.pid));
+			setTimeout(() => process.exit(1), 8000);
+		`);
+		const wrapper = node(`
+			const { spawn } = require("node:child_process");
+			spawn(process.execPath, [...${JSON.stringify(worker.slice(1))}, process.argv[1]], { stdio: "ignore" });
+		`);
+		const result = transcribe(wrapper, file, controller.signal);
+		try {
+			await waitForFile(file);
+			const pid = Number(readFileSync(file, "utf8"));
+			expect(pid).toBeGreaterThan(0);
+			expect(() => process.kill(pid, 0)).not.toThrow();
+			controller.abort();
+			await expect(result).rejects.toMatchObject({ name: "AbortError" });
+			await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+		} finally {
+			controller.abort();
+			await result.catch(() => {});
+		}
 	});
 
 	it("allows long local work until explicitly cancelled and releases the slot", async () => {

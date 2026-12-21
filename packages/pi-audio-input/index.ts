@@ -92,7 +92,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 	let directory: string | undefined;
 	let recording: Recording | undefined;
 	let waveStyle = config.waveform;
-	let player: { clip: Clip; controller: AbortController } | undefined;
+	let player: { clip: Clip; controller: AbortController; done: Promise<void> } | undefined;
 	let work = Promise.resolve();
 	let waiting = 0;
 	const waitingClips = new Map<Clip, number>();
@@ -495,12 +495,15 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 				clip.transcript = undefined;
 				clip.failed = false;
 				break;
-			case "Remove":
+			case "Remove": {
 				ui.setEditorText(ui.getEditorText().replaceAll(clip.label, ""));
-				if (player?.clip === clip) player.controller.abort();
+				const playback = player?.clip === clip ? player : undefined;
+				playback?.controller.abort();
 				clip.job?.controller.abort();
 				clips.delete(clip.label);
+				if (playback) await playback.done.catch(() => {});
 				if (clip.recorded && !clip.sent) discard(clip.path);
+			}
 		}
 		refresh();
 	}
@@ -510,10 +513,10 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 		player?.controller.abort();
 		if (player?.clip === clip) return;
 		const controller = new AbortController();
-		player = { clip, controller };
+		player = { clip, controller, done: play(clip.path, controller.signal) };
 		refresh();
 		try {
-			await play(clip.path, controller.signal);
+			await player.done;
 		} catch (error) {
 			report(error);
 		} finally {
@@ -547,7 +550,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 		recording?.cancel();
 		player?.controller.abort();
 		for (const clip of clips.values()) clip.job?.controller.abort();
-		await Promise.allSettled([recording?.done, work]);
+		await Promise.allSettled([recording?.done, player?.done, work]);
 		for (const clip of clips.values()) if (clip.recorded && !clip.sent) discard(clip.path);
 		if (directory) {
 			try { rmdirSync(directory); } catch { /* Keep submitted recordings and unrelated files. */ }

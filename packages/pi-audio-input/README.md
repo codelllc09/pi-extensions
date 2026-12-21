@@ -6,7 +6,10 @@ Record or attach audio in the Pi terminal editor. Listen and correct the transcr
 
 ## Start
 
-Linux with PipeWire (`pw-record`, `pw-play`). FFmpeg converts imports that aren't 16 kHz mono PCM16 WAV. From the repository root, with uv, curl, flock, tar and bzip2 installed, run
+- Linux requires PipeWire (`pw-record`, `pw-play`).
+- Windows requires `ffmpeg` with DirectShow and `ffplay` on PATH. For multiple microphones, run `ffmpeg -hide_banner -list_devices true -f dshow -i dummy` and set `PI_AUDIO_INPUT_DEVICE` to the desired audio device name.
+
+FFmpeg converts imports that aren't 16 kHz mono PCM16 WAV. For offline recognition on Linux, install uv, curl, flock, tar and bzip2. From the repository root, run
 
 ```sh
 bash packages/pi-audio-input/backend/setup.sh
@@ -97,6 +100,7 @@ The JSONC file also accepts `mode`, `preview`, `denoise` and `waveform`. Environ
 | `PI_AUDIO_INPUT_DENOISE` | `auto` (default, use DPDFNet-8 if installed), `on` (require it), `off` (original recording) |
 | `PI_AUDIO_INPUT_KEY`, `PI_AUDIO_INPUT_MANAGE_KEY` | Pi key IDs, default `alt+c` and `alt+a` |
 | `PI_AUDIO_INPUT_WAVEFORM` | Centered `dots` (default), `dense`, `lines`, `bold`, or single-row `bars` and `mini` |
+| `PI_AUDIO_INPUT_DEVICE` | Windows DirectShow microphone name. A single input is selected automatically. |
 | `PI_AUDIO_INPUT_DIR` | Recording directory |
 | `PI_AUDIO_INPUT_COMMAND` | Custom executable name or path, without arguments |
 | `PI_AUDIO_INPUT_TRANSCRIBER` | Optional public name for the custom backend, sent to the agent. Use one line of up to 80 characters without control characters, `<`, `>` or `--`. Defaults to a generic label. |

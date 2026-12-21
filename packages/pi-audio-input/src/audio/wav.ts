@@ -85,7 +85,7 @@ export async function* recordingPcm(file: string, stopped: Promise<void>, signal
 				data = pcmData(fd, fstatSync(fd).size, !final);
 			} catch (error) {
 				if (final) throw error;
-				// pw-record can still be creating the file or writing its header.
+				// The recorder can still be creating the file or writing its header.
 				await delay(80, undefined, { signal });
 				continue;
 			}

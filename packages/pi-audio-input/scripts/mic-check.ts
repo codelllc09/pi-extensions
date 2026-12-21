@@ -27,7 +27,7 @@ async function main() {
 	accessSync(local[0], constants.X_OK);
 	accessSync(join(backend, "model/paraformer-small/model.int8.onnx"), constants.R_OK);
 	accessSync(join(backend, "model/paraformer-small/tokens.txt"), constants.R_OK);
-	await run("pw-record", ["--version"]);
+	if (process.platform !== "win32") await run("pw-record", ["--version"]);
 	await run("ffmpeg", ["-version"]);
 	const ui = createInterface({ input: process.stdin, output: process.stdout });
 	const controller = new AbortController();
@@ -118,7 +118,7 @@ export function compare(reference: string, actual: string) {
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
 	main().catch(error => {
-		console.error("Mic check failed. Check PipeWire, FFmpeg and backend/setup.sh.", error.code ?? error.name);
+		console.error("Mic check failed. Check audio tools and the local model.", error.code ?? error.name);
 		process.exitCode = 1;
 	});
 }

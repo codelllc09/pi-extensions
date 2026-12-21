@@ -1,11 +1,12 @@
 /** File-backed audio with a bounded live preview and one transcription at a time. */
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { closeSync, openSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
-import { privateDirectory } from "../private.ts";
+import { privateDirectory, windowsTool } from "../private.ts";
 import type { Service } from "../config/providers.ts";
+import { detectMicrophone, player, recorder } from "./devices.ts";
 import { durationSeconds, recordingPcm, watchWaveform, type Waveform } from "./wav.ts";
 
 export { durationSeconds };
@@ -32,11 +33,20 @@ export function record(
 	file: string, onFrame?: (frame: Waveform) => void, denoiser?: readonly string[], captions?: Captions,
 ) {
 	const controller = new AbortController();
-	const job = run("pw-record", [
-		"pw-record", "--rate=16000", "--channels=1", "--format=s16", "--container=wav", resolve(file),
-	], controller.signal);
+	let stop = () => controller.abort();
+	async function capture() {
+		const { signal } = controller;
+		const device = process.platform === "win32"
+			? process.env.PI_AUDIO_INPUT_DEVICE?.trim() || await detectMicrophone(signal)
+			: undefined;
+		const { tool, command } = recorder(resolve(file), device);
+		const job = run(tool, command, signal);
+		stop = job.stop;
+		await job.done;
+		durationSeconds(file);
+	}
 	const stopWaveform = onFrame && watchWaveform(file, onFrame);
-	const stopped = job.done.finally(stopWaveform).then(() => { durationSeconds(file); });
+	const stopped = capture().finally(stopWaveform);
 	// One live denoiser per Pi process. Other sessions still get batch denoising at stop.
 	const live = denoiser && !queue.live ? streamDenoise(file, denoiser, stopped, controller) : undefined;
 	const preview = captions && !queue.preview && !queue.busy ? streamCaptions(file, captions, stopped) : undefined;
@@ -45,7 +55,7 @@ export function record(
 		throw error;
 	});
 	return {
-		stop: job.stop,
+		stop: () => stop(),
 		cancel: () => controller.abort(),
 		done,
 	};
@@ -97,7 +107,8 @@ function streamDenoise(file: string, command: readonly string[], stopped: Promis
 }
 
 export async function play(file: string, signal: AbortSignal): Promise<void> {
-	await run("pw-play", ["pw-play", resolve(file)], signal).done;
+	const { tool, command } = player(resolve(file));
+	await run(tool, command, signal).done;
 }
 
 export async function convertAudio(input: string, output: string, signal: AbortSignal): Promise<void> {
@@ -188,7 +199,7 @@ function aborted() {
 	return new DOMException("Audio operation cancelled.", "AbortError");
 }
 
-type Tool = "pw-record" | "pw-play" | "ffmpeg" | "Denoising" | "Transcription" | "Preview";
+type Tool = ReturnType<typeof recorder | typeof player>["tool"] | "ffmpeg" | "Denoising" | "Transcription" | "Preview";
 
 function run(
 	tool: Tool, command: readonly string[], signal: AbortSignal,
@@ -196,6 +207,7 @@ function run(
 ) {
 	if (signal.aborted) throw aborted();
 	const capture = tool === "Transcription" || !!onLine;
+	const interactive = tool === "FFmpeg recording";
 	// Never surface the backend's argv, stderr or partial stdout on errors.
 	const failed = () => new Error(tool === "Transcription"
 		? "Could not start transcription. Run backend/setup.sh or check PI_AUDIO_INPUT_COMMAND."
@@ -203,7 +215,8 @@ function run(
 	let child: ChildProcess;
 	try {
 		child = spawn(command[0], command.slice(1), {
-			detached: true, stdio: [input ? "pipe" : "ignore", capture ? "pipe" : "ignore", "ignore"],
+			detached: process.platform !== "win32", windowsHide: true,
+			stdio: [input || interactive ? "pipe" : "ignore", capture ? "pipe" : "ignore", "ignore"],
 		});
 	} catch {
 		throw failed();
@@ -213,25 +226,36 @@ function run(
 	let error: Error | undefined;
 	let stopping = false;
 	let closed = false;
-	// Each child leads its own process group so cancelling a wrapper also stops its model.
-	function send(sig: NodeJS.Signals) {
-		if (closed || !child.pid) return;
-		try { process.kill(-child.pid, sig); } catch { /* already exited */ }
-	}
+	// Cancel the wrapper and its workers together, including during synchronous Pi exit.
 	function fail(reason: Error) {
-		error ??= reason;
-		send("SIGKILL");
+		if (error) return;
+		error = reason;
+		if (closed || !child.pid) return;
+		if (process.platform === "win32") {
+			if (child.exitCode !== null || child.signalCode !== null) return;
+			const killed = spawnSync(windowsTool("taskkill"), ["/PID", String(child.pid), "/T", "/F"], {
+				windowsHide: true, stdio: "ignore", timeout: 3000,
+			});
+			if (killed.status !== 0) child.kill();
+		} else {
+			try { process.kill(-child.pid, "SIGKILL"); } catch { /* already exited */ }
+		}
 	}
 	const cancel = () => fail(aborted());
 	const timeout = () => fail(new Error(`${tool} timed out.`));
 	function stop() {
 		if (stopping || closed || error) return;
 		stopping = true;
-		send("SIGINT"); // Give pw-record time to flush the WAV header.
+		// Let the recorder flush the last samples and patch the WAV header.
+		if (interactive) child.stdin!.end("q\n");
+		else if (child.pid) {
+			try { process.kill(-child.pid, "SIGINT"); } catch { /* already exited */ }
+		}
 		timer = setTimeout(timeout, 2000);
 	}
 	const done = new Promise<string>((accept, reject) => {
-		// File processing has no duration limit. Only stopping pw-record has a grace period.
+		// File processing has no duration limit. Only stopping capture has a grace period.
+		if (interactive) child.stdin!.on("error", () => fail(new Error("Could not stop FFmpeg recording.")));
 		signal.addEventListener("abort", cancel, { once: true });
 		process.once("exit", cancel);
 		let output: Buffer | undefined;
@@ -264,7 +288,7 @@ function run(
 			if (error) reject(error);
 			else if (code !== 0 && tool === "Denoising") reject(new Error("Denoising failed. Run backend/setup.sh or disable denoising."));
 			else if (code !== 0 && !stopped) reject(new Error(`${tool} failed${code == null ? "" : ` (exit ${code})`}.`));
-			else if (tool === "pw-record" && !stopping) reject(new Error("Recording stopped unexpectedly."));
+			else if ((tool === "pw-record" || interactive) && !stopping) reject(new Error("Recording stopped unexpectedly."));
 			else accept(output?.toString("utf8", 0, length).trim() ?? "");
 		});
 	});

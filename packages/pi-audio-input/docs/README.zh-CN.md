@@ -6,7 +6,10 @@
 
 ## 启动
 
-需要 Linux 和 PipeWire（`pw-record`、`pw-play`）。导入非 16 kHz 单声道 PCM16 WAV 时需要 FFmpeg。备好 uv、curl、flock、tar 和 bzip2，在仓库根目录运行
+- Linux 需要 PipeWire（`pw-record`、`pw-play`）。
+- Windows 需要将支持 DirectShow 的 `ffmpeg` 和 `ffplay` 加入 PATH。若有多个麦克风，运行 `ffmpeg -hide_banner -list_devices true -f dshow -i dummy`，将 `PI_AUDIO_INPUT_DEVICE` 设为要用的音频设备名。
+
+导入非 16 kHz 单声道 PCM16 WAV 时需要 FFmpeg。Linux 离线转写需备好 uv、curl、flock、tar 和 bzip2，在仓库根目录运行
 
 ```sh
 bash packages/pi-audio-input/backend/setup.sh
@@ -97,6 +100,7 @@ JSONC 文件也可以设置 `mode`、`preview`、`denoise` 和 `waveform`。环�
 | `PI_AUDIO_INPUT_DENOISE` | `auto`（默认，已安装时使用 DPDFNet-8）、`on`（要求降噪）、`off`（使用原声） |
 | `PI_AUDIO_INPUT_KEY`、`PI_AUDIO_INPUT_MANAGE_KEY` | Pi 键名，默认 `alt+c` 和 `alt+a` |
 | `PI_AUDIO_INPUT_WAVEFORM` | 居中样式 `dots`（默认点阵）、`dense`（密点）、`lines`（细线）、`bold`（粗线），单行样式 `bars`（柱状）、`mini`（微型点阵） |
+| `PI_AUDIO_INPUT_DEVICE` | Windows DirectShow 麦克风名称。只有一个输入设备时自动选用。 |
 | `PI_AUDIO_INPUT_DIR` | 录音保存目录 |
 | `PI_AUDIO_INPUT_COMMAND` | 自定义可执行文件名或路径，不带参数 |
 | `PI_AUDIO_INPUT_TRANSCRIBER` | 自定义后端的公开名称，会发给 Agent。限单行、最多 80 个字符，不能含控制字符、`<`、`>` 或 `--`。留空时用通用名称。 |
