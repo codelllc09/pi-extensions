@@ -1,9 +1,10 @@
 /** File-backed audio with a bounded live preview and one transcription at a time. */
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import { closeSync, openSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
+import { privateDirectory } from "../private.ts";
 import type { Service } from "../config/providers.ts";
 import { durationSeconds, recordingPcm, watchWaveform, type Waveform } from "./wav.ts";
 
@@ -71,7 +72,7 @@ function streamDenoise(file: string, command: readonly string[], stopped: Promis
 	let scratch: string | undefined;
 	async function enhance() {
 		try {
-			scratch = mkdtempSync(join(dirname(file), "denoise-"));
+			scratch = privateDirectory(join(dirname(file), "denoise-"));
 			const path = join(scratch, "speech.wav");
 			await run("Denoising", [...command, "--stream", path], controller.signal,
 				signal => recordingPcm(file, stopped, signal)).done;
@@ -129,7 +130,7 @@ export async function transcribe(
 		if (denoiser) {
 			const start = performance.now();
 			// Wait for the worker to exit before loading ASR. Playback always uses the original.
-			scratch = mkdtempSync(join(dirname(input), "denoise-"));
+			scratch = privateDirectory(join(dirname(input), "denoise-"));
 			const enhanced = join(scratch, "speech.wav");
 			await run("Denoising", [...denoiser, input, enhanced], signal).done;
 			if (durationSeconds(enhanced) !== durationSeconds(input)) {

@@ -1,6 +1,6 @@
 /** Keep audio on disk. Pi's editor holds short references until interactive submission. */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext, InputEvent, InputEventResult } from "@earendil-works/pi-coding-agent";
@@ -10,6 +10,7 @@ import { chooseAsr } from "./src/ui/asr.ts";
 import { RateLimitError } from "./src/cloud/cloud-http.ts";
 import { installHint } from "./src/config/local.ts";
 import { credentialStatus, lookupPiKey, piKeyStatus } from "./src/config/pi-key.ts";
+import { privateDirectory } from "./src/private.ts";
 import { saveSelection } from "./src/config/settings.ts";
 import { convertAudio, durationSeconds, play, record, transcribe, type LiveAudio, type Timings } from "./src/audio/runtime.ts";
 import type { Waveform } from "./src/audio/wav.ts";
@@ -96,7 +97,8 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 	let waiting = 0;
 	const waitingClips = new Map<Clip, number>();
 	let refresh = () => {};
-	let closed = false;
+	const lifetime = new AbortController();
+	const { signal } = lifetime;
 
 	const unsubscribe = ui.onTerminalInput((data) => {
 		if (!recording || prompts.depth > 0) return;
@@ -112,7 +114,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 	ui.setWidget(WIDGET, (tui, theme) => {
 		let rows: Clip[] = [];
 		let strip: ReturnType<typeof renderRecording> | undefined;
-		refresh = () => { if (!closed) tui.requestRender(); };
+		refresh = () => { if (!signal.aborted) tui.requestRender(); };
 		return {
 			invalidate() {},
 			render(width) {
@@ -171,7 +173,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 	async function selectAsr(args: string) {
 		try {
 			const picked = await chooseAsr(ctx, config, args);
-			if (!picked || closed) return;
+			if (!picked || signal.aborted) return;
 			const { item, save } = picked;
 			const next = getConfig(process.env, item.value === "custom" ? undefined : item.selection);
 			const hint = installHint(next.localModel);
@@ -179,7 +181,10 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 			// Credentials or overrides can disappear while the picker is open.
 			if (!Array.isArray(next.backend) &&
 				!credentialStatus(next.backend, (id, url) => piKeyStatus(modelRegistry, id, url)).configured) return;
-			if (save) saveSelection(item.selection);
+			if (save) {
+				await saveSelection(item.selection, signal);
+				if (signal.aborted) return;
+			}
 			config = {
 				...config, backend: next.backend, localModel: next.localModel,
 				transcriber: next.transcriber, mode: next.mode, preview: next.preview,
@@ -213,7 +218,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 			if (active) {
 				active.stop();
 				await active.done;
-				if (closed) return { action: "handled" };
+				if (signal.aborted) return { action: "handled" };
 				if (!clips.has(active.clip.label)) {
 					const text = event.text.replaceAll(active.clip.label, "");
 					return unsent({ ...event, text }, "Recording unavailable.");
@@ -221,7 +226,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 			}
 			const jobs = used.flatMap(clip => clip.job ? [clip.job] : []);
 			await Promise.allSettled(jobs.map(job => job.done));
-			if (closed) return { action: "handled" };
+			if (signal.aborted) return { action: "handled" };
 			const missing = used.filter(clip => !clips.has(clip.label));
 			const text = missing.reduce((value, clip) => value.replaceAll(clip.label, ""), event.text);
 			const remaining = used.filter(clip => clips.has(clip.label));
@@ -323,7 +328,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 		let live: LiveAudio | undefined;
 		try {
 			live = (await done) || undefined;
-			if (closed) return;
+			if (signal.aborted) return;
 			clip.seconds = durationSeconds(clip.path);
 			if (target.mode === "auto") {
 				enqueue(clip, target, live);
@@ -332,7 +337,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 		} catch (error) {
 			clips.delete(clip.label);
 			discard(clip.path);
-			if (!closed && ui.getEditorText().includes(clip.label)) {
+			if (!signal.aborted && ui.getEditorText().includes(clip.label)) {
 				ui.setEditorText(ui.getEditorText().replaceAll(clip.label, ""));
 			}
 			report(error);
@@ -345,7 +350,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 
 	async function attachFile(args: string) {
 		const value = (args.trim() || await ui.input("Local audio file"))?.trim();
-		if (closed || !value) return;
+		if (signal.aborted || !value) return;
 		const file = value.replace(/^(["'])(.*)\1$/, "$2");
 		const path = file.startsWith("~/") ? resolve(homedir(), file.slice(2)) : resolve(cwd, file);
 		if (!isFile(path) || path !== replaceControlCharacters(path)) {
@@ -448,7 +453,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 		const visible = attachments();
 		if (!visible.length) return attachFile("");
 		const selection = await ui.select("Audio attachments", [...visible.map((clip) => clip.label), ATTACH]);
-		if (closed || !selection) return;
+		if (signal.aborted || !selection) return;
 		if (selection === ATTACH) return attachFile("");
 		const clip = clips.get(selection);
 		if (!clip) return;
@@ -461,7 +466,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 		const online = !Array.isArray(target.backend) && target.mode !== "off";
 		const title = online ? `${clip.label} · Upload to ${target.transcriber} to transcribe` : clip.label;
 		const action = await ui.select(clip.timing ? title + " · " + clip.timing : title, [...actions, "Remove"]);
-		if (closed || !action) return;
+		if (signal.aborted || !action) return;
 		switch (action) {
 			case "Play":
 				return togglePlay(clip);
@@ -474,7 +479,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 			case "Edit transcript": {
 				const previous = clip.transcript;
 				const text = (await ui.editor("Audio transcript", previous?.text ?? ""))?.trim();
-				if (closed || text === undefined) return;
+				if (signal.aborted || text === undefined) return;
 				if (text !== previous?.text) {
 					clip.transcript = text ? { text, transcriber: previous?.transcriber, edited: true } : undefined;
 					clip.pathOnly = false;
@@ -501,7 +506,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 	}
 
 	async function togglePlay(clip: Clip) {
-		if (closed || recording) return;
+		if (signal.aborted || recording) return;
 		player?.controller.abort();
 		if (player?.clip === clip) return;
 		const controller = new AbortController();
@@ -520,7 +525,7 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 	function workspace() {
 		if (!directory) {
 			mkdirSync(config.directory, { recursive: true, mode: 0o700 });
-			directory = mkdtempSync(join(config.directory, "session-"));
+			directory = privateDirectory(join(config.directory, "session-"));
 		}
 		return directory;
 	}
@@ -531,12 +536,12 @@ function openSession(ctx: ExtensionContext, config: Config, prompts: { depth: nu
 	}
 
 	function report(error: unknown) {
-		if (closed || (error instanceof Error && error.name === "AbortError")) return;
+		if (signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
 		ui.notify(replaceControlCharacters(error instanceof Error ? error.message : String(error)), "error");
 	}
 
 	async function close() {
-		closed = true;
+		lifetime.abort();
 		unsubscribe();
 		ui.setWidget(WIDGET, undefined);
 		recording?.cancel();

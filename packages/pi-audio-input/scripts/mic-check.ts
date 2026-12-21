@@ -1,10 +1,11 @@
 /** Local paired microphone test. Nothing is sent to Pi or to a configured provider. */
 import { execFile } from "node:child_process";
-import { accessSync, constants, mkdtempSync, rmSync } from "node:fs";
+import { accessSync, constants, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { promisify } from "node:util";
+import { privateDirectory } from "../src/private.ts";
 import { record, transcribe } from "../src/audio/runtime.ts";
 
 const prompt = "请在这个函数里添加一个参数，保留原来的逻辑，然后运行测试。";
@@ -45,7 +46,7 @@ async function main() {
 			const answer = await ui.question("\n" + label + " ｜ 回车开始录音，输入 q 退出 ", { signal });
 			if (answer.trim()) return;
 			signal.throwIfAborted();
-			const dir = mkdtempSync(join(tmpdir(), "pi-mic-check-"));
+			const dir = privateDirectory(join(tmpdir(), "pi-mic-check-"));
 			try {
 				const file = join(dir, "mic.wav");
 				console.log("● REC · " + prompt);

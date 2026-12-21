@@ -1,9 +1,10 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { initTheme, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type Component, type TuiMouseEvent, rgbColor, visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { expectPrivate } from "./private.ts";
 import audioInput from "../index.ts";
 import { type Config, getConfig } from "../src/config/config.ts";
 import { RateLimitError } from "../src/cloud/cloud-http.ts";
@@ -581,7 +582,7 @@ it("adds a playable reference, edits its transcript, and retains the submitted f
 	h.ui.setEditorText("Keep [fig1] [audio1] ");
 	await h.capture();
 	const file = vi.mocked(record).mock.calls[0][0];
-	expect(statSync(dirname(file)).mode & 0o777).toBe(0o700);
+	expectPrivate(dirname(file));
 	expect(h.ui.getEditorText()).toBe("Keep [fig1] [audio1] [audio2]");
 	expect(convertAudio).not.toHaveBeenCalled();
 	expect(transcribe).toHaveBeenCalledWith(["local-asr"], file, expect.any(AbortSignal), ["denoise"], expect.any(Object));

@@ -1,8 +1,8 @@
 /** Selector and persistence use an isolated Pi user directory without real credentials. */
-import { spawnSync } from "node:child_process";
-import {
-	closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync,
-} from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { expectPrivate } from "./private.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -35,7 +35,7 @@ it("starts offline even with a Pi key and searches configured providers first wi
 	expect(existsSync(file)).toBe(false);
 });
 
-it("lists only the two Small models offline and keeps the saved model separate from session switches", () => {
+it("lists only the two Small models offline and keeps the saved model separate from session switches", async () => {
 	const models = ["paraformer-small", "whisper-small"];
 	const items = choices({}, getConfig({}), false, () => undefined);
 	const local = items.filter(item => item.value.startsWith("local/"));
@@ -48,7 +48,7 @@ it("lists only the two Small models offline and keeps the saved model separate f
 		expect(item.configured).toBeUndefined();
 	}
 	const small = exactChoice(items, "whisper-small")!.selection;
-	saveSelection(small);
+	await saveSelection(small);
 	expect(readSettings()).toEqual({ provider: "local", model: "whisper-small" });
 	const saved = getConfig({});
 	expect(saved).toMatchObject({ mode: "auto", transcriber: "Whisper Small INT8" });
@@ -60,9 +60,9 @@ it("lists only the two Small models offline and keeps the saved model separate f
 	expect(switched[0].label).toBe("✓ local/paraformer-small");
 	expect(switched[1].label).toBe("★ local/whisper-small");
 	expect(getConfig({})).toEqual(saved);
-	expect(() => saveSelection({ provider: "local", model: "unknown" })).toThrow(/audio-input.jsonc/);
+	await expect(saveSelection({ provider: "local", model: "unknown" })).rejects.toThrow(/audio-input.jsonc/);
 	expect(readSettings()).toEqual(small);
-	saveSelection(items[0].selection);
+	await saveSelection(items[0].selection);
 	expect(readSettings()).toEqual({});
 });
 
@@ -135,66 +135,83 @@ it("offers every custom model and avoids guessing when a provider has several", 
 	expect(search(items, "studio").filter(i => i.selection.provider === "studio")).toHaveLength(2);
 });
 
-it("keeps temporary choices separate from the saved default and restores local auto mode", () => {
+it("keeps temporary choices separate from the saved default and restores local auto mode", async () => {
 	const glm = { provider: "zai-coding-cn", model: "glm-asr-2512" };
-	saveSelection(glm);
-	expect(statSync(file).mode & 0o777).toBe(0o600);
+	await saveSelection(glm);
+	expectPrivate(file);
 	expect(readSettings()).toEqual(glm);
 	expect(getConfig({})).toMatchObject({ backend: glm, mode: "manual" });
 	expect(getConfig({}, {})).toMatchObject({ mode: "auto" });
 	expect(readSettings()).toEqual(glm);
-	saveSelection({ provider: "deepseek" });
+	await saveSelection({ provider: "deepseek" });
 	expect(readSettings()).toEqual({ provider: "deepseek" });
-	saveSelection({});
+	await saveSelection({});
 	expect(readSettings()).toEqual({});
 	expect(getConfig({}).backend).toBeInstanceOf(Array);
 	expect(readdirSync(root)).toEqual(["audio-input.jsonc"]);
 });
 
-it("keeps comments, nested fields and concurrent configuration changes on each save", () => {
+it("keeps comments, nested fields and concurrent configuration changes on each save", async () => {
 	const template = readFileSync(resolve(import.meta.dirname, "../audio-input.jsonc"), "utf8");
 	writeFileSync(file, template);
-	saveSelection({ provider: "minimax-cn", model: "asr-1.0" });
+	await saveSelection({ provider: "minimax-cn", model: "asr-1.0" });
 	expect(readSettings().provider).toBe("minimax-cn");
 	const updated = readFileSync(file, "utf8").replace('// "waveform": "dots"', '"waveform": "bars"');
 	writeFileSync(file, updated);
-	saveSelection({});
+	await saveSelection({});
 	expect(readFileSync(file, "utf8")).toEqual(template.replace('// "waveform": "dots"', '"waveform": "bars"'));
 	const nested = '"providers":{"deepseek":{"apiKey":"x//y,}/*keep*/"}}';
 	writeFileSync(file, '{"provider" /*keep 1*/ : "deepseek", ' + nested + ', "mode":"manual"}');
-	saveSelection({ provider: "qwen", model: "qwen3-asr-flash" });
-	saveSelection({});
+	await saveSelection({ provider: "qwen", model: "qwen3-asr-flash" });
+	await saveSelection({});
 	expect(readSettings()).toEqual({ providers: { deepseek: { apiKey: "x//y,}/*keep*/" } }, mode: "manual" });
 	expect(readFileSync(file, "utf8")).toContain(nested);
 	expect(readFileSync(file, "utf8")).toContain("/*keep 1*/");
 });
 
-it("reads BOM-prefixed CRLF settings and writes updates in CRLF", () => {
+it("reads BOM-prefixed CRLF settings and writes updates in CRLF", async () => {
 	writeFileSync(file, '\uFEFF{\r\n  // keep\r\n  "mode": "manual"\r\n}\r\n');
 	expect(readSettings()).toEqual({ mode: "manual" });
-	saveSelection({ provider: "deepseek" });
+	await saveSelection({ provider: "deepseek" });
 	expect(readSettings()).toEqual({ mode: "manual", provider: "deepseek" });
 	expect(readFileSync(file, "utf8")).toContain("\r\n");
 });
 
-it("leaves a locked directory untouched and reads the latest settings on retry", () => {
-	const lock = openSync(root, "r");
+it("does not write on timeout and reads fresh settings after the lock owner dies", async () => {
+	const module = new URL("../src/config/lock.ts", import.meta.url).href;
+	const child = spawn(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", `
+		import { withSettingsLock } from ${JSON.stringify(module)};
+		import { writeSync } from "node:fs";
+		await withSettingsLock(process.argv[1], () => {
+			writeSync(1, "locked");
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
+		});
+	`, "--", root], { stdio: ["ignore", "pipe", "inherit"] });
+	const closed = once(child, "close");
 	try {
-		expect(spawnSync("flock", ["-n", "3"], { stdio: ["ignore", "ignore", "ignore", lock] }).status).toBe(0);
-		expect(() => saveSelection({ provider: "deepseek" })).toThrow(/Cannot lock/);
+		await Promise.race([once(child.stdout, "data"), closed.then(() => { throw new Error("Lock owner exited."); })]);
+		await expect(saveSelection({ provider: "deepseek" })).rejects.toThrow(/Cannot lock/);
 		expect(readdirSync(root)).toEqual([]);
 		writeFileSync(file, '{"waveform":"bars"}');
 	} finally {
-		closeSync(lock);
+		child.kill();
+		await closed;
 	}
-	saveSelection({ provider: "deepseek" });
+	await saveSelection({ provider: "deepseek" });
 	expect(readSettings()).toEqual({ waveform: "bars", provider: "deepseek" });
 });
 
-it("never overwrites malformed settings or a provider removed while the picker was open", () => {
+it("leaves settings untouched when a session closes before saving", async () => {
+	const controller = new AbortController();
+	controller.abort();
+	await expect(saveSelection({ provider: "deepseek" }, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+	expect(existsSync(file)).toBe(false);
+});
+
+it("never overwrites malformed settings or a provider removed while the picker was open", async () => {
 	for (const raw of ["{", '{"provider":"deepseek","provider":"google"}', '{"mode":"manual"}']) {
 		writeFileSync(file, raw);
-		expect(() => saveSelection({ provider: "gone" })).toThrow(/audio-input.jsonc/);
+		await expect(saveSelection({ provider: "gone" })).rejects.toThrow(/audio-input.jsonc/);
 		expect(readFileSync(file, "utf8")).toEqual(raw);
 	}
 });

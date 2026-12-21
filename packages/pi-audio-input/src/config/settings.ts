@@ -1,11 +1,9 @@
 /** User-only JSONC settings. Ctrl+S edits just the two top-level ASR fields. */
-import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import {
-	closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { replacePrivateFile } from "../private.ts";
+import { withSettingsLock } from "./lock.ts";
 import { defaultLocal, localModels, type LocalModel } from "./local.ts";
 import { checkDefinitions, chunkConcurrency, modelId, selectService, type Definition, type Service } from "./providers.ts";
 
@@ -35,33 +33,21 @@ export function resolveSelection({ provider, model }: Selection, providers?: Set
 	return { label: local.label, localModel: local.id };
 }
 
-export function saveSelection(selection: Selection) {
+export async function saveSelection(selection: Selection, signal?: AbortSignal) {
+	signal?.throwIfAborted();
 	const root = getAgentDir();
 	mkdirSync(root, { recursive: true, mode: 0o700 });
 	const path = join(root, "audio-input.jsonc");
 	const file = existsSync(path) ? realpathSync(path) : path;
-	// flock shares the open file description with the parent until closeSync.
-	const lock = openSync(dirname(file), "r");
-	try {
-		const result = spawnSync("flock", ["-w", "1", "3"], { stdio: ["ignore", "ignore", "ignore", lock] });
-		if (result.status !== 0) throw new Error("Cannot lock audio-input.jsonc. Check flock or retry.");
+	await withSettingsLock(dirname(file), () => {
 		const raw = read(file);
 		const settings = parse(raw);
 		resolveSelection(selection, settings.providers);
 		const updated = updateSelection(raw, selection);
 		const next = parse(updated);
 		if (next.provider !== selection.provider || next.model !== selection.model) throw new Error("Invalid ASR selection.");
-		if (updated === raw) return;
-		const temporary = file + "." + randomUUID();
-		try {
-			writeFileSync(temporary, updated, { flag: "wx", mode: 0o600 });
-			renameSync(temporary, file);
-		} finally {
-			rmSync(temporary, { force: true });
-		}
-	} finally {
-		closeSync(lock);
-	}
+		if (updated !== raw) replacePrivateFile(file, updated);
+	}, signal);
 }
 
 function read(file: string) {
