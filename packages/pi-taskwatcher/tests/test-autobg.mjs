@@ -191,6 +191,7 @@ ok(retros === 1, `E: failed settle sends no retrospective (result already in con
 	// Stop only the process group named in the handoff notice.
 	// Matching command text could also select the shell running this test.
 	const pidm = r.content[0].text.match(/pid (\d+)/);
+	ok(pidm && stuck[0].includes(process.platform === "win32" ? `taskkill /PID ${pidm[1]} /T /F` : `kill ${pidm[1]} and proceed`), "D: wake names a working kill command");
 	try {
 		if (pidm && process.platform === "win32") {
 			spawnSync(join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"),

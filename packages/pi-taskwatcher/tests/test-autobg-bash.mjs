@@ -15,7 +15,7 @@ Object.assign(process.env, {
 	PI_AUTOBG_TOUCH_S: "10",
 	PI_AUTOBG_CLEANUP: "0",
 });
-const { default: autobg, AutoBgState, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts, shellInvocation } = await import("../autobg.ts");
+const { default: autobg, AutoBgState, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts, shellInvocation, silenceHint } = await import("../autobg.ts");
 
 function openSession(id) {
 	const handlers = {};
@@ -67,6 +67,19 @@ test("shell transport keeps commands out of argv where pi expects env or stdin",
 		fromStdin: false,
 	});
 	assert.deepEqual(base, { PATH: "/bin" });
+});
+
+test("silence hints use platform-specific inspect and kill commands", () => {
+	assert.equal(
+		silenceHint(4321, "/tmp/task.log", "linux"),
+		"inspect the process (ps; the log at /tmp/task.log), " +
+			"and if it is stuck, kill 4321 and proceed differently.",
+	);
+	assert.equal(
+		silenceHint(4321, "C:\\tmp\\task.log", "win32"),
+		"inspect the process (tasklist /FI \"PID eq 4321\"; the log at C:\\tmp\\task.log), " +
+			"and if it is stuck, kill it with taskkill /PID 4321 /T /F and proceed differently.",
+	);
 });
 
 test("exit codes preserve failures and identify signals", () => {

@@ -69,6 +69,9 @@ ok(recipe && isAbsolute(recipe[1]) && resolve(recipe[1]) === CLI,
 const example = run(recipe?.[2].split(/\s+/) ?? []);
 ok(example.status === 0 && example.stdout.includes("Edu 1/3"), "the suggested bump command advances the task");
 ok(edu.includes('"done":N') && edu.includes("updated"), "JSON recipe embedded");
+ok(edu.includes(process.platform === "win32"
+	? "command -v jq >/dev/null && jq --argjson"
+	: "  jq --argjson"), "jq recipe matches platform");
 ok(edu.includes("Watchdog"), "watchdog notice embedded");
 
 console.log("4. stale and hidden markers");

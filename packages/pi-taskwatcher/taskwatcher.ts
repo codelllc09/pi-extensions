@@ -672,14 +672,18 @@ function setInstructions(task: Task, cliPath: string) {
 	const quotedFile = shellArg(filePath);
 	const quotedTemp = shellArg(`${filePath}.tmp`);
 	const ownerField = owner ? `,"owner":"${owner}"` : "";
+	const jqGuard = process.platform === "win32" ? "command -v jq >/dev/null && " : "";
+	const jqIntro = process.platform === "win32"
+		? "Use jq instead only when it is installed and no other writer can update this task."
+		: "Use jq instead only when no other writer can update this task.";
 	return [
 		`✓ Progress chip live in footer: ◆ ${label} ${done}/${total} ${percentComplete(task)}%`,
 		"",
 		"Run this command inside the script once per completed unit.",
 		`    ${PYTHON} ${shellArg(cliPath)} bump --id ${id}${owner ? ` --owner ${owner}` : ""}`,
 		"The CLI shares a task lock with pi. Direct JSON writes bypass it.",
-		"Use jq instead only when no other writer can update this task.",
-		`  jq --argjson d N --argjson u $(date +%s) '.done=$d|.updated=$u' ` +
+		jqIntro,
+		`  ${jqGuard}jq --argjson d N --argjson u $(date +%s) '.done=$d|.updated=$u' ` +
 			`${quotedFile} > ${quotedTemp} && mv ${quotedTemp} ${quotedFile}`,
 		"  (rewriting the full object by hand is only OK with EVERY field kept — owner included:",
 		`   {"id":"${id}","label":"${label}","done":N,"total":${total}${ownerField},` +

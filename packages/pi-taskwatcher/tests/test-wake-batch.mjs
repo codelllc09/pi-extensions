@@ -1,15 +1,17 @@
 // Test follow-up batching, early delivery and recovery from send failures.
 // Steering messages bypass the batch timer.
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ok as rawOk } from "node:assert/strict";
 let passed = 0;
 const ok = (...a) => { rawOk(...a); passed++; };
 
-const DIR = `/tmp/autobg-batch-test-${Date.now()}`;
-mkdirSync(DIR, { recursive: true });
+const DIR = mkdtempSync(join(tmpdir(), "autobg-batch-test-"));
+process.on("exit", () => rmSync(DIR, { recursive: true, force: true }));
 process.env.PI_TASK_STATUS_DIR = DIR;
-process.env.PI_AUTOBG_DIR = `${DIR}/bg`;
+process.env.PI_AUTOBG_DIR = join(DIR, "bg");
 process.env.PI_AUTOBG_DEMOTE_MS = "10000";
 process.env.PI_AUTOBG_WAKE_BATCH_MS = "1500";
 process.env.PI_AUTOBG_CLEANUP = "0";
@@ -44,7 +46,7 @@ const delivered = () => sent.filter(([, o]) => o?.deliverAs === "followUp");
 const isDone = (r) => {
 	const id = /task id: (\S+)/.exec(r?.content?.[0]?.text ?? "")?.[1];
 	try {
-		return id !== undefined && JSON.parse(readFileSync(`${DIR}/${id}.json`, "utf8")).done === 1;
+		return id !== undefined && JSON.parse(readFileSync(join(DIR, `${id}.json`), "utf8")).done === 1;
 	} catch {
 		return false;
 	}
@@ -175,7 +177,7 @@ await handlers.session_shutdown?.(); // settle: nothing may pin the loop
 			"-e",
 			`
 			process.env.PI_TASK_STATUS_DIR = ${JSON.stringify(DIR)};
-			process.env.PI_AUTOBG_DIR = ${JSON.stringify(`${DIR}/bg`)};
+			process.env.PI_AUTOBG_DIR = ${JSON.stringify(join(DIR, "bg"))};
 			process.env.PI_AUTOBG_CLEANUP = "0";
 			process.env.PI_AUTOBG_WAKE_BATCH_MS = "abc";
 			const mod = await import(${JSON.stringify(new URL("../autobg.ts", import.meta.url).href)});
@@ -191,4 +193,3 @@ await handlers.session_shutdown?.(); // settle: nothing may pin the loop
 }
 
 console.log(`${passed} passed, 0 failed`);
-rmSync(DIR, { recursive: true, force: true });

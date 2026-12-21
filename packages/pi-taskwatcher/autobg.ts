@@ -465,6 +465,20 @@ async function updateBackground(state: AutoBgState, task: BackgroundTask) {
 	reportSilence(state, task, silent);
 }
 
+// Name the platform-specific commands for inspecting and stopping a silent task.
+export function silenceHint(
+	pid: number | undefined,
+	logPath: string,
+	platform: NodeJS.Platform = process.platform,
+): string {
+	if (platform === "win32") {
+		return `inspect the process (tasklist /FI "PID eq ${pid}"; the log at ${logPath}), ` +
+			`and if it is stuck, kill it with taskkill /PID ${pid} /T /F and proceed differently.`;
+	}
+	return `inspect the process (ps; the log at ${logPath}), ` +
+		`and if it is stuck, kill ${pid} and proceed differently.`;
+}
+
 function reportSilence(state: AutoBgState, task: BackgroundTask, silent: number) {
 	const duration = formatDuration(Date.now() - task.startedAt);
 	const { id, command, logPath, child } = task;
@@ -481,8 +495,7 @@ function reportSilence(state: AutoBgState, task: BackgroundTask, silent: number)
 			`has run ${duration} with no log output for ${formatDuration(silent)}. ` +
 			`command: ${command.trim().split("\n")[0]?.slice(0, 72)}\n` +
 			"If this is expected (quiet long run: sleep, training, transfer), ignore. " +
-			`If suspicious: inspect the process (ps; the log at ${logPath}), ` +
-			`and if it is stuck, kill ${child.pid} and proceed differently.`,
+			`If suspicious: ${silenceHint(child.pid, logPath)}`,
 	);
 }
 
