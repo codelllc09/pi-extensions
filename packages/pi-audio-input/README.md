@@ -25,7 +25,7 @@ With automatic transcription, DPDFNet-8 processes the microphone locally while y
 
 ## Use
 
-- **Alt+R** starts recording and inserts a label such as `[audio1]`. Press it again to stop, **Esc** to cancel or **Enter** to stop and submit.
+- **Alt+C** starts recording and inserts a label such as `[audio1]`. Press it again to stop, **Esc** to cancel or **Enter** to stop and submit.
 - In `auto` mode, local Paraformer previews the last four seconds beside the waveform every 0.8 seconds. Captions may change and never enter the draft or prompt. The selected ASR processes the full recording after stop. Preview is skipped if the local worker is missing or busy.
 - Click the waveform or **↻** while recording to cycle styles for this session. Recording continues uninterrupted.
 - Click **▶** above the editor to play or stop. **Alt+A** opens the attachment menu for playback, transcription, editing, removal or adding files.
@@ -52,7 +52,7 @@ Green means the required credentials are configured. Red entries cannot be selec
 
 With the local model and FFmpeg installed, run `npm run check:mic -w pi-audio-input` from the repository root. Press **Enter** before each 10-second recording. Read the same sentence at normal volume, then softly. **Ctrl+C** cancels.
 
-Compare character edits against the prompt for the original, +12 dB gain, a 100 Hz notch and both together. Lower is better. The check runs offline, prints scores only and removes temporary audio after each round. **Alt+R** stays unchanged.
+Compare character edits against the prompt for the original, +12 dB gain, a 100 Hz notch and both together. Lower is better. The check runs offline, prints scores only and removes temporary audio after each round. **Alt+C** stays unchanged.
 
 ## Optional online transcription
 
@@ -94,7 +94,7 @@ The JSONC file also accepts `mode`, `preview`, `denoise` and `waveform`. Environ
 | `PI_AUDIO_INPUT_MODE` | `auto` (default for local and custom commands), `manual` (Alt+A, default online), `off` (paths only) |
 | `PI_AUDIO_INPUT_PREVIEW` | `auto` (default, local microphone captions in automatic mode) or `off` |
 | `PI_AUDIO_INPUT_DENOISE` | `auto` (default, use DPDFNet-8 if installed), `on` (require it), `off` (original recording) |
-| `PI_AUDIO_INPUT_KEY`, `PI_AUDIO_INPUT_MANAGE_KEY` | Pi key IDs, default `alt+r` and `alt+a` |
+| `PI_AUDIO_INPUT_KEY`, `PI_AUDIO_INPUT_MANAGE_KEY` | Pi key IDs, default `alt+c` and `alt+a` |
 | `PI_AUDIO_INPUT_WAVEFORM` | Centered `dots` (default), `dense`, `lines`, `bold`, or single-row `bars` and `mini` |
 | `PI_AUDIO_INPUT_DIR` | Recording directory |
 | `PI_AUDIO_INPUT_COMMAND` | Custom executable name or path, without arguments |
