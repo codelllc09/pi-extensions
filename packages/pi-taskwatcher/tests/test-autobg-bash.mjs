@@ -82,6 +82,47 @@ test("preflight failures never start a background task", async () => {
 	await assert.rejects(runBash(new AutoBgState({}), "echo x", join(root, "absent"), { onData }), /Working directory/);
 });
 
+test("aborting a foreground command stops its child processes", { timeout: 10000 }, async () => {
+	const controller = new AbortController();
+	let output = "";
+	let pid;
+	const running = runBash(new AutoBgState({}), "node -e 'console.log(process.pid); setTimeout(() => {}, 60000)'", root, {
+		timeout: 30,
+		onData: (chunk) => { output += chunk.toString(); },
+		signal: controller.signal,
+	});
+	try {
+		for (let i = 0; i < 100 && !pid; i++) {
+			await sleep(50);
+			pid = Number(/(\d+)/.exec(output)?.[1]) || undefined;
+		}
+		assert.ok(pid, `child pid not reported: ${JSON.stringify(output)}`);
+		controller.abort();
+		await assert.rejects(running, /aborted/);
+		let alive = true;
+		for (let i = 0; i < 40; i++) {
+			await sleep(50);
+			try {
+				process.kill(pid, 0);
+			} catch {
+				alive = false;
+				break;
+			}
+		}
+		assert.equal(alive, false, `child process ${pid} survived abort`);
+	} finally {
+		controller.abort();
+		await running.catch(() => {});
+		if (pid) {
+			try {
+				process.kill(pid, "SIGKILL");
+			} catch {
+				/* already gone */
+			}
+		}
+	}
+});
+
 test("an exited shell keeps its status during the output grace period", async () => {
 	const output = [];
 	const result = await runBash(new AutoBgState({}), "echo error >&2; exit 17", root, {

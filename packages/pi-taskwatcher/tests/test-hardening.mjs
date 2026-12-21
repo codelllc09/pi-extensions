@@ -5,6 +5,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PYTHON = process.platform === "win32" ? "python" : "python3";
+const CLI = fileURLToPath(new URL("../scripts/task_status.py", import.meta.url));
 
 let pass = 0, fail = 0;
 const ok = (cond, name) => { cond ? (pass++, console.log(`  ✓ ${name}`)) : (fail++, console.error(`  ✗ ${name}`)); };
@@ -32,7 +36,7 @@ function runChild(body, env = {}, timeoutMs = 15000) {
 }
 
 const HARNESS = `
-const mod = await import("file://MODULE_PATH");
+const mod = await import(${JSON.stringify(new URL("../taskwatcher.ts", import.meta.url).href)});
 const pi = {
   on: (ev, h) => (globalThis.h ??= {})[ev] = h,
   registerCommand: () => {},
@@ -45,7 +49,7 @@ mod.default(pi);
 await globalThis.h.session_start({}, {
   ui: { notify: (m, k) => console.log("NOTE:" + k + ":" + m), setStatus: () => {}, theme: { fg: (_s, x) => x } },
 });
-`.replace("MODULE_PATH", new URL("../taskwatcher.ts", import.meta.url).pathname);
+`;
 
 console.log("env sanitization: garbage values fall back, get reported, cannot spin");
 for (const badVal of ["", "abc", "0", "-5"]) {
@@ -122,28 +126,32 @@ process.exit(0);
 
 console.log("python CLI: failures exit non-zero with a message");
 {
-	const r1 = spawnSync("python3", [new URL("../scripts/task_status.py", import.meta.url).pathname, "set", "--id", "cli1", "--total", "5", "--label", "CLI"], { env: { ...process.env, PI_TASK_STATUS_DIR: DIR }, encoding: "utf-8" });
+	const r1 = spawnSync(PYTHON, [CLI, "set", "--id", "cli1", "--total", "5", "--label", "CLI"], { env: { ...process.env, PI_TASK_STATUS_DIR: DIR }, encoding: "utf-8" });
 	ok(r1.status === 0, "set ok");
-	const r2 = spawnSync("python3", [new URL("../scripts/task_status.py", import.meta.url).pathname, "bump", "--id", "ghost"], { env: { ...process.env, PI_TASK_STATUS_DIR: DIR }, encoding: "utf-8" });
+	const r2 = spawnSync(PYTHON, [CLI, "bump", "--id", "ghost"], { env: { ...process.env, PI_TASK_STATUS_DIR: DIR }, encoding: "utf-8" });
 	ok(r2.status !== 0 && (r2.stderr || r2.stdout).length > 0, "bump of unknown id fails loudly");
 }
 
-console.log("unreadable status dir: surfaced once, not silent; healthy dir: quiet");
-scratch();
-chmodSync(DIR, 0o000);
-{
-	const { out } = await runChild(HARNESS + `
+if (process.platform === "win32") {
+	console.log("unreadable status dir: skipped (chmod cannot make a directory unreadable on Windows)");
+} else {
+	console.log("unreadable status dir: surfaced once, not silent; healthy dir: quiet");
+	scratch();
+	chmodSync(DIR, 0o000);
+	{
+		const { out } = await runChild(HARNESS + `
 await new Promise(r => setTimeout(r, 2500));
 `);
-	const dirErr = out.split("\n").filter((l) => l.includes("cannot read"));
-	ok(dirErr.length === 1 && dirErr[0].startsWith("NOTE:error:"), "dir-level read failure announced exactly once with cause");
-}
-chmodSync(DIR, 0o755);
-{
-	const { out } = await runChild(HARNESS + `
+		const dirErr = out.split("\n").filter((l) => l.includes("cannot read"));
+		ok(dirErr.length === 1 && dirErr[0].startsWith("NOTE:error:"), "dir-level read failure announced exactly once with cause");
+	}
+	chmodSync(DIR, 0o755);
+	{
+		const { out } = await runChild(HARNESS + `
 await new Promise(r => setTimeout(r, 1500));
 `);
-	ok(!out.split("\n").some((l) => l.includes("cannot read")), "healthy dir: no dir-error noise");
+		ok(!out.split("\n").some((l) => l.includes("cannot read")), "healthy dir: no dir-error noise");
+	}
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

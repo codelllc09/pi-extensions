@@ -276,6 +276,28 @@ async function waitInForeground(child: ChildProcess, options: BashOptions, foreg
 }
 
 function killTree(pid: number) {
+	if (process.platform === "win32") {
+		// Windows has no process groups; taskkill /T stops the shell and its children.
+		const taskkill = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+		const fallback = () => {
+			try {
+				process.kill(pid, "SIGKILL");
+			} catch {
+				/* The shell may already be gone. */
+			}
+		};
+		try {
+			const child = spawn(taskkill, ["/F", "/T", "/PID", String(pid)], {
+				stdio: "ignore",
+				detached: true,
+				windowsHide: true,
+			});
+			child.once("error", fallback);
+		} catch {
+			fallback();
+		}
+		return;
+	}
 	try {
 		process.kill(-pid, "SIGKILL"); // detached process group
 	} catch {

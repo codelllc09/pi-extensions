@@ -1,14 +1,15 @@
 // Test bash handoff, tool silence and shutdown with real processes and timers.
-import { mkdirSync, rmSync, readFileSync, existsSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, readFileSync, existsSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ok as rawOk } from "node:assert/strict";
 let passed = 0;
 const ok = (...a) => { rawOk(...a); passed++; };
 
-const DIR = `/tmp/autobg-test-${Date.now()}`;
-mkdirSync(DIR, { recursive: true });
+const DIR = mkdtempSync(join(tmpdir(), "autobg-test-"));
 process.env.PI_TASK_STATUS_DIR = DIR;
-process.env.PI_AUTOBG_DIR = `${DIR}/bg`;
+process.env.PI_AUTOBG_DIR = join(DIR, "bg");
 process.env.PI_AUTOBG_DEMOTE_MS = "10000";
 process.env.PI_AUTOBG_STALL_S = "30";
 process.env.PI_AUTOBG_ABORT_S = "60";
@@ -71,7 +72,7 @@ ok(await listing() === "No backgrounded commands running.", "empty /autobg list"
 	ok(!r.content[0].text.includes("post"), "post-detach output NOT in result");
 	const id = /task id: (\S+)/.exec(r.content[0].text)?.[1];
 	const running = await listing();
-	ok(id && running.includes(id) && running.includes(`${DIR}/bg/${id}.log`), "/autobg lists the running task and its log");
+	ok(id && running.includes(id) && running.includes(join(DIR, "bg", `${id}.log`)), "/autobg lists the running task and its log");
 	await sleep(4500); // command ends at t=13s; +500ms grace + margin
 	const wake = sent.find(([m]) => m.includes("Background command finished"));
 	ok(wake, "completion wake sent");
@@ -84,10 +85,10 @@ ok(await listing() === "No backgrounded commands running.", "empty /autobg list"
 		ok(!!m && Math.abs(Date.now() - Date.parse(m[1])) < 120_000, "wake carries sent-stamp with explicit timezone");
 	}
 	ok(wake[1]?.deliverAs === "followUp", "wake is queued (followUp)");
-	const logFiles = execFileSync("ls", [`${DIR}/bg`]).toString().trim().split("\n");
+	const logFiles = readdirSync(join(DIR, "bg"));
 	ok(logFiles.length === 1, "one bg log");
-	ok(readFileSync(`${DIR}/bg/${logFiles[0]}`, "utf-8").includes("post"), "post-detach output in log");
-	const st = JSON.parse(readFileSync(`${DIR}/${logFiles[0].replace(".log", ".json")}`, "utf-8"));
+	ok(readFileSync(join(DIR, "bg", logFiles[0]), "utf-8").includes("post"), "post-detach output in log");
+	const st = JSON.parse(readFileSync(join(DIR, logFiles[0].replace(".log", ".json")), "utf-8"));
 	ok(st.kind === "bg", "status file stamped kind:bg");
 	ok(st.done === 1 && st.note.includes("exit 0"), "status file completed");
 }
@@ -191,33 +192,39 @@ ok(retros === 1, `E: failed settle sends no retrospective (result already in con
 	// Matching command text could also select the shell running this test.
 	const pidm = r.content[0].text.match(/pid (\d+)/);
 	try {
-		if (pidm) process.kill(-Number(pidm[1]), "SIGKILL");
+		if (pidm && process.platform === "win32") {
+			spawnSync(join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"),
+				["/F", "/T", "/PID", pidm[1]], { stdio: "ignore", windowsHide: true });
+		} else if (pidm) {
+			process.kill(-Number(pidm[1]), "SIGKILL");
+		}
 	} catch { /* already gone */ }
 	await sleep(1500);
 	const obit = sent.find(([m]) => m.includes("finished"));
-	ok(obit && obit[0].includes("exit 137"), "D: signal-killed bg task reports exit 137, not null");
+	const killed = process.platform === "win32" ? /exit [1-9]\d* \(failed\)/ : /exit 137/;
+	ok(obit && killed.test(obit[0]), "D: killed bg task reports a failure exit code, not null");
 }
 
 // Check which old status files and logs the cleanup pass deletes.
 {
 	const { scanBgArtifacts } = await import("../autobg.ts");
-	const { writeFileSync, utimesSync, existsSync } = await import("node:fs");
+	const { writeFileSync, utimesSync } = await import("node:fs");
 	const now = Date.now();
 	const h = 3600_000;
-	writeFileSync(`${DIR}/bg-olddone.json`, JSON.stringify({ id: "bg-olddone", label: "x", done: 2, total: 2, updated: Math.floor((now - 2 * h) / 1000), kind: "bg" }));
-	writeFileSync(`${DIR}/bg-running.json`, JSON.stringify({ id: "bg-running", label: "x", done: 0, total: 1, updated: Math.floor(now / 1000), kind: "bg" }));
-	writeFileSync(`${DIR}/plain-task.json`, JSON.stringify({ id: "plain-task", done: 9, total: 9, updated: Math.floor((now - 48 * h) / 1000) })); // no bg- prefix: never touched
+	writeFileSync(join(DIR, "bg-olddone.json"), JSON.stringify({ id: "bg-olddone", label: "x", done: 2, total: 2, updated: Math.floor((now - 2 * h) / 1000), kind: "bg" }));
+	writeFileSync(join(DIR, "bg-running.json"), JSON.stringify({ id: "bg-running", label: "x", done: 0, total: 1, updated: Math.floor(now / 1000), kind: "bg" }));
+	writeFileSync(join(DIR, "plain-task.json"), JSON.stringify({ id: "plain-task", done: 9, total: 9, updated: Math.floor((now - 48 * h) / 1000) })); // no bg- prefix: never touched
 	// logs live in PI_AUTOBG_DIR (= ${DIR}/bg)
-	writeFileSync(`${DIR}/bg/old.log`, "x");
-	utimesSync(`${DIR}/bg/old.log`, new Date(now - 25 * h), new Date(now - 25 * h));
-	writeFileSync(`${DIR}/bg/fresh.log`, "x");
+	writeFileSync(join(DIR, "bg", "old.log"), "x");
+	utimesSync(join(DIR, "bg", "old.log"), new Date(now - 25 * h), new Date(now - 25 * h));
+	writeFileSync(join(DIR, "bg", "fresh.log"), "x");
 	const res = await scanBgArtifacts(now);
 	ok(res.status === 1, "cleanup: one done bg status removed");
 	ok(res.logs === 1, "cleanup: one aged log removed");
-	ok(!existsSync(`${DIR}/bg-olddone.json`), "cleanup: old done file gone");
-	ok(existsSync(`${DIR}/bg-running.json`), "cleanup: running task kept");
-	ok(existsSync(`${DIR}/plain-task.json`), "cleanup: non-bg file never touched");
-	ok(existsSync(`${DIR}/bg/fresh.log`), "cleanup: fresh log kept");
+	ok(!existsSync(join(DIR, "bg-olddone.json")), "cleanup: old done file gone");
+	ok(existsSync(join(DIR, "bg-running.json")), "cleanup: running task kept");
+	ok(existsSync(join(DIR, "plain-task.json")), "cleanup: non-bg file never touched");
+	ok(existsSync(join(DIR, "bg", "fresh.log")), "cleanup: fresh log kept");
 }
 
 // A task that finishes after shutdown must not send a completion notice.
@@ -233,7 +240,7 @@ ok(retros === 1, `E: failed settle sends no retrospective (result already in con
 // Leave the last command unawaited. The process should exit after the shell finishes.
 const p = run({ command: "sleep 11" });
 await sleep(12000);
-ok(existsSync(`${DIR}/bg`), "bg log dir exists");
+ok(existsSync(join(DIR, "bg")), "bg log dir exists");
 void p;
 
 console.log(`${passed} passed, 0 failed`);

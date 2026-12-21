@@ -53,6 +53,9 @@ python3 scripts/task_status.py sync --id asr --total 153 --done-file out/_done.j
 python3 scripts/task_status.py done --id asr
 ```
 
+On Windows use `python` instead of `python3`; the `set` result prints the
+interpreter and quoted script path for the current platform.
+
 The CLI and pi share a per-task lock on the same machine. The CLI preserves
 the owner. Set it before using `sync`, which reads the results file after locking.
 

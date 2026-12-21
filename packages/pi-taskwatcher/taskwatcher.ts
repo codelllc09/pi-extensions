@@ -5,6 +5,7 @@ import * as fs from "node:fs/promises";
 import { accessSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Type, type Static } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { STATUS_DIR, statusPath, type Task, withTaskLock, writeStatusAtomic } from "./task-files.ts";
@@ -644,7 +645,8 @@ function stallMessage(task: Task, idleSeconds: number) {
 		`(read ${statusPath(id)} or run /task-status) ` +
 		"before acting; if the task has since progressed or completed, " +
 		"ignore it and move on. " +
-		"If genuinely stalled: check the process (ps aux | grep …) " +
+		"If genuinely stalled: check the process " +
+		`(${process.platform === "win32" ? "tasklist" : "ps aux | grep …"}) ` +
 		"and its logs for the stall cause, " +
 		"then resume reporting with task_progress. " +
 		"If it finished silently or was abandoned: " +
@@ -655,20 +657,30 @@ function toolError(msg: string) {
 	return { content: [{ type: "text" as const, text: `ERROR: ${msg}` }], details: {}, isError: true };
 }
 
+const PYTHON = process.platform === "win32" ? "python" : "python3";
+
+// Quote one argument for the bash tool's shell (Git Bash on Windows).
+function shellArg(value: string) {
+	const text = process.platform === "win32" ? value.replaceAll("\\", "/") : value;
+	return `"${text.replace(/["\\$`]/g, (ch) => `\\${ch}`)}"`;
+}
+
 // Give the model the exact file path and session ID to pass to a progress writer.
 function setInstructions(task: Task, cliPath: string) {
 	const { id, label, done, total, owner } = task;
 	const filePath = statusPath(id);
+	const quotedFile = shellArg(filePath);
+	const quotedTemp = shellArg(`${filePath}.tmp`);
 	const ownerField = owner ? `,"owner":"${owner}"` : "";
 	return [
 		`✓ Progress chip live in footer: ◆ ${label} ${done}/${total} ${percentComplete(task)}%`,
 		"",
 		"Run this command inside the script once per completed unit.",
-		`    python3 ${cliPath} bump --id ${id}${owner ? ` --owner ${owner}` : ""}`,
+		`    ${PYTHON} ${shellArg(cliPath)} bump --id ${id}${owner ? ` --owner ${owner}` : ""}`,
 		"The CLI shares a task lock with pi. Direct JSON writes bypass it.",
 		"Use jq instead only when no other writer can update this task.",
 		`  jq --argjson d N --argjson u $(date +%s) '.done=$d|.updated=$u' ` +
-			`${filePath} > ${filePath}.tmp && mv ${filePath}.tmp ${filePath}`,
+			`${quotedFile} > ${quotedTemp} && mv ${quotedTemp} ${quotedFile}`,
 		"  (rewriting the full object by hand is only OK with EVERY field kept — owner included:",
 		`   {"id":"${id}","label":"${label}","done":N,"total":${total}${ownerField},` +
 			`"updated":...}; a partial overwrite`,
@@ -799,6 +811,7 @@ function resolveCli(): string {
 	const agentDir = path.join(os.homedir(), ".pi", "agent");
 	const modules = path.join(agentDir, "npm", "node_modules");
 	const candidates = [
+		path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "task_status.py"),
 		path.join(agentDir, "scripts", "task_status.py"),
 		path.join(modules, "pi-taskwatcher", "scripts", "task_status.py"),
 		path.join(modules, "pi-task-status", "scripts", "task_status.py"), // pre-rename installs
