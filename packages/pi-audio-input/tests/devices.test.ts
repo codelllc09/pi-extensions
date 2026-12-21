@@ -12,6 +12,17 @@ it("selects the only audio device and rejects missing or ambiguous names", () =>
 	expect(() => singleMicrophone(audio + video + audio)).toThrow(/PI_AUDIO_INPUT_DEVICE/);
 });
 
+it("recognizes DirectShow devices under FFmpeg 9's input prefix", () => {
+	const listing = [
+		'[in#0 @ 00001] "Camera" (video)',
+		'[in#0 @ 00001] "Other" (none)',
+		'[in#0 @ 00001] "麦克风阵列 (USB)" (audio)',
+		'[in#0 @ 00001]   Alternative name "@device_cm_1"',
+	].join("\r\n");
+	expect(singleMicrophone(listing)).toBe("麦克风阵列 (USB)");
+	expect(() => singleMicrophone(listing + '\r\n[in#0 @ 00001] "Headset" (audio)')).toThrow(/PI_AUDIO_INPUT_DEVICE/);
+});
+
 it("preserves PipeWire commands and keeps DirectShow arguments literal", () => {
 	const file = "audio & speech.wav";
 	expect(recorder(file).command).toEqual(["pw-record", "--rate=16000", "--channels=1", "--format=s16", "--container=wav", file]);

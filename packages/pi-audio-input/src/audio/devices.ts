@@ -39,7 +39,8 @@ export async function detectMicrophone(signal: AbortSignal) {
 }
 
 export function singleMicrophone(listing: string) {
-	const devices = [...listing.matchAll(/^\[dshow @[^\]]+\]\s+"(.+)"\s+\(audio\)\s*$/gm)];
+	// FFmpeg 9 can log the DirectShow list under the input index instead of the demuxer name.
+	const devices = [...listing.matchAll(/^\[(?:dshow|in#\d+) @[^\]]+\]\s+"(.+)"\s+\(audio\)\s*$/gm)];
 	if (!devices.length) throw new Error("No microphone found. Check DirectShow and Windows microphone access.");
 	if (devices.length > 1) throw new Error("Multiple microphones found. Set PI_AUDIO_INPUT_DEVICE to a DirectShow device name.");
 	return devices[0][1];
