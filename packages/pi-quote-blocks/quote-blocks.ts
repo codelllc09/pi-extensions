@@ -1,5 +1,5 @@
 /**
- * quote-blocks.ts — Codex-style quote blocks for Pi (Alt+Q)
+ * quote-blocks.ts — Codex-style quote blocks for Pi
  *
  * Terminal editors are plain text grids, so inline floating blocks are not
  * possible. This extension gets the same effect with three layers:
@@ -18,9 +18,9 @@
  *   ────────────────────────────────
  *   ❯ [Q1] is this right? [Q2] and this?   ← draft: short markers only
  *
- * Shortcuts: Alt+Q quote · Alt+H fold · Alt+E manage — all remappable per
- *            terminal via PI_QUOTE_KEY_{QUOTE,FOLD,MANAGE} (comma lists ok)
- * Fallback:  Alt+Q with no readable selection quotes the system clipboard
+ * Shortcuts: Alt+R on Windows and WSL, Alt+Q elsewhere · Alt+H fold · Alt+E manage
+ *            Remap via PI_QUOTE_KEY_{QUOTE,FOLD,MANAGE} (comma lists ok)
+ * Fallback:  The quote key with no readable selection quotes the clipboard
  *            (Pi copy-on-select keeps it in sync); PI_QUOTE_CLIPBOARD=0 off
  * Commands:  /quote [n] (nth-last assistant reply) · /quotes (opens the Alt+E
  *            manager; subcommands clear|fold|unfold|edit|remove|preview)
@@ -58,16 +58,33 @@ export const MIN_PI_VERSION = "1.0.3";
  * only: every version at or above MIN_PI_VERSION runs the capability probe in getRenderer
  * and falls back to the clipboard if it fails. */
 export const TESTED_PI_VERSIONS = ["1.0.3", "1.4.0", "1.7.0", "1.8.0", "1.10.0"];
-export const SHORTCUT = "alt+q"; // default quote key; remap via PI_QUOTE_KEY_QUOTE
+export const SHORTCUT = defaultQuoteShortcut();
 const WIDGET_KEY = "quote-blocks";
 const MAX_PREVIEW_LINES = 2;
 const foldThresholdEnv = Number.parseInt(process.env.PI_QUOTE_FOLD_LINES ?? "", 10);
 /** Auto-fold beyond this many card lines. Invalid or missing env falls back to 8
  * (a NaN threshold would make the comparison always false and silently kill folding). */
 const FOLD_THRESHOLD = Number.isFinite(foldThresholdEnv) ? foldThresholdEnv : 8;
-/** Clipboard fallback for Alt+Q when live selection is unavailable
+/** Clipboard fallback for the quote key when live selection is unavailable
  * (regular mode, renderer API change). */
 const CLIPBOARD_FALLBACK = process.env.PI_QUOTE_CLIPBOARD !== "0";
+
+// Match Pi's Windows/WSL defaults, where Alt+Q restores queued messages.
+// WSL services may lack the usual environment variables. Check once at load.
+export function defaultQuoteShortcut(
+	platform = process.platform,
+	env = process.env,
+	readKernel = () => fs.readFileSync("/proc/version", "utf8"),
+): "alt+q" | "alt+r" {
+	if (platform === "win32") return "alt+r";
+	if (platform !== "linux") return "alt+q";
+	if (env.WSL_DISTRO_NAME || env.WSL_INTEROP || env.WSLENV) return "alt+r";
+	try {
+		return /microsoft|wsl/i.test(readKernel()) ? "alt+r" : "alt+q";
+	} catch {
+		return "alt+q";
+	}
+}
 
 /** Default shortcut keys, remappable per terminal (e.g. a WezTerm pane env)
  * via PI_QUOTE_KEY_QUOTE / PI_QUOTE_KEY_FOLD / PI_QUOTE_KEY_MANAGE — a
@@ -495,7 +512,7 @@ export default function (pi: ExtensionAPI): void {
 		);
 	}
 
-	// ---- Alt+Q: selection (or clipboard) → quote block ----
+	// ---- Quote the selection or clipboard ----
 	async function quoteSelection(ctx: ExtensionContext): Promise<void> {
 		if (!ctx.hasUI || ctx.mode !== "tui") return;
 		const tooOld = !versionAtLeast(VERSION, MIN_PI_VERSION);
@@ -591,13 +608,6 @@ export default function (pi: ExtensionAPI): void {
 			handler: async (ctx) => toggleFold(ctx),
 		});
 	}
-	// Alt+Shift+Q is NOT registered, verified against pi-tui 1.4.0–1.8.0's matcher:
-	// - legacy encoding (ESC + uppercase Q) has no key id — matchesKey false
-	// - kitty CSI-u forms ("\x1b[113:81;3u", "\x1b[113;3u") normalize the
-	//   shifted letter back to lowercase and match alt+q instead — pressing
-	//   Alt+Shift+Q there fires quote-selection, and ("\x1b[81;3u") matches
-	//   nothing at all. A fold binding on this combo is dead or harmful
-	//   everywhere; Alt+F is the only fold binding.
 
 	// ---- /quote [n]: assistant reply from history → quote block ----
 	/** Concatenated text blocks of an assistant message ("" when not one). */

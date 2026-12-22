@@ -25,10 +25,12 @@ Or from source, from the root of a clone of this repo: `pi install ./packages/pi
 
 ## Usage
 
+The default quote key is `Alt+R` on Windows and WSL, or `Alt+Q` on native Linux, macOS and other platforms.
+
 | Action | Effect |
 |---|---|
-| Drag-select transcript + `Alt+Q` | Quote it; `[Qn]` lands at the cursor |
-| `Alt+Q` without a selection | Falls back to the clipboard (pi's copy-on-select keeps it in sync) |
+| Select transcript text and press the quote key | Quote the selection and insert `[Qn]` at the cursor |
+| Press the quote key without a selection | Quote the clipboard contents (Pi copies selections by default) |
 | `/quote [n]` | Quote the nth-last assistant reply (default: last) |
 | `Alt+E` | Block manager — docked window, live preview; `e` edit · `r` remove · `i` insert marker · Enter for more |
 | `Alt+H` | Fold / expand cards |
@@ -44,16 +46,15 @@ keeps blocks whose markers remain in the draft.
 
 | Env | Default | Meaning |
 |---|---|---|
-| `PI_QUOTE_KEY_QUOTE` · `_FOLD` · `_MANAGE` | `alt+q` · `alt+h` · `alt+e` | Key(s) per action; comma-separated lists bind several keys |
+| `PI_QUOTE_KEY_QUOTE` | `alt+r` (Windows and WSL) or `alt+q` (elsewhere) | Quote |
+| `PI_QUOTE_KEY_FOLD` | `alt+h` | Fold or expand cards |
+| `PI_QUOTE_KEY_MANAGE` | `alt+e` | Open the block manager |
 | `PI_QUOTE_FOLD_LINES` | `8` | Auto-fold beyond this many card lines |
 | `PI_QUOTE_CLIPBOARD` | on | `=0` disables the clipboard fallback |
 | `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | off / `quote-blocks-debug.log` in the system temp directory | Debug log |
 
-On Windows, Pi 1.10.0 also uses `Alt+Q` to dequeue a message. Set
-`PI_QUOTE_KEY_QUOTE=alt+r` to keep that shortcut and quote with `Alt+R`.
-
-Keys use pi's key-id format; set them per terminal (WezTerm pane env,
-direnv, …) when a default collides. `alt+shift+<letter>` matches no
+Nonempty key settings override the defaults. Use Pi key IDs separated by
+commas to bind multiple keys. `alt+shift+<letter>` matches no
 encoding in pi-tui 1.4.0–1.8.0 and warns at startup.
 
 ## How it works
@@ -69,10 +70,10 @@ Terminal editors are plain text grids, so no inline floating blocks:
 ## Compatibility
 
 Live selection reads renderer internals (`getActiveSelectionText`,
-`clearTextSelection`, `requestRender`, `hasOverlay`), so every Alt+Q probes
-them before use: when a probe or the call fails — regular (non-fullscreen)
-mode, a Pi release that changed them, a dialog on top — the public clipboard
-path takes over (`pbpaste` / `xclip` / `xsel` / `wl-paste` /
+`clearTextSelection`, `requestRender`, `hasOverlay`). Each press of the quote key
+checks them before use. Outside fullscreen mode, with a dialog open or if
+the renderer call fails, the plugin falls back to the clipboard
+(`pbpaste` / `xclip` / `xsel` / `wl-paste` /
 `termux-clipboard-get` / `Get-Clipboard`). `TESTED_PI_VERSIONS` (**1.0.3**,
 **1.4.0**, **1.7.0**, **1.8.0**, **1.10.0**) records versions tested in Pi.
 Newer versions use the same probe.

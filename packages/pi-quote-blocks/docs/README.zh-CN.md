@@ -24,10 +24,12 @@ pi install npm:pi-quote-blocks
 
 ## 用法
 
+Windows 和 WSL 默认用 `Alt+R` 引用，原生 Linux、macOS 等平台默认用 `Alt+Q`。
+
 | 操作 | 效果 |
 |---|---|
-| 对话区拖选 + `Alt+Q` | 建引用块，`[Qn]` 插入光标处 |
-| `Alt+Q` 无选区 | 回退读系统剪贴板（pi 拖选自动复制，默认开启） |
+| 在对话区选中文字后按引用键 | 建立引用块，在光标处插入 `[Qn]` |
+| 无选区时按引用键 | 引用剪贴板内容（Pi 默认会复制选区） |
 | `/quote [n]` | 引用倒数第 n 条回复（默认最后一条） |
 | `Alt+E` | 块管理器——停靠窗口、实时预览；`e` 编辑 · `r` 删除 · `i` 重插 marker · Enter 更多 |
 | `Alt+H` | 折叠 / 展开卡片 |
@@ -41,14 +43,14 @@ pi install npm:pi-quote-blocks
 
 | 环境变量 | 默认 | 说明 |
 |---|---|---|
-| `PI_QUOTE_KEY_QUOTE` · `_FOLD` · `_MANAGE` | `alt+q` · `alt+h` · `alt+e` | 各动作键位；逗号分隔可绑多键 |
+| `PI_QUOTE_KEY_QUOTE` | Windows 和 WSL 用 `alt+r`，其他平台用 `alt+q` | 引用 |
+| `PI_QUOTE_KEY_FOLD` | `alt+h` | 折叠或展开卡片 |
+| `PI_QUOTE_KEY_MANAGE` | `alt+e` | 打开引用块管理器 |
 | `PI_QUOTE_FOLD_LINES` | `8` | 卡片总行数超过即自动折叠 |
 | `PI_QUOTE_CLIPBOARD` | 开 | `=0` 关闭剪贴板回退 |
 | `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | 关 / 系统临时目录中的 `quote-blocks-debug.log` | 调试日志 |
 
-Windows 上 Pi 1.10.0 用 `Alt+Q` 取回排队消息。设置 `PI_QUOTE_KEY_QUOTE=alt+r` 可保留该键，改用 `Alt+R` 引用。
-
-键位格式同 pi 的 key-id；默认键冲突时可按终端设置（WezTerm pane env、direnv 等）。
+非空的键位设置优先于默认值。使用 Pi 的按键名称，多个键用逗号分隔。
 `alt+shift+<字母>` 在 pi-tui 1.4.0–1.8.0 中都无法匹配任何编码，配置后启动时会警告。
 
 ## 工作方式
@@ -63,9 +65,8 @@ Windows 上 Pi 1.10.0 用 `Alt+Q` 取回排队消息。设置 `PI_QUOTE_KEY_QUOT
 ## 兼容性
 
 实时选区读取用的是渲染器内部 API（`getActiveSelectionText`、
-`clearTextSelection`、`requestRender`、`hasOverlay`），因此每次 Alt+Q 都先探测
-再调用：探测或调用失败时（非全屏模式、Pi 改过这些方法、有对话框遮在上面）
-自动改走公开的剪贴板路径（`pbpaste` / `xclip` / `xsel` / `wl-paste` /
+`clearTextSelection`、`requestRender`、`hasOverlay`）。每次按引用键时先探测再调用。
+非全屏、对话框打开或调用失败时回退到剪贴板（`pbpaste` / `xclip` / `xsel` / `wl-paste` /
 `termux-clipboard-get` / `Get-Clipboard`）。`TESTED_PI_VERSIONS`（**1.0.3**、
 **1.4.0**、**1.7.0**、**1.8.0**、**1.10.0**）只记录实测版本。更新的 Pi 使用同一套探测。
 

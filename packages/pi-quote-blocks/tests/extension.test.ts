@@ -1,11 +1,18 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tmpdir } from "node:os";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { matchesKey } from "@earendil-works/pi-tui";
-import factory, { keysFor } from "../quote-blocks";
+import factory, { keysFor, SHORTCUT } from "../quote-blocks";
+
+beforeEach(() => {
+	for (const name of ["PI_QUOTE_KEY_QUOTE", "PI_QUOTE_KEY_FOLD", "PI_QUOTE_KEY_MANAGE"]) {
+		vi.stubEnv(name, undefined);
+	}
+});
+afterEach(() => vi.unstubAllEnvs());
 
 /** Minimal mock of the extension runtime: captures registrations. */
-function harness() {
+function harness(register = factory) {
 	const shortcuts: Record<string, { description: string; handler: (ctx: unknown) => Promise<void> }> = {};
 	const commands: Record<string, { description: string; handler: (args: string, ctx: unknown) => Promise<void> }> = {};
 	const events: Record<string, (event: unknown, ctx?: unknown) => Promise<unknown>> = {};
@@ -100,7 +107,7 @@ function harness() {
 			events[event] = handler;
 		},
 	};
-	factory(pi as unknown as ExtensionAPI);
+	register(pi as unknown as ExtensionAPI);
 
 	return {
 		shortcuts,
@@ -143,16 +150,26 @@ function harness() {
 }
 
 describe("shortcut configuration (PI_QUOTE_KEY_*)", () => {
-	const ENV_VARS = ["PI_QUOTE_KEY_QUOTE", "PI_QUOTE_KEY_FOLD", "PI_QUOTE_KEY_MANAGE"] as const;
-
-	afterEach(() => {
-		for (const name of ENV_VARS) delete process.env[name];
-	});
-
-	it("defaults to alt+q / alt+h / alt+e", () => {
-		expect(keysFor("quote")).toEqual(["alt+q"]);
+	it("uses the platform default for a missing or empty quote override", () => {
+		expect(keysFor("quote")).toEqual([SHORTCUT]);
+		process.env.PI_QUOTE_KEY_QUOTE = " , ";
+		expect(keysFor("quote")).toEqual([SHORTCUT]);
 		expect(keysFor("fold")).toEqual(["alt+h"]);
 		expect(keysFor("manage")).toEqual(["alt+e"]);
+	});
+
+	it("leaves Alt+Q to Pi on Windows and WSL and shows the registered key", async () => {
+		vi.stubEnv("WSL_DISTRO_NAME", "Test");
+		vi.resetModules();
+		const { default: register } = await vi.importActual<typeof import("../quote-blocks")>("../quote-blocks");
+		const h = harness(register);
+		const windowsKeys = process.platform === "win32" || process.platform === "linux";
+		expect(Object.keys(h.shortcuts).sort()).toEqual(["alt+e", "alt+h", windowsKeys ? "alt+r" : "alt+q"]);
+		await h.shortcuts["alt+e"].handler(h.ctx);
+		expect(h.lastNote()).toContain(windowsKeys ? "Alt+R" : "Alt+Q");
+
+		vi.stubEnv("PI_QUOTE_KEY_QUOTE", "alt+q");
+		expect(Object.keys(harness(register).shortcuts).sort()).toEqual(["alt+e", "alt+h", "alt+q"]);
 	});
 
 	it("env override: single key, comma list, normalization, empty fallback", () => {
@@ -176,11 +193,13 @@ describe("shortcut configuration (PI_QUOTE_KEY_*)", () => {
 	});
 
 	it("uses the configured quote key in empty manager hints", async () => {
-		process.env.PI_QUOTE_KEY_QUOTE = "alt+r,ctrl+alt+r";
+		process.env.PI_QUOTE_KEY_QUOTE = "alt+j,ctrl+alt+j";
 		const h = harness();
-		expect(h.shortcuts["alt+r"]).toBeDefined();
+		expect(h.shortcuts["alt+j"]).toBeDefined();
+		expect(h.shortcuts["ctrl+alt+j"]).toBeDefined();
+		expect(h.shortcuts[SHORTCUT]).toBeUndefined();
 		await h.shortcuts["alt+e"].handler(h.ctx);
-		expect(h.lastNote()).toContain("Alt+R");
+		expect(h.lastNote()).toContain("Alt+J");
 	});
 
 	it("configured alt+shift+letter warns as a dead binding at session start", async () => {
@@ -227,7 +246,7 @@ describe("extension factory", () => {
 				if (name.endsWith(":bridge") && typeof content === "function") content(renderer);
 			};
 			await h.events.session_start({ reason: "startup" }, h.ctx);
-			await h.shortcuts["alt+q"].handler(h.ctx);
+			await h.shortcuts[SHORTCUT].handler(h.ctx);
 			expect(renderer.clearTextSelection).toHaveBeenCalledOnce();
 			expect(await h.events.input({ text: h.draft })).toEqual({ action: "transform", text: "> " + text });
 		}
@@ -269,7 +288,7 @@ describe("extension factory", () => {
 		// Verified against pi-tui 1.4.0's matcher:
 		// - legacy: ESC + uppercase Q has no key id
 		// - kitty "\x1b[113:81;3u"/"\x1b[113;3u" normalize the shifted letter
-		//   back to lowercase and match alt+q (quote selection!), not alt+shift+q
+		//   back to lowercase and match plain alt+q
 		// - kitty "\x1b[81;3u" matches nothing
 		expect(matchesKey("\x1bQ", "alt+shift+q")).toBe(false);
 		expect(matchesKey("\x1bQ", "alt+shift+q")).toBe(false);
@@ -281,10 +300,7 @@ describe("extension factory", () => {
 
 	it("registers shortcuts, commands, and lifecycle events", () => {
 		const h = harness();
-		expect(Object.keys(h.shortcuts)).toEqual(
-			expect.arrayContaining(["alt+q", "alt+e", "alt+h"]),
-		);
-		expect(Object.keys(h.shortcuts)).not.toContain("alt+shift+q");
+		expect(Object.keys(h.shortcuts).sort()).toEqual(["alt+e", "alt+h", SHORTCUT]);
 		expect(Object.keys(h.commands)).toEqual(
 			expect.arrayContaining(["quote", "quotes"]),
 		);
