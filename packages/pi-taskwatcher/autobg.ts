@@ -41,7 +41,7 @@ export default function autobg(pi: ExtensionAPI) {
 		},
 	});
 
-	pi.on("session_start", (_event, ctx) => {
+	pi.on("session_start", (event, ctx) => {
 		state.uiContext = ctx;
 		let sessionId: string | undefined;
 		try {
@@ -49,6 +49,7 @@ export default function autobg(pi: ExtensionAPI) {
 		} catch {
 			sessionId = undefined; // Bash can still supply PI_SESSION_ID.
 		}
+		if (event.reason === "reload") takeOver(state, ctx.sessionManager);
 		if (state.bashSession.closed || state.bashSession.id !== sessionId) {
 			closeBashSession(state);
 			state.bashSession = { id: sessionId, closed: false };
@@ -70,9 +71,13 @@ export default function autobg(pi: ExtensionAPI) {
 		if (ctx?.hasPendingMessages?.()) flushWakes(state);
 	});
 
-	pi.on("session_shutdown", () => {
-		flushWakes(state);
-		closeBashSession(state);
+	pi.on("session_shutdown", (event, ctx) => {
+		if (event?.reason === "reload") {
+			awaitReload(state, ctx.sessionManager);
+		} else {
+			flushWakes(state);
+			closeBashSession(state);
+		}
 		stopWatching(state);
 		state.promptBalance = 0;
 		clearTimeout(state.cleanupTimer);
@@ -108,6 +113,10 @@ export class AutoBgState {
 	cleanupTimer: NodeJS.Timeout | undefined;
 	failedSweeps = 0;
 
+	// Set while /reload replaces this instance. Notices are held until the next one takes over.
+	reloadTimer: NodeJS.Timeout | undefined;
+	replacedBy: AutoBgState | undefined;
+
 	constructor(pi: ExtensionAPI) {
 		this.pi = pi;
 	}
@@ -118,6 +127,45 @@ function closeBashSession(state: AutoBgState) {
 	state.bashSession.closed = true;
 	for (const task of state.tasks.values()) clearTimeout(task.refreshTimer);
 	state.tasks.clear();
+}
+
+// /reload imports a fresh copy of this module in the same process, while background commands keep running
+// under the old copy. The copies share no module variables, so the old one waits here. The key is pi's session
+// manager, which outlives the reload: two live sessions can have the same ID, but never the same manager.
+const RELOADING = Symbol.for("pi-taskwatcher.autobg.reloading");
+const shared = globalThis as unknown as { [RELOADING]?: WeakMap<object, AutoBgState> };
+const reloading = (shared[RELOADING] ??= new WeakMap());
+
+function awaitReload(state: AutoBgState, session: object) {
+	clearTimeout(state.wakeTimer);
+	state.wakeTimer = undefined;
+	reloading.set(session, state);
+	// The next instance may never come, for example if the reload removed this plugin.
+	state.reloadTimer = setTimeout(() => {
+		if (reloading.get(session) === state) reloading.delete(session);
+		closeBashSession(state);
+	}, RELOAD_WAIT_MS);
+	state.reloadTimer.unref();
+}
+
+// Commands started before the reload keep their old state. Point it at the new one, which owns their notices now.
+function takeOver(state: AutoBgState, session: object) {
+	const previous = reloading.get(session);
+	if (!previous) return;
+	reloading.delete(session);
+	clearTimeout(previous.reloadTimer);
+	previous.reloadTimer = undefined;
+	if (previous !== state) previous.replacedBy = state;
+	state.bashSession = previous.bashSession;
+	state.tasks = previous.tasks;
+	state.pendingText = previous.pendingText;
+	state.pendingCount = previous.pendingCount;
+	if (state.pendingCount) state.wakeTimer = setTimeout(flushWakes, WAKE_BATCH_MS, state);
+}
+
+function latest(state: AutoBgState): AutoBgState {
+	while (state.replacedBy) state = state.replacedBy;
+	return state;
 }
 
 // Keep pi's bash tool and replace only the code that runs the command.
@@ -799,7 +847,7 @@ function handleAbortThreshold(state: AutoBgState, call: Watch, silent: number) {
 
 function safeNotify(state: AutoBgState, msg: string, kind: "info" | "warning" | "error" = "info") {
 	try {
-		state.uiContext?.ui?.notify?.(msg, kind);
+		latest(state).uiContext?.ui?.notify?.(msg, kind);
 	} catch {
 		console.error("[autobg] UI notification failed");
 	}
@@ -807,6 +855,7 @@ function safeNotify(state: AutoBgState, msg: string, kind: "info" | "warning" | 
 
 // Send steering messages now. Collect follow-ups until the batch is flushed.
 export function wake(state: AutoBgState, key: string, msg: string, mode: "followUp" | "steer" = "followUp") {
+	state = latest(state);
 	const text = `${msg}\n(sent ${stampNow()})`;
 	if (mode === "steer") {
 		sendWake(state, key, text, mode);
@@ -822,7 +871,7 @@ export function wake(state: AutoBgState, key: string, msg: string, mode: "follow
 	state.pendingCount++;
 
 	// Keep the timer referenced so pi can try to send the batch before exiting.
-	if (!state.wakeTimer) state.wakeTimer = setTimeout(flushWakes, WAKE_BATCH_MS, state);
+	if (!state.wakeTimer && !state.reloadTimer) state.wakeTimer = setTimeout(flushWakes, WAKE_BATCH_MS, state);
 }
 
 function batchHeader(count: number) {
@@ -833,7 +882,7 @@ function batchHeader(count: number) {
 export function flushWakes(state: AutoBgState) {
 	clearTimeout(state.wakeTimer);
 	state.wakeTimer = undefined;
-	if (!state.pendingCount) return;
+	if (!state.pendingCount || state.reloadTimer) return;
 
 	const body = batchHeader(state.pendingCount) + state.pendingText;
 	state.pendingText = "";
@@ -1076,6 +1125,7 @@ function envNum(name: string, def: number, min: number, max: number): number {
 const DEMOTE_MS = envNum("PI_AUTOBG_DEMOTE_MS", 120_000, 10_000, 36_000_000);
 const EXIT_GRACE_MS = 100; // Wait for quiet output after foreground exit.
 const BG_EXIT_GRACE_MS = 500; // bg finish: let the log flush
+const RELOAD_WAIT_MS = 60_000; // Give up on a reload that never brings the plugin back.
 
 const bashSetting = process.env.PI_AUTOBG_BASH;
 const gondolin = process.argv.includes("--gondolin");

@@ -23,22 +23,22 @@ const {
 	shellExitCode, scanBgArtifacts, shellInvocation, silenceHint,
 } = await import("../autobg.ts");
 
-function openSession(id) {
+function openSession(id, { load = autobg, reloadedFrom } = {}) {
 	const handlers = {};
 	const messages = [];
 	const notices = [];
 	let tool, list;
 	const ctx = {
-		sessionManager: { getSessionId: () => id },
+		sessionManager: reloadedFrom?.sessionManager ?? { getSessionId: () => id },
 		ui: { notify: message => notices.push(message) },
 	};
-	autobg({
+	load({
 		on(name, handler) { handlers[name] = handler; },
 		registerTool(definition) { tool = definition; },
 		registerCommand(_name, command) { list = command.handler; },
 		sendUserMessage(text) { messages.push(text); },
 	});
-	handlers.session_start({}, ctx);
+	handlers.session_start({ type: "session_start", reason: reloadedFrom ? "reload" : "startup" }, ctx);
 	return {
 		messages,
 		notices,
@@ -52,7 +52,8 @@ function openSession(id) {
 			await list("", ctx);
 			return notices.at(-1);
 		},
-		close: handlers.session_shutdown,
+		sessionManager: ctx.sessionManager,
+		close: (reason = "quit") => handlers.session_shutdown({ type: "session_shutdown", reason }, ctx),
 	};
 }
 
@@ -507,4 +508,54 @@ test("cleanup warns once for repeated failures and preserves unrelated files", a
 	for (const name of ["bg-running.json", "bg-foreign.json", "bg-partial.json"]) {
 		assert.ok((await readFile(join(root, name))).length);
 	}
+});
+
+// pi imports a fresh copy of the module on /reload, so the copies share no module variables.
+const reloaded = async (copy) => (await import(`../autobg.ts?copy=${copy}`)).default;
+const finished = (session, id) => session.messages.filter((text) => text.includes(`[${id}] Background command finished`));
+
+test("a command still running after /reload reports to the reloaded session", async () => {
+	const before = openSession("reload-running");
+	const id = await before.run("sleep 1.5; echo survived");
+	before.close("reload");
+	const between = openSession("reload-running", { load: await reloaded("running-1"), reloadedFrom: before });
+	assert.match(await between.list(), new RegExp(id));
+	between.close("reload");
+	const after = openSession("reload-running", { load: await reloaded("running-2"), reloadedFrom: between });
+	await sleep(2800);
+
+	assert.equal(finished(after, id).length, 1);
+	assert.match(after.messages.join(), /survived/);
+	assert.deepEqual([...before.messages, ...between.messages], []);
+	assert.equal(await after.list(), "No backgrounded commands running.");
+	after.close();
+});
+
+test("a command that finishes during /reload reports once the session is back", async () => {
+	const before = openSession("reload-gap");
+	const id = await before.run("sleep 0.5; echo gap");
+	before.close("reload");
+	await sleep(1800);
+	assert.deepEqual(before.messages, []);
+	// Another live session on the same session file must not take over this one's commands.
+	const twin = openSession("reload-gap");
+	twin.close("reload");
+	const other = openSession("reload-gap", { load: await reloaded("gap-other"), reloadedFrom: twin });
+	const after = openSession("reload-gap", { load: await reloaded("gap"), reloadedFrom: before });
+	await sleep(300);
+
+	assert.equal(finished(after, id).length, 1);
+	assert.deepEqual(other.messages, []);
+	other.close();
+	after.close();
+});
+
+test("quitting after /reload still silences the commands it took over", async () => {
+	const before = openSession("reload-quit");
+	await before.run("sleep 1; echo late");
+	before.close("reload");
+	const after = openSession("reload-quit", { load: await reloaded("quit"), reloadedFrom: before });
+	after.close();
+	await sleep(2000);
+	assert.deepEqual([...before.messages, ...after.messages], []);
 });

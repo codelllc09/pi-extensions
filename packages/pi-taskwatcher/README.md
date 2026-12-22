@@ -93,7 +93,7 @@ once after 1 second. The completion notification does not wait for the retry.
   writes the latest output (up to 32 KiB) after the marker, within the limit.
 - After 30 minutes without stdout or stderr, the agent gets a reminder.
   On shell exit the original session receives the exit code, duration and
-  recent output if still open.
+  recent output if still open, also after `/reload`.
 - Run `PI_AUTOBG_BASH=off pi` to let pi or another extension handle bash.
   Autobg still watches for stalled commands but won't move them to the background.
 - For watched tools, autobg warns after 3 minutes without progress and asks pi
