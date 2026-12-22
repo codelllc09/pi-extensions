@@ -13,7 +13,7 @@ import { createWriteStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { PassThrough } from "node:stream";
+import { Transform } from "node:stream";
 import { STATUS_DIR, statusPath, type Task, TaskLockBusyError, withTaskLock, writeStatusAtomic } from "./task-files.ts";
 
 // pi can reuse this module across sessions. Each command keeps its original session.
@@ -385,7 +385,7 @@ function detachNotice(task: BackgroundTask, foregroundMs: number): string {
 
 // Merge stdout and stderr. The buffer slows the child if the log cannot keep up.
 async function redirectOutput(state: AutoBgState, { child, id, session, logPath }: BackgroundTask) {
-	const output = new PassThrough();
+	const output = capOutput(MAX_LOG_BYTES);
 	child.stdout?.pipe(output, { end: false });
 	child.stderr?.pipe(output, { end: false });
 	child.once("close", () => output.end());
@@ -415,6 +415,23 @@ async function redirectOutput(state: AutoBgState, { child, id, session, logPath 
 		output.resume();
 	});
 	output.pipe(log);
+}
+
+// A command that reads its own log (grep -r over the log directory) would grow it forever.
+// Past the limit, keep reading the pipes so the command never blocks, and drop the output.
+export function capOutput(limit: number) {
+	let seen = 0;
+	return new Transform({
+		transform(chunk: Buffer, _encoding, done) {
+			const room = limit - seen;
+			seen += chunk.length;
+			if (room < 0) return done(); // The marker is already written.
+			if (chunk.length <= room) return done(null, chunk);
+			const marker = `\n[autobg] log truncated at ${limit / 1024} KiB ` +
+				"(PI_AUTOBG_MAX_LOG_KB); later output discarded\n";
+			done(null, Buffer.concat([chunk.subarray(0, room), Buffer.from(marker)]));
+		},
+	});
 }
 
 // Wait for each update before scheduling the next one.
@@ -1046,6 +1063,7 @@ const TOUCH_S = envNum("PI_AUTOBG_TOUCH_S", 30, 10, 600);
 // Warn once per silent period. A log size change starts a new period.
 const BG_STUCK_S = envNum("PI_AUTOBG_BG_STUCK_S", 1800, 60, 86400);
 const TAIL_BYTES = 32_768;
+const MAX_LOG_BYTES = envNum("PI_AUTOBG_MAX_LOG_KB", 65_536, 1, 16_777_216) * 1024;
 const BG_DIR = process.env.PI_AUTOBG_DIR
 	? process.env.PI_AUTOBG_DIR.replace(/^~/, os.homedir())
 	: path.join(os.homedir(), ".pi", "agent", "bg");

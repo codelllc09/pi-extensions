@@ -88,6 +88,8 @@ completion notification and does not recreate the file.
 If the task lock times out at exit, autobg retries the final status write
 once after 1 second. The completion notification does not wait for the retry.
 
+- A log stops at 64 MiB with a truncation marker. The command keeps running
+  and its later output is discarded.
 - If the log size stays unchanged for 30 minutes, the agent gets a reminder.
   On completion the original session receives the exit code, duration and log
   tail if still open.
@@ -140,6 +142,7 @@ Closing the session cancels all pending reminders.
 | `PI_AUTOBG_CLEANUP` | `1` | Set to 0 to disable cleanup |
 | `PI_AUTOBG_KEEP_DONE_MIN` | `60` | Completed status retention |
 | `PI_AUTOBG_KEEP_LOG_H` | `24` | Log retention |
+| `PI_AUTOBG_MAX_LOG_KB` | `65536` | Log size limit in KiB |
 | `PI_AUTOBG_TICK_MS` | `5000` | Tool silence check interval |
 | `PI_AUTOBG_STALL_S` | `180` | Silence before warning |
 | `PI_AUTOBG_ABORT_S` | `600` | Silence before abort request |

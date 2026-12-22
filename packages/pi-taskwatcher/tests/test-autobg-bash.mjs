@@ -14,8 +14,9 @@ Object.assign(process.env, {
 	PI_AUTOBG_WAKE_BATCH_MS: "100",
 	PI_AUTOBG_TOUCH_S: "10",
 	PI_AUTOBG_CLEANUP: "0",
+	PI_AUTOBG_MAX_LOG_KB: "1",
 });
-const { default: autobg, AutoBgState, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts, shellInvocation, silenceHint } = await import("../autobg.ts");
+const { default: autobg, AutoBgState, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts, shellInvocation, silenceHint, capOutput } = await import("../autobg.ts");
 
 function openSession(id) {
 	const handlers = {};
@@ -180,6 +181,30 @@ test("a short explicit timeout hands off both output streams and the real exit c
 	assert.match(log, /after/);
 	assert.match(log, /warning/);
 	assert.doesNotMatch(log, /before/);
+});
+
+test("the log limit marks only output that was dropped", async () => {
+	const capped = async (...chunks) => {
+		const stream = capOutput(4);
+		for (const chunk of chunks) stream.write(Buffer.from(chunk));
+		stream.end();
+		return (await stream.toArray()).join("");
+	};
+	const marked = /^abcd\n\[autobg\] log truncated at [^\n]*; later output discarded\n$/;
+	assert.equal(await capped("ab", "cd"), "abcd");
+	assert.match(await capped("abcd", "e", "f"), marked);
+	assert.match(await capped("abc", "def", "g"), marked);
+});
+
+test("a log at its size limit ends with one marker while the command keeps draining", { timeout: 10000 }, async () => {
+	// 4 MiB overflows the pipe buffer: a command that stopped being read would never exit.
+	const { id, message } = await detach("sleep 0.3; yes autobg-cap | head -c 4194304; exit 5");
+	assert.match(message, /exit 5/);
+	const log = await readFile(join(root, "logs", id + ".log"), "utf8");
+	const marker = "\n[autobg] log truncated at 1 KiB (PI_AUTOBG_MAX_LOG_KB); later output discarded\n";
+	assert.equal(log.length, 1024 + marker.length);
+	assert.ok(log.endsWith(marker));
+	assert.match(message, /log truncated at 1 KiB/);
 });
 
 test("switching sessions hides old tasks and their output but preserves their results", { timeout: 6000 }, async () => {
