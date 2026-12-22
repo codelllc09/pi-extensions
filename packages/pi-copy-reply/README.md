@@ -26,9 +26,10 @@ Numbering is "1 = newest" everywhere — picker rows, `/copy-reply N`, and
 `last` all agree. On Pi versions without `ctx.ui.custom()` the picker falls
 back to a plain one-line list.
 
-- Copies **raw Markdown** (code fences, lists), not rendered screen text
-- Prefers Pi's native clipboard helper; falls back to `wl-copy` / `xsel`
-- Zero dependencies, zero configuration
+- Copies the **original Markdown**, including code fences and lists.
+- Uses Pi's native clipboard first. If that fails, Windows uses
+  `Set-Clipboard` in Windows PowerShell. Linux tries `wl-copy`, then `xsel`.
+- No extra npm dependencies or configuration required.
 
 ## Install
 

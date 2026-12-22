@@ -22,9 +22,10 @@ pi 内置的 `Ctrl+X` 与 `/copy`（pi 1.4+）复制的是最后一条消息，`
 单击选中，双击复制。序号统一“1 = 最新”——选择器行、`/copy-reply N`、
 `last` 三处一致。旧版 pi 无 `ctx.ui.custom()` 时退回单行列表。
 
-- 复制的是**原始 Markdown**（含代码块、列表语法），不是渲染后的屏幕文本
-- 剪贴板优先走 pi 内置 native clipboard，失败自动退回 `wl-copy` / `xsel`
-- 零依赖、零配置
+- 复制**原始 Markdown**，保留代码块和列表语法。
+- 优先使用 Pi 原生剪贴板。失败时，Windows 使用 Windows PowerShell 的
+  `Set-Clipboard`，Linux 依次尝试 `wl-copy` 和 `xsel`。
+- 无需额外的 npm 依赖或配置。
 
 ## 安装
 
