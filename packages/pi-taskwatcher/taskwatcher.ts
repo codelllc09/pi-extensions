@@ -37,7 +37,7 @@ class TaskWatcher {
 	context?: ExtensionContext;
 	sessionId?: string;
 	timer?: NodeJS.Timeout;
-	refreshing = false;
+	refreshing?: Promise<void>;
 	consecutiveFailures = 0;
 
 	constructor(pi: ExtensionAPI) {
@@ -46,6 +46,7 @@ class TaskWatcher {
 
 	start(ctx: ExtensionContext) {
 		this.context = ctx;
+		this.lastFooter = "";
 		try {
 			this.sessionId = ctx.sessionManager?.getSessionId();
 		} catch {
@@ -61,6 +62,7 @@ class TaskWatcher {
 	stop() {
 		clearTimeout(this.timer);
 		this.timer = undefined;
+		this.context = undefined;
 	}
 
 	scheduleRefresh(delay: number) {
@@ -80,13 +82,23 @@ class TaskWatcher {
 
 	badFiles = new Map<string, BadFile>();
 
-	// A timer, command or tool can request a refresh. Only one runs at a time.
+	// A scan already in progress may predate a tool write. Wait for it, then
+	// share one fresh scan among callers that arrived during the same read.
 	async refresh(ctx: ExtensionContext | undefined) {
-		if (!ctx || this.refreshing) return;
-		this.refreshing = true;
+		if (!ctx) return;
+		const session = this.context;
+		if (this.refreshing) await this.refreshing;
+		if (session !== this.context) return;
+		this.refreshing ??= this.refreshOnce(ctx).finally(() => { this.refreshing = undefined; });
+		return this.refreshing;
+	}
+
+	async refreshOnce(ctx: ExtensionContext) {
+		const session = this.context;
 		try {
 			(globalThis as any).__taskStatusTestHook?.("refresh");
 			const { tasks, truncated, dirError } = await readStatusDir(this.badFiles);
+			if (session !== this.context) return;
 
 			this.reportDirectoryError(ctx, dirError);
 			this.reportOwnerlessTasks(ctx, tasks);
@@ -106,8 +118,6 @@ class TaskWatcher {
 					"error",
 				);
 			}
-		} finally {
-			this.refreshing = false;
 		}
 	}
 

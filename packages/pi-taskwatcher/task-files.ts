@@ -93,8 +93,21 @@ export async function writeStatusAtomic(task: Task) {
 	const temporary = `${filePath}.${process.pid}.tmp`;
 	try {
 		await fs.writeFile(temporary, JSON.stringify(task));
-		await fs.rename(temporary, filePath);
+		// A Windows reader may briefly prevent replacement. Keep the task lock
+		// and retry only the rename so a bump cannot be applied twice.
+		for (let attempt = 0; ; attempt++) {
+			try {
+				await fs.rename(temporary, filePath);
+				return;
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				if (process.platform !== "win32" || attempt >= 4 ||
+					(code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) throw error;
+				await new Promise(resolve => setTimeout(resolve, 10 * 2 ** attempt));
+			}
+		}
 	} catch (error) {
+		await fs.rm(temporary, { force: true }).catch(() => {});
 		throw new Error(`cannot write status file ${filePath}: ${String(error).slice(0, 160)}`);
 	}
 }

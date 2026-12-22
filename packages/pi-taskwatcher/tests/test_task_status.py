@@ -52,6 +52,32 @@ class TaskStatusTest(unittest.TestCase):
             self.assertNotIn("Traceback", result.stderr)
         return result
 
+    def test_windows_replacement_conflict(self):
+        self.task.write_text('{"done":1,"total":4}', encoding="utf-8")
+        replace = os.replace
+        attempts = 0
+
+        def busy_once(source, target):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                error = PermissionError("busy")
+                error.winerror = 5
+                raise error
+            replace(source, target)
+
+        with patch.object(os, "replace", busy_once), task_status.lock_task(str(self.status), "a"):
+            task = {"done": 2, "total": 4}
+            if sys.platform == "win32":
+                task_status.save_progress(str(self.status), "a", task)
+            else:
+                with self.assertRaises(PermissionError):
+                    task_status.save_progress(str(self.status), "a", task)
+        expected = 2 if sys.platform == "win32" else 1
+        self.assertEqual(attempts, expected)
+        self.assertEqual(json.loads(self.task.read_text(encoding="utf-8"))["done"], expected)
+        self.assertEqual(list(self.status.iterdir()), [self.task])
+
     def test_id_is_a_single_safe_filename(self):
         outside = self.root / "other.json"
         outside.write_text('{"done":1,"total":2}')

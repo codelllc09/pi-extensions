@@ -228,7 +228,15 @@ def save_progress(status_dir: str, task_id: str, task: dict) -> None:
     try:
         with file:
             json.dump(task, file, ensure_ascii=False)
-        os.replace(file.name, path)
+        # Match task-files.ts: retry only replacement under the same task lock.
+        for attempt in range(5):
+            try:
+                os.replace(file.name, path)
+                break
+            except OSError as error:
+                if sys.platform != "win32" or attempt == 4 or getattr(error, "winerror", None) not in (5, 32, 33):
+                    raise
+                time.sleep(0.01 * 2**attempt)
     finally:
         with suppress(FileNotFoundError):
             os.unlink(file.name)

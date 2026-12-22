@@ -63,5 +63,7 @@ jobs:
       # Keep slow watchdog tests in the local suite.
       - run: node packages/pi-taskwatcher/tests/run-python-tests.mjs
         if: *installed
+      - run: node packages/pi-taskwatcher/tests/test-progress.mjs
+        if: *installed
       - run: node packages/pi-taskwatcher/tests/test-autobg-bash.mjs
         if: *installed

@@ -19,7 +19,8 @@ pi install npm:pi-taskwatcher
 
 The agent uses `task_progress` to create a task (`set`), advance it (`bump`),
 finish it (`done`) or delete its status file (`remove`). The `set` result shows
-how to report progress from a running script.
+how to report progress from a running script. If a poll is already in progress,
+the tool waits for a fresh scan before returning.
 With isolation enabled, `done` assigns a newly created task to the current session.
 Both the tool and the CLI accept a new label when marking a task complete.
 
@@ -58,6 +59,7 @@ interpreter and quoted script path for the current platform.
 
 The CLI and pi share a per-task lock on the same machine. The CLI preserves
 the owner. Set it before using `sync`, which reads the results file after locking.
+On Windows both writers briefly retry replacing a busy status file under the lock.
 
 Positive increments stop at a known total. They and `done` preserve any excess count.
 If the total is unknown, `done` uses the supplied total or the current count.
