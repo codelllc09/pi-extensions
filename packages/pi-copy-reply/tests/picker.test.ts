@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import piCopyReply from "../copy-reply";
+
+// Capture the real command's output without replacing the user's clipboard.
+const setText = vi.hoisted(() => vi.fn(async (_text: string) => {}));
+vi.mock("@earendil-works/pi-tui", async importOriginal => ({
+	...await importOriginal<typeof import("@earendil-works/pi-tui")>(),
+	getNativeClipboard: () => ({ setText }),
+}));
 
 // Pane heights mirror copy-reply.ts (LIST_ROWS / PREVIEW_ROWS). If the
 // component's layout constants change, update these to match.
@@ -156,7 +163,9 @@ describe("picker overlay", () => {
 });
 
 describe("plain-select fallback", () => {
-	it("falls back to ctx.ui.select when custom() is unavailable", async () => {
+	it("copies the same Unicode Markdown by picker, last and number", async () => {
+		const markdown = "#1 newest reply\r\n\r\n**中文** 🌱\r\n\r\n    const x = 1";
+		setText.mockClear();
 		const picks: Array<{ title: string; options: string[] }> = [];
 		let command: { handler: (args: string | undefined, ctx: ExtensionContext) => Promise<void> } | undefined;
 		const pi = {
@@ -171,7 +180,9 @@ describe("plain-select fallback", () => {
 			mode: "tui",
 			sessionManager: {
 				getBranch: () => [
-					{ type: "message", message: { role: "assistant", content: [{ type: "text", text: NEW }] }, timestamp: "2026-10-01T10:00:00Z" },
+					{ type: "message", message: { role: "assistant", content: [{ type: "text", text: OLD }] } },
+					{ type: "message", message: { role: "user", content: [{ type: "text", text: "next" }] } },
+					{ type: "message", message: { role: "assistant", content: [{ type: "text", text: markdown }] }, timestamp: "2026-10-01T10:00:00Z" },
 				],
 			},
 			ui: {
@@ -187,7 +198,10 @@ describe("plain-select fallback", () => {
 		expect(picks).toHaveLength(1);
 		expect(picks[0]!.title).toContain("newest first");
 		expect(picks[0]!.options[0]).toMatch(/^ 1 10:00 +\d+c  #1 newest reply/);
-		// the picked reply (by position) went to the clipboard step
-		expect(notifies[0]).toMatch(/Copied reply #1|Copy failed/);
+		expect(notifies[0]).toContain("Copied reply #1");
+		await command!.handler("last", ctx);
+		await command!.handler("1", ctx);
+		await command!.handler("2", ctx);
+		expect(setText.mock.calls).toEqual([[markdown], [markdown], [markdown], [OLD]]);
 	});
 });
