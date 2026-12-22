@@ -44,6 +44,8 @@
 
 import { execFile as execFileCb } from "node:child_process";
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import {
 	VERSION,
@@ -54,10 +56,10 @@ import {
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type KeyId } from "@earendil-works/pi-tui";
 
 export const MIN_PI_VERSION = "1.0.3";
-/** Pi versions whose private renderer/editor APIs were checked by hand. Documentation
+/** Pi versions whose private renderer/editor APIs were checked in the TUI. Documentation
  * only: every version at or above MIN_PI_VERSION runs the capability probe in getRenderer
  * and falls back to the clipboard if it fails. */
-export const TESTED_PI_VERSIONS = ["1.0.3", "1.4.0", "1.7.0", "1.8.0"];
+export const TESTED_PI_VERSIONS = ["1.0.3", "1.4.0", "1.7.0", "1.8.0", "1.10.0"];
 export const SHORTCUT = "alt+q"; // default quote key; remap via PI_QUOTE_KEY_QUOTE
 const WIDGET_KEY = "quote-blocks";
 const MAX_PREVIEW_LINES = 2;
@@ -81,7 +83,7 @@ const CLIPBOARD_FALLBACK = process.env.PI_QUOTE_CLIPBOARD !== "0";
 // standard and Windows default sets (verified against KEYBINDINGS 1.4.0 and
 // unchanged in the 1.7.0/1.8.0 bundles).
 const KEY_DEFAULTS = {
-	quote: "alt+q",
+	quote: SHORTCUT,
 	fold: "alt+h",
 	manage: "alt+e",
 } as const;
@@ -112,7 +114,7 @@ function warnDeadKeys(ctx: ExtensionContext): void {
 	}
 }
 
-const DEBUG_LOG = process.env.PI_QUOTE_DEBUG_LOG ?? "/tmp/quote-blocks-debug.log";
+const DEBUG_LOG = process.env.PI_QUOTE_DEBUG_LOG ?? join(tmpdir(), "quote-blocks-debug.log");
 /** Debug log: only written when PI_QUOTE_DEBUG=1; zero I/O otherwise. */
 const DEBUG = process.env.PI_QUOTE_DEBUG === "1";
 
@@ -221,12 +223,20 @@ type ClipboardCommand = { cmd: string; args: string[] };
 /** Candidate readers in preference order. Pi's fullscreen copy-on-select
  * (default on) keeps the system clipboard in sync with the latest transcript
  * selection, so this covers unreviewed Pi versions and regular mode. */
-function clipboardCandidates(): ClipboardCommand[] {
-	switch (process.platform) {
+export function clipboardCandidates(platform: NodeJS.Platform = process.platform): ClipboardCommand[] {
+	switch (platform) {
 		case "darwin":
 			return [{ cmd: "pbpaste", args: [] }];
 		case "win32":
-			return [{ cmd: "powershell.exe", args: ["-NoProfile", "-Command", "Get-Clipboard -Raw"] }];
+			// Windows PowerShell can otherwise send a legacy code page to Node's UTF-8 pipe.
+			return [{
+				cmd: "powershell.exe",
+				args: [
+					"-NoProfile", "-NonInteractive", "-Command",
+					"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " +
+					"[Console]::Write((Get-Clipboard -Raw))",
+				],
+			}];
 		default:
 			return [
 				...(process.env.TERMUX_VERSION ? [{ cmd: "termux-clipboard-get", args: [] }] : []),
@@ -345,6 +355,8 @@ function insertMarker(ctx: ExtensionContext, marker: string): void {
 export default function (pi: ExtensionAPI): void {
 	dbg("factory invoked");
 	const store = sharedStore();
+	const quoteKeys = keysFor("quote");
+	const quoteKey = quoteKeys[0].replace(/\b[a-z]/g, letter => letter.toUpperCase());
 
 	// ---- Per-instance UI state ----
 	let currentCtx: ExtensionContext | undefined;
@@ -529,11 +541,10 @@ export default function (pi: ExtensionAPI): void {
 		}
 
 		if (!raw) {
-			const hint = CLIPBOARD_FALLBACK
-				? "Select transcript text with mouse (or copy text to clipboard), then press Alt+Q."
-				: "Select transcript text with mouse, then press Alt+Q.";
+			const fallback = CLIPBOARD_FALLBACK ? " (or copy text to clipboard)" : "";
+			const hint = `Select transcript text with mouse${fallback}, then press ${quoteKey}.`;
 			ctx.ui.notify(failure ? `${failure} ${hint}` : hint, "warning");
-			dbg(`Alt+Q: no text (${failure || "no selection, empty clipboard"})`);
+			dbg(`${quoteKey}: no text (${failure || "no selection, empty clipboard"})`);
 			return;
 		}
 
@@ -563,14 +574,14 @@ export default function (pi: ExtensionAPI): void {
 		dbg(`createBlock: Q${id} ${lines} lines from ${source}`);
 	}
 
-	for (const key of keysFor("quote")) {
+	for (const key of quoteKeys) {
 		pi.registerShortcut(key, {
 			description: "Quote selected text (or clipboard) as a block",
 			handler: async (ctx) => quoteSelection(ctx),
 		});
 	}
 
-	// ---- Fold toggle: Alt+F ----
+	// ---- Fold toggle: Alt+H ----
 	function toggleFold(ctx: ExtensionContext): void {
 		if (store.quotes.size === 0) {
 			ctx.ui.notify("No quote blocks", "info");
@@ -811,7 +822,7 @@ export default function (pi: ExtensionAPI): void {
 				return;
 			}
 			if (!store.quotes.size) {
-				ctx.ui.notify("No quote blocks (select text + Alt+Q)", "info");
+				ctx.ui.notify(`No quote blocks (select text + ${quoteKey})`, "info");
 				return;
 			}
 			// Read-only: pruneQuotes() has a side effect on an empty draft now, and this
@@ -1091,7 +1102,7 @@ export default function (pi: ExtensionAPI): void {
 	async function manageBlocks(ctx: ExtensionContext): Promise<void> {
 		if (!ctx.hasUI || ctx.mode !== "tui") return;
 		if (!store.quotes.size) {
-			ctx.ui.notify("No quote blocks (select text + Alt+Q)", "info");
+			ctx.ui.notify(`No quote blocks (select text + ${quoteKey})`, "info");
 			return;
 		}
 		const draft = currentDraft();

@@ -124,6 +124,7 @@ describe("constants", () => {
 		expect(TESTED_PI_VERSIONS).toContain("1.4.0");
 		expect(TESTED_PI_VERSIONS).toContain("1.7.0");
 		expect(TESTED_PI_VERSIONS).toContain("1.8.0");
+		expect(TESTED_PI_VERSIONS).toContain("1.10.0");
 	});
 });
 

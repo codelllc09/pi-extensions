@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { tmpdir } from "node:os";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { matchesKey } from "@earendil-works/pi-tui";
 import factory, { keysFor } from "../quote-blocks";
@@ -26,7 +27,7 @@ function harness() {
 	const ctx = {
 		mode: "tui",
 		hasUI: true,
-		cwd: "/tmp",
+		cwd: tmpdir(),
 		ui: {
 			theme: { fg: (_c: string, t: string) => t },
 			setWidget: (_key: string, content: unknown) => {
@@ -174,6 +175,14 @@ describe("shortcut configuration (PI_QUOTE_KEY_*)", () => {
 		expect(Object.keys(h.shortcuts)).not.toContain("alt+e");
 	});
 
+	it("uses the configured quote key in empty manager hints", async () => {
+		process.env.PI_QUOTE_KEY_QUOTE = "alt+r,ctrl+alt+r";
+		const h = harness();
+		expect(h.shortcuts["alt+r"]).toBeDefined();
+		await h.shortcuts["alt+e"].handler(h.ctx);
+		expect(h.lastNote()).toContain("Alt+R");
+	});
+
 	it("configured alt+shift+letter warns as a dead binding at session start", async () => {
 		process.env.PI_QUOTE_KEY_MANAGE = "alt+shift+e";
 		const h = harness();
@@ -192,7 +201,7 @@ describe("extension factory", () => {
 	it("fold binding: alt+h parses everywhere and is free of pi built-ins; alt+shift+q stays dead", () => {
 		// Snapshot of pi 1.4.0 default alt+* keys (KEYBINDINGS: TUI editor
 		// readline-style keys + app actions + Windows variants), re-verified for
-		// 1.7.0 and 1.8.0: the set is unchanged (dist/bundle chunks + keybindings.js).
+		// 1.7.0, 1.8.0 and 1.10.0 (keybindings.js).
 		// Re-verify again when TESTED_PI_VERSIONS gains a version.
 		const builtinAltKeys = [
 			"alt+b", "alt+backspace", "alt+d", "alt+delete", "alt+down", "alt+enter",
@@ -202,6 +211,7 @@ describe("extension factory", () => {
 		expect(builtinAltKeys).toContain("alt+f"); // the collision that moved the default
 		expect(builtinAltKeys).not.toContain("alt+h");
 		expect(builtinAltKeys).not.toContain("alt+e");
+		expect(builtinAltKeys).not.toContain("alt+r");
 		expect(matchesKey("\x1bh", "alt+h")).toBe(true);
 		// Verified against pi-tui 1.4.0's matcher:
 		// - legacy: ESC + uppercase Q has no key id

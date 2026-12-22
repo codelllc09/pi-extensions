@@ -46,7 +46,10 @@ restarts at Q1 per batch.
 | `PI_QUOTE_KEY_QUOTE` · `_FOLD` · `_MANAGE` | `alt+q` · `alt+h` · `alt+e` | Key(s) per action; comma-separated lists bind several keys |
 | `PI_QUOTE_FOLD_LINES` | `8` | Auto-fold beyond this many card lines |
 | `PI_QUOTE_CLIPBOARD` | on | `=0` disables the clipboard fallback |
-| `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | off / `/tmp/quote-blocks-debug.log` | Debug log |
+| `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | off / `quote-blocks-debug.log` in the system temp directory | Debug log |
+
+On Windows, Pi 1.10.0 also uses `Alt+Q` to dequeue a message. Set
+`PI_QUOTE_KEY_QUOTE=alt+r` to keep that shortcut and quote with `Alt+R`.
 
 Keys use pi's key-id format; set them per terminal (WezTerm pane env,
 direnv, …) when a default collides. `alt+shift+<letter>` matches no
@@ -70,8 +73,8 @@ them before use: when a probe or the call fails — regular (non-fullscreen)
 mode, a Pi release that changed them, a dialog on top — the public clipboard
 path takes over (`pbpaste` / `xclip` / `xsel` / `wl-paste` /
 `termux-clipboard-get` / `Get-Clipboard`). `TESTED_PI_VERSIONS` (**1.0.3**,
-**1.4.0**, **1.7.0**, **1.8.0**) only records the versions checked by hand; a
-newer Pi runs the same probe path without saying anything about it.
+**1.4.0**, **1.7.0**, **1.8.0**, **1.10.0**) records versions tested in Pi.
+Newer versions use the same probe.
 
 ## Development
 
