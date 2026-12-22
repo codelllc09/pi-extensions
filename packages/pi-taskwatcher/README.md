@@ -40,6 +40,7 @@ Session isolation filters the footer and reminders. Use unique IDs across
 sessions because the agent's `set` can replace another session's task.
 If sessions claim the same ownerless task at once, only one succeeds.
 With isolation enabled, `PI_TASK_SHOW_OWNERLESS=1` lets the winning session send a reminder.
+Closing a session cancels updates still waiting for a task lock and stops further reminders.
 
 ### Report progress from a script
 
