@@ -1,6 +1,8 @@
 // Fast checks for the handoff between the tool result and the shell's real exit.
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir, constants } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -123,6 +125,7 @@ test("aborting a foreground command stops its child processes", { timeout: 10000
 			}
 		}
 		assert.equal(alive, false, `child process ${pid} survived abort`);
+		pid = undefined; // Do not signal a PID after confirming the child is gone.
 	} finally {
 		controller.abort();
 		await running.catch(() => {});
@@ -136,12 +139,37 @@ test("aborting a foreground command stops its child processes", { timeout: 10000
 	}
 });
 
-test("an exited shell keeps its status during the output grace period", async () => {
+test("an exited shell keeps its status during the output grace period", { timeout: 10000 }, async t => {
+	// Let the real shell exit before advancing the 90 ms deadline. Git Bash
+	// startup alone can otherwise take longer than the entire test window.
+	const closed = Promise.withResolvers();
+	const spawn = childProcess.spawn;
+	t.after(() => {
+		// Restore the real timers before rebinding the imports used by later tests.
+		t.mock.timers.reset();
+		childProcess.spawn = spawn;
+		syncBuiltinESMExports();
+	});
+	childProcess.spawn = (...args) => {
+		const child = spawn(...args);
+		child.once("close", closed.resolve);
+		return child;
+	};
+	syncBuiltinESMExports();
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const output = [];
-	const result = await runBash(new AutoBgState({}), "echo error >&2; exit 17", root, {
+	const running = runBash(new AutoBgState({}), "echo error >&2; exit 17", root, {
 		timeout: 0.09,
 		onData: (chunk) => output.push(chunk),
 	});
+	assert.equal(await closed.promise, 17);
+	let finished = false;
+	running.then(() => { finished = true; });
+	t.mock.timers.tick(90);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(finished, false, "still draining output after the deadline");
+	t.mock.timers.tick(10);
+	const result = await running;
 	assert.equal(result.exitCode, 17);
 	assert.match(Buffer.concat(output).toString(), /error/);
 });

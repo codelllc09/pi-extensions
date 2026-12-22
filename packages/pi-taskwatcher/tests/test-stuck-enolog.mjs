@@ -1,6 +1,5 @@
 // A missing log counts as silence. The task should still trigger a warning.
 import { mkdirSync, mkdtempSync, rmSync, existsSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { ok } from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,16 +44,7 @@ const stuck = sent.find((m) => m.includes("no log output for"));
 ok(stuck, "stuck watch fires despite a missing log");
 ok(stuck.includes("sleep 90"), "wake carries the command");
 
-const pid = Number(r.content[0].text.match(/pid (\d+)/)?.[1]);
-try {
-	if (pid && process.platform === "win32") {
-		spawnSync(join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"),
-			["/F", "/T", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
-	} else if (pid) {
-		process.kill(-pid, "SIGKILL");
-	}
-} catch {
-	/* already gone */
-}
-console.log("5 passed, 0 failed");
+// The command has already ended. Its PID may now belong to another process.
+ok(sent.some(m => m.includes("finished: exit 0") && m.includes(id)), "command exited normally");
+console.log("6 passed, 0 failed");
 process.exit(0);
