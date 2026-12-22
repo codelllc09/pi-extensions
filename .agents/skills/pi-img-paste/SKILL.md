@@ -5,8 +5,8 @@ description: 仅当任务提到 pi-img-paste 插件时读取（修改、排查�
 
 # pi-img-paste — 插件专属须知
 
-- pi 原生 `Ctrl+V` 把剪贴板图片落到 `/tmp/pi-clipboard-<uuid>.<ext>`，只往编辑器插路径文本，不产生附件。
-- paste 路径正则必须锚定 tmp 前缀：`(?<![\w/])`，否则 `/var/tmp/pi-clipboard-…` 会内嵌命中 `/tmp/…`；已包裹的 `[image: <path>]` 靠交替顺序优先整体匹配，不重复包裹。
+- Pi 原生 `Ctrl+V` 在 `os.tmpdir()` 下保存 `pi-clipboard-<uuid>.<ext>`，只往编辑器插入路径。
+- 用 `path.join` 构造临时目录前缀。匹配时排除嵌套路径和更长文件名，兼顾两种路径分隔符。优先整体匹配 `[image: <path>]`，不重复包裹。
 - 只有 `ctx.model.input` 含 `image` 才把路径升级为附件；视觉能力以 models-store 的 `input` 声明为准，勿凭模型名判断。
 - `input` 事件 transform 可同时改 text 与 images；`source === "extension"` 必须直接返回，防自触发环。
 - 会话条目类型 `pi-img-paste-figure`；新条目数据 `{path, number}`，草稿条目另带 `draft: true`（回放不 pin，后写条目可顶替未 pin 的同号草稿）；旧字符串路径条目与 pi-look 的 `pi-look-figure` 按顺序兼容读取。

@@ -1,8 +1,8 @@
 /**
  * pi-img-paste — rides pi's native Ctrl+V image paste; no third-party chip UI.
  *
- * pi writes pasted clipboard images to /tmp/pi-clipboard-<uuid>.<ext> and
- * inserts the path into the editor (wl-paste / xclip / native clipboard).
+ * Pi saves pasted images as pi-clipboard-<uuid>.<ext> in os.tmpdir()
+ * and inserts the path into the editor.
  * That path protocol is exactly right for text-only models: the path reaches
  * them as text.
  *
@@ -43,7 +43,7 @@ const MIME_BY_EXT: Record<string, string> = {
 
 function pasteReferences(tmp: string): RegExp {
 	const prefix = join(tmp, "pi-").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	// Keep an inner /tmp/... or a prefix of a longer filename from matching.
+	// Match the entire path, including the system temp directory.
 	const path = `(?<![\\w/\\\\])${prefix}clipboard-[0-9a-f-]{36}\\.(?:png|jpe?g|webp|gif|bmp)(?![\\w/\\\\]|\\.\\w)`;
 	return new RegExp(`\\[image: (${path})\\]|(${path})`, "g");
 }
