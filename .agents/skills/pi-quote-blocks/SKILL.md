@@ -6,7 +6,8 @@ description: 仅当任务提到 pi-quote-blocks 插件时读取（修改、排�
 # pi-quote-blocks — 插件专属须知
 
 - 三层结构：卡片渲染在 editor 上方的 widget 区；草稿只存 `[Qn]` 标记；提交时 input transform 把标记展开成 Markdown 引用。
-- 引用状态存 `globalThis[Symbol.for(...)]`，跨 `/reload` 保留；`pruneQuotes()` 遇到**空草稿**不清块，而是把块移到 `pendingSubmit` 并立即清空卡片：提交时编辑器先清空、`input` 事件后到，这一手让卡片当场消失又不丢引用。`input` 处理器合并 `pendingSubmit` + 现有块做展开，无引用则丢弃；只要草稿重新出现非空文本就立刻作废暂存（用户自己在敲字，不是提交在途），所以用户手打 `[Qn]` 会原样发出、不会复活已删的引用。**不要**改成定时器或直接删（慢终端下 submit 晚到会把标记原样发出去）。草稿非空时删标记仍算真删。两条路径都有单测（`tests/extension.test.ts` 的 "empty draft: manual clear vs submit"）。
+- 引用块和选区缓存按实例隔离。仅在 `/reload` 时通过 `globalThis` 上的 `WeakMap` 按 `sessionManager` 交接一次草稿。
+- `pruneQuotes()` 遇到**空草稿**不清块，而是把块移到 `pendingSubmit` 并立即清空卡片：提交时编辑器先清空、`input` 事件后到，这一手让卡片当场消失又不丢引用。`input` 处理器合并 `pendingSubmit` + 现有块做展开，无引用则丢弃；只要草稿重新出现非空文本就立刻作废暂存（用户自己在敲字，不是提交在途），所以用户手打 `[Qn]` 会原样发出、不会复活已删的引用。**不要**改成定时器或直接删（慢终端下 submit 晚到会把标记原样发出去）。草稿非空时删标记仍算真删。两条路径都有单测（`tests/extension.test.ts` 的 "empty draft: manual clear vs submit"）。
 - 快捷键：Alt+Q / Alt+H / Alt+E，用 `PI_QUOTE_KEY_{QUOTE,FOLD,MANAGE}` 改（逗号分隔可绑多个）；`PI_QUOTE_CLIPBOARD=0` 关剪贴板回退；`PI_QUOTE_FOLD_LINES` 默认 8。
 - 版本：`MIN_PI_VERSION = "1.0.3"` 以下跳过 live selection、只走剪贴板（扩展照常加载，`/quote` 等不受限）；`TESTED_PI_VERSIONS`（现为 1.0.3/1.4.0/1.7.0/1.8.0/1.10.0）**只是文档**，未列入的版本照常跑 live selection，不提示。兼容性靠每次按键的能力探测（`getRenderer`）+ 剪贴板回退，跟上游 pi-quote 0.1.3 一致；旧的硬版本门与 `PI_QUOTE_ALLOW_UNREVIEWED` 已删。
 - Windows 上 Pi 1.10.0 的排队消息取回键也是 Alt+Q。用进程环境变量 `PI_QUOTE_KEY_QUOTE=alt+r` 验证无冲突绑定。PowerShell 回退向 Node 管道写入无 BOM 的 UTF-8，测试用合成文本替换剪贴板读取。

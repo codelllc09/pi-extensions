@@ -35,7 +35,7 @@ pi install npm:pi-quote-blocks
 
 `/quotes` 打开同一管理器（子命令：`clear` `fold` `unfold` `edit Qn`
 `remove Qn` `preview`）。编写时卡片显示在输入框上方；删掉草稿里的
-`[Qn]` 标记，对应卡片即消失。编号每批从 Q1 重新开始。
+`[Qn]` 标记，对应卡片即消失。编号每批从 Q1 重新开始。引用块按会话隔离，`/reload` 保留草稿中仍有标记的块。
 
 ## 配置
 

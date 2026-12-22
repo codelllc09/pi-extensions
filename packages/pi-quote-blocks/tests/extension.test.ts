@@ -198,6 +198,59 @@ describe("extension factory", () => {
 		vi.restoreAllMocks();
 	});
 
+	it("keeps identically numbered blocks private across sessions and reload", async () => {
+		const a = harness(), b = harness();
+		for (const [h, text] of [[a, "alpha"], [b, "bravo"]] as const) {
+			await h.events.session_start({ reason: "startup" }, h.ctx);
+			h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text }] } }];
+			await h.commands.quote.handler("", h.ctx);
+			expect(h.draft).toBe("[Q1]");
+		}
+		await a.events.session_shutdown({ reason: "reload" }, a.ctx);
+		const restored = harness();
+		restored.ctx.sessionManager = a.ctx.sessionManager;
+		restored.draft = a.draft;
+		await restored.events.session_start({ reason: "reload" }, restored.ctx);
+		expect(await restored.events.input({ text: restored.draft })).toEqual({ action: "transform", text: "> alpha" });
+		await restored.events.session_shutdown({ reason: "quit" }, restored.ctx);
+		expect(await b.events.input({ text: b.draft })).toEqual({ action: "transform", text: "> bravo" });
+	});
+
+	it("reads the current renderer even when another session cached a selection", async () => {
+		for (const text of ["first screen", "second screen"]) {
+			const h = harness();
+			const renderer = {
+				mode: "fullscreen", getActiveSelectionText: () => text, hasOverlay: () => false,
+				clearTextSelection: vi.fn(), requestRender: vi.fn(),
+			};
+			h.ctx.ui.setWidget = (name, content) => {
+				if (name.endsWith(":bridge") && typeof content === "function") content(renderer);
+			};
+			await h.events.session_start({ reason: "startup" }, h.ctx);
+			await h.shortcuts["alt+q"].handler(h.ctx);
+			expect(renderer.clearTextSelection).toHaveBeenCalledOnce();
+			expect(await h.events.input({ text: h.draft })).toEqual({ action: "transform", text: "> " + text });
+		}
+	});
+
+	it("ignores an editor result that arrives after shutdown and hands off a draft only once", async () => {
+		const h = harness();
+		await h.events.session_start({ reason: "startup" }, h.ctx);
+		h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "original" }] } }];
+		await h.commands.quote.handler("", h.ctx);
+		await h.events.session_start({ reason: "startup" }, h.ctx);
+		h.editorNext = "stale edit";
+		const editing = h.commands.quotes.handler("edit Q1", h.ctx);
+		await h.events.session_shutdown({ reason: "reload" }, h.ctx);
+		await editing;
+		expect(h.editorCalls).toHaveLength(1);
+		await h.events.session_start({ reason: "reload" }, h.ctx);
+		expect(await h.events.input({ text: h.draft })).toEqual({ action: "transform", text: "> original" });
+		await h.events.session_shutdown({ reason: "quit" }, h.ctx);
+		await h.events.session_start({ reason: "new" }, h.ctx);
+		expect(await h.events.input({ text: "[Q1]" })).toEqual({ action: "continue" });
+	});
+
 	it("fold binding: alt+h parses everywhere and is free of pi built-ins; alt+shift+q stays dead", () => {
 		// Snapshot of pi 1.4.0 default alt+* keys (KEYBINDINGS: TUI editor
 		// readline-style keys + app actions + Windows variants), re-verified for

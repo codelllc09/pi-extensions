@@ -27,10 +27,8 @@
  * Folding:   auto-collapse to one line beyond PI_QUOTE_FOLD_LINES (default 8)
  *
  * Design notes from debugging history (2026-10):
- *   - Block state (quotes/nextId) lives in globalThis[Symbol.for(...)] so it
- *     survives /reload and module re-instantiation. Without this, the widget
- *     and the input handler can end up in different module instances, each
- *     with its own empty state — quotes visibly stack but never expand.
+ *   - Only /reload hands blocks to another instance. Pi keeps the session
+ *     manager across reloads, so it identifies the matching editor draft.
  *   - pruneQuotes() must NOT prune when the draft is empty: on submit the
  *     TUI clears the editor BEFORE the input event fires, so an empty draft
  *     at that moment means "submitting", not "user deleted the markers".
@@ -131,22 +129,15 @@ const dbg = (message: string): void => {
 };
 dbg("module evaluated");
 
-// ---- Shared state (globalThis: survives /reload within one process) ----
+// ---- Per-session handoff across /reload in the same process ----
 
 interface QuoteStore {
 	quotes: Map<number, string>;
 	nextId: number;
 }
-const STORE = Symbol.for("pi.quoteBlocks.store");
-
-function sharedStore(): QuoteStore {
-	const g = globalThis as Record<symbol, QuoteStore | undefined>;
-	if (!g[STORE]) {
-		g[STORE] = { quotes: new Map(), nextId: 1 };
-		dbg("store created (fresh)");
-	}
-	return g[STORE];
-}
+const RELOAD = Symbol.for("pi.quoteBlocks.reload");
+type Reloads = WeakMap<ExtensionContext["sessionManager"], QuoteStore>;
+const reloads: Reloads = (globalThis as Record<symbol, Reloads>)[RELOAD] ??= new WeakMap();
 
 type SelectionRenderer = {
 	mode: string;
@@ -157,21 +148,14 @@ type SelectionRenderer = {
 };
 
 /**
- * Cached renderer reference. The upstream trick (install/remove a zero-row
+ * The upstream trick (install/remove a zero-row
  * bridge widget to capture the renderer) touches the widget lifecycle on
  * every press, which makes Pi reconfigure terminal modes (keyboard protocol
  * push/pop). On WezTerm that churn can intermittently wedge the window-level
  * IME state until the next focus event. Acquiring once and caching removes
  * the churn entirely.
  */
-let cachedRenderer: SelectionRenderer | undefined;
-
-function getRenderer(ctx: ExtensionContext): SelectionRenderer {
-	if (cachedRenderer) {
-		const cached = probeSelectionRenderer(cachedRenderer);
-		if ("renderer" in cached) return cached.renderer;
-		cachedRenderer = undefined; // stale: re-acquire below
-	}
+function acquireRenderer(ctx: ExtensionContext): SelectionRenderer {
 	let renderer: unknown;
 	// A synchronous, zero-row widget factory receives Pi's live renderer
 	// reference. Install and remove immediately — once per session.
@@ -189,9 +173,8 @@ function getRenderer(ctx: ExtensionContext): SelectionRenderer {
 	}
 	const probe = probeSelectionRenderer(renderer);
 	if ("error" in probe) throw new Error(probe.error);
-	cachedRenderer = probe.renderer;
 	dbg("renderer acquired and cached (one-time bridge)");
-	return cachedRenderer;
+	return probe.renderer;
 }
 
 /** The only compatibility check for the private renderer API: a fullscreen renderer that
@@ -354,18 +337,26 @@ function insertMarker(ctx: ExtensionContext, marker: string): void {
 
 export default function (pi: ExtensionAPI): void {
 	dbg("factory invoked");
-	const store = sharedStore();
+	let store: QuoteStore = { quotes: new Map(), nextId: 1 };
 	const quoteKeys = keysFor("quote");
 	const quoteKey = quoteKeys[0].replace(/\b[a-z]/g, letter => letter.toUpperCase());
 
 	// ---- Per-instance UI state ----
 	let currentCtx: ExtensionContext | undefined;
+	let cachedRenderer: SelectionRenderer | undefined;
 	let requestRender: (() => void) | undefined;
 	let cachedLines: string[] | undefined;
 	let cachedWidth: number | undefined;
 	let cachedOrderKey: string | undefined;
 	/** Fold state: undefined = auto (fold beyond threshold); "expanded"/"folded" = manual. */
 	let foldOverride: "expanded" | "folded" | undefined;
+
+	function getRenderer(ctx: ExtensionContext): SelectionRenderer {
+		if (!cachedRenderer || "error" in probeSelectionRenderer(cachedRenderer)) {
+			cachedRenderer = acquireRenderer(ctx);
+		}
+		return cachedRenderer;
+	}
 
 	/** Allocate a block id: restart at Q1 whenever the store is empty. */
 	function allocateId(): number {
@@ -533,7 +524,9 @@ export default function (pi: ExtensionAPI): void {
 			// Pi's fullscreen copy-on-select (default on) mirrors the latest
 			// transcript selection into the system clipboard, so reading it is a
 			// public-API path that needs no renderer internals.
+			const session = currentCtx;
 			const clip = (await readClipboard()).replace(/\r\n?/g, "\n").trim();
+			if (session !== currentCtx) return;
 			if (clip) {
 				raw = clip;
 				source = "clipboard";
@@ -720,8 +713,9 @@ export default function (pi: ExtensionAPI): void {
 			ctx.ui.notify("Editing needs a pi version with ctx.ui.editor", "warning");
 			return;
 		}
+		const session = currentCtx;
 		const edited = await ctx.ui.editor(`Edit quote block Q${id}`, raw);
-		if (edited === undefined) return; // cancelled
+		if (edited === undefined || session !== currentCtx) return;
 		const clean = edited.replace(/\r\n?/g, "\n").trim();
 		if (!clean) {
 			removeBlock(ctx, id);
@@ -1109,8 +1103,9 @@ export default function (pi: ExtensionAPI): void {
 		const ordered = [...store.quotes.entries()].sort(
 			(a, b) => draft.indexOf(markerOf(a[0])) - draft.indexOf(markerOf(b[0])),
 		);
+		const session = currentCtx;
 		const decision = await pickBlock(ctx, "Quote blocks", ordered);
-		if (!decision) return; // Esc cancels
+		if (!decision || session !== currentCtx) return;
 		if (decision.kind === "clear") {
 			clearAllBlocks(ctx);
 		} else if (decision.kind === "edit") {
@@ -1166,7 +1161,13 @@ export default function (pi: ExtensionAPI): void {
 	});
 
 	// ---- Lifecycle ----
-	pi.on("session_start", async (_event, ctx) => {
+	pi.on("session_start", async (event, ctx) => {
+		const restored = event.reason === "reload" ? reloads.get(ctx.sessionManager) : undefined;
+		reloads.delete(ctx.sessionManager);
+		if (ctx !== currentCtx || event.reason !== "startup") {
+			store = restored ?? { quotes: new Map(), nextId: 1 };
+		}
+		cachedRenderer = undefined;
 		// New sessions (/new, /resume) start with an empty editor, so stale
 		// blocks are meaningless; /reload keeps the draft, so blocks whose
 		// markers survive stay. Empty-draft check is allowed here (unlike
@@ -1189,11 +1190,13 @@ export default function (pi: ExtensionAPI): void {
 		warnDeadKeys(ctx);
 	});
 
-	pi.on("session_shutdown", async () => {
-		dbg("session_shutdown: widget removed (block state kept in shared store)");
+	pi.on("session_shutdown", async (event) => {
+		if (event.reason === "reload" && currentCtx) reloads.set(currentCtx.sessionManager, store);
+		dbg(`session_shutdown: ${event.reason}`);
 		pendingSubmit = undefined;
 		cachedRenderer = undefined; // renderer belongs to the old TUI session
 		currentCtx?.ui.setWidget(WIDGET_KEY, undefined);
+		currentCtx = undefined;
 		requestRender = undefined;
 	});
 }

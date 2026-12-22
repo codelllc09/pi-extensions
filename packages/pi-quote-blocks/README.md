@@ -37,7 +37,8 @@ Or from source, from the root of a clone of this repo: `pi install ./packages/pi
 `/quotes` opens the same manager (subcommands: `clear` `fold` `unfold`
 `edit Qn` `remove Qn` `preview`). Cards render above the editor while you
 compose; delete a `[Qn]` marker and its card disappears. Numbering
-restarts at Q1 per batch.
+restarts at Q1 per batch. Blocks belong to the current session. `/reload`
+keeps blocks whose markers remain in the draft.
 
 ## Configuration
 
