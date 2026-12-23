@@ -9,12 +9,13 @@ import {
 	type ExtensionAPI, type ExtensionContext, type ShellConfig,
 } from "@earendil-works/pi-coding-agent";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createWriteStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Transform } from "node:stream";
-import { STATUS_DIR, statusPath, type Task, TaskLockBusyError, withTaskLock, writeStatusAtomic } from "./task-files.ts";
+import { PassThrough } from "node:stream";
+import {
+	STATUS_DIR, statusPath, type Task, TaskLockBusyError, withLogLock, withTaskLock, writeStatusAtomic,
+} from "./task-files.ts";
 
 // pi can reuse this module across sessions. Each command keeps its original session.
 interface BashSession {
@@ -141,7 +142,8 @@ function registerBash(state: AutoBgState) {
 				"the result you receive says so and the command keeps running " +
 				"(NOT killed, NOT failed). Do not re-run it. " +
 				"You will be notified with its exit code and output tail when it finishes; " +
-				"meanwhile proceed with other work or read the log file given in the result.",
+				"meanwhile proceed with other work or read the log file given in the result. " +
+				"Large logs stop updating at the limit. The completion notice includes recent output.",
 		],
 	});
 }
@@ -325,7 +327,8 @@ interface BackgroundTask {
 	command: string;
 	startedAt: number;
 	logPath: string;
-	logSize: number;
+	output: OutputTail;
+	logFailed?: boolean;
 	silentSince: number | undefined; // Cleared after a warning, reset by new output.
 	refreshTimer?: NodeJS.Timeout;
 	pendingUpdate?: Promise<void>;
@@ -347,7 +350,7 @@ function trackBackgroundTask(
 		id, session, child, command, startedAt,
 		initialStatus: { id, label: `bg·${label}`, done: 0, total: 1, kind: "bg", owner: owner || undefined },
 		logPath: path.join(BG_DIR, `${id}.log`),
-		logSize: 0,
+		output: new OutputTail(TAIL_BYTES),
 		silentSince: Date.now(),
 	};
 	if (!session.closed) state.tasks.set(id, task);
@@ -372,66 +375,132 @@ function detachNotice(task: BackgroundTask, foregroundMs: number): string {
 		`[autobg] Command still running after ${formatDuration(foregroundMs)} — ` +
 			`detached to background (pid ${task.child.pid}, NOT killed):`,
 		`- task id: ${task.id} (footer chip; /autobg, /task-status)`,
-		`- full log: ${task.logPath}`,
+		`- log: ${task.logPath} (capped at ${MAX_LOG_BYTES / 1024} KiB)`,
 		"- you will be notified on exit (exit code + output tail); pick up from there",
 		"- sanity-check now if you expected this to finish much sooner: " +
 			"tail the log once — it may be stuck (waiting on input/network) " +
 			"rather than slow; slow-but-alive is fine to leave running",
 		"- proceed with other work meanwhile; " +
-			"tail the log to check on it; do NOT re-run this command",
+			"after truncation the log stops updating until the pipes close; do NOT re-run this command",
 		"",
 	].join("\n");
 }
 
-// Merge stdout and stderr. The buffer slows the child if the log cannot keep up.
-async function redirectOutput(state: AutoBgState, { child, id, session, logPath }: BackgroundTask) {
-	const output = capOutput(MAX_LOG_BYTES);
+// The shell can exit while descendants still hold the pipes. Drain them
+// until close, independently of the session and the shell's exit notice.
+async function redirectOutput(state: AutoBgState, task: BackgroundTask) {
+	const { child, id, session, logPath } = task;
+	const output = new PassThrough();
 	child.stdout?.pipe(output, { end: false });
 	child.stderr?.pipe(output, { end: false });
 	child.once("close", () => output.end());
+
 	try {
 		await fs.mkdir(BG_DIR, { recursive: true });
-	} catch {
-		if (!session.closed) {
-			safeNotify(
-				state,
-				`[autobg] cannot create ${BG_DIR} — bg log for ${id} will be lost`,
-				"error",
-			);
-		}
+		await withLogLock(logPath, async () => {
+			const file = await fs.open(logPath, "wx+");
+			try {
+				await writeLog(state, task, file, output);
+			} finally {
+				await file.close();
+			}
+		});
+	} catch (error) {
+		// Continue draining both pipes even when opening or writing the log fails.
+		task.logFailed = true;
+		output.on("data", chunk => recordOutput(task, chunk));
 		output.resume();
-		return;
+		if (!session.closed) {
+			safeNotify(state, `[autobg] cannot create or write log for ${id}: ${String(error).slice(0, 160)}`, "error");
+		}
 	}
-	const log = createWriteStream(logPath, { flags: "a" });
-	log.on("error", () => {
-		if (!session.closed) {
-			safeNotify(
-				state,
-				`[autobg] log write failed for ${id} — ` +
-					"output of the bg command is being lost",
-				"error",
-			);
-		}
-		output.resume();
-	});
-	output.pipe(log);
 }
 
-// A command that reads its own log (grep -r over the log directory) would grow it forever.
-// Past the limit, keep reading the pipes so the command never blocks, and drop the output.
-export function capOutput(limit: number) {
-	let seen = 0;
-	return new Transform({
-		transform(chunk: Buffer, _encoding, done) {
-			const room = limit - seen;
-			seen += chunk.length;
-			if (room < 0) return done(); // The marker is already written.
-			if (chunk.length <= room) return done(null, chunk);
-			const marker = `\n[autobg] log truncated at ${limit / 1024} KiB ` +
-				"(PI_AUTOBG_MAX_LOG_KB); later output discarded\n";
-			done(null, Buffer.concat([chunk.subarray(0, room), Buffer.from(marker)]));
-		},
-	});
+async function writeLog(state: AutoBgState, task: BackgroundTask, file: fs.FileHandle, output: PassThrough) {
+	let tailStart = 0;
+	// Keep the stream usable by the error handler if a write fails.
+	for await (const chunk of output.iterator({ destroyOnReturn: false })) {
+		const room = MAX_LOG_BYTES - task.output.total;
+		recordOutput(task, chunk);
+		if (tailStart) continue;
+		if (room > 0) await file.writeFile(chunk.subarray(0, room));
+		if (chunk.length <= room) continue;
+
+		// A command reading its own log must eventually reach EOF.
+		tailStart = await markTruncation(file);
+		if (!task.session.closed) {
+			const text = `[autobg] ${task.id}: ${TRUNCATION}. Capturing recent output in memory until the pipes close.`;
+			safeNotify(state, text, "warning");
+			wake(state, task.id, text);
+		}
+	}
+
+	if (tailStart) {
+		const tail = task.output.bytes().subarray(-LOG_TAIL_BYTES);
+		await writeAt(file, skipPartialCharacter(tail), tailStart);
+	} else {
+		// Start retention at close, even for a long, quiet command.
+		const now = new Date();
+		await file.utimes(now, now);
+	}
+}
+
+function recordOutput(task: BackgroundTask, chunk: Buffer) {
+	task.silentSince = Date.now();
+	task.output.append(chunk);
+}
+
+// Keep a bounded tail for the exit notice even when disk writes have stopped.
+export class OutputTail {
+	total = 0;
+	private readonly buffer: Buffer;
+
+	constructor(capacity: number) {
+		this.buffer = Buffer.alloc(capacity);
+	}
+
+	append(chunk: Buffer) {
+		const size = this.buffer.length;
+		this.total += chunk.length;
+		const data = chunk.subarray(-size);
+		const start = (this.total - data.length) % size;
+		const copied = data.copy(this.buffer, start);
+		if (copied < data.length) data.copy(this.buffer, 0, copied);
+	}
+
+	bytes(): Buffer {
+		if (this.total <= this.buffer.length) return this.buffer.subarray(0, this.total);
+		const start = this.total % this.buffer.length;
+		return Buffer.concat([this.buffer.subarray(start), this.buffer.subarray(0, start)]);
+	}
+}
+
+// Keep the first bytes visible during capture. Only on overflow, reclaim
+// space inside the limit for one marker and a final tail.
+async function markTruncation(file: fs.FileHandle) {
+	let head = MAX_LOG_BYTES - LOG_MARKER.length - LOG_TAIL_BYTES;
+	// Back up at most three bytes if the cut splits a UTF-8 character.
+	const boundary = Buffer.alloc(4);
+	await file.read(boundary, 0, 4, head - 3);
+	for (let i = 3; i > 0 && (boundary[i] & 0xc0) === 0x80; i--) head--;
+	await writeAt(file, LOG_MARKER, head);
+	const start = head + LOG_MARKER.length;
+	await file.truncate(start);
+	return start;
+}
+
+function skipPartialCharacter(bytes: Buffer) {
+	let start = 0;
+	while (start < 3 && (bytes[start] & 0xc0) === 0x80) start++;
+	return bytes.subarray(start);
+}
+
+async function writeAt(file: fs.FileHandle, bytes: Buffer, position: number) {
+	for (let offset = 0; offset < bytes.length;) {
+		const { bytesWritten } = await file.write(bytes, offset, bytes.length - offset, position + offset);
+		if (!bytesWritten) throw new Error("short log write");
+		offset += bytesWritten;
+	}
 }
 
 // Wait for each update before scheduling the next one.
@@ -451,31 +520,7 @@ async function updateBackground(state: AutoBgState, task: BackgroundTask) {
 	await writeStatus(state, task, {
 		note: `running ${formatDuration(Date.now() - task.startedAt)}`,
 	});
-	if (BG_STUCK_S <= 0 || !state.tasks.has(task.id)) return;
-
-	let size = 0;
-	try {
-		size = (await fs.stat(task.logPath)).size;
-	} catch (error) {
-		// A missing log counts as silence even if log creation failed.
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-			if (!task.session.closed) {
-				safeNotify(
-					state,
-					`[autobg] cannot check log for ${task.id}: ${String(error).slice(0, 120)}`,
-					"warning",
-				);
-			}
-			return;
-		}
-	}
-	if (!state.tasks.has(task.id)) return;
-	if (size !== task.logSize) {
-		task.logSize = size;
-		task.silentSince = Date.now();
-		return;
-	}
-	if (task.silentSince === undefined) return;
+	if (!state.tasks.has(task.id) || task.silentSince === undefined) return;
 	const silent = Date.now() - task.silentSince;
 	if (silent < BG_STUCK_S * 1000) return;
 	task.silentSince = undefined;
@@ -530,16 +575,21 @@ async function finishBackground(state: AutoBgState, task: BackgroundTask) {
 
 	const mark = exitCode === 0 ? "✅" : "⚠️";
 	const head = command.trim().split("\n")[0]?.slice(0, 72) ?? "";
-	const tail = (await readTail(logPath)).trimEnd().slice(-2048);
-	if (task.session.closed) return;
+	const tail = skipPartialCharacter(task.output.bytes()).toString("utf8").trimEnd().slice(-2048);
+	const note = logNote(task);
 	wake(
 		state, id,
 		`${mark} [${id}] Background command ` +
 			`finished: ${exitLabel(child, exitCode)}, total ${duration}\n` +
 			`command: ${head}\noutput tail:\n${tail || "(no output)"}\n` +
-			`(full log ${logPath}; if it served an earlier task, ` +
+			`(log ${logPath}${note}; if it served an earlier task, ` +
 			"wrap that up with this result)",
 	);
+}
+
+function logNote(task: BackgroundTask) {
+	if (task.logFailed) return " (log unreadable)";
+	return task.output.total > MAX_LOG_BYTES ? ` (${TRUNCATION})` : "";
 }
 
 function exitLabel(child: ChildProcess, code: number): string {
@@ -556,7 +606,7 @@ export function listBackgroundTasks(state: AutoBgState): string {
 	for (const task of state.tasks.values()) {
 		const duration = formatDuration(Date.now() - task.startedAt);
 		lines.push(`${task.id} · pid ${task.child.pid} · ${duration}`);
-		lines.push(`  log: ${task.logPath}`);
+		lines.push(`  log: ${task.logPath}${logNote(task)}`);
 	}
 	return lines.join("\n");
 }
@@ -836,7 +886,7 @@ function stampNow(): string {
 	);
 }
 
-// 6. Save task progress and read the end of a log
+// 6. Save task progress
 
 // Only the first successful write creates a file. Respect later removals and replacements.
 async function writeStatus(
@@ -878,24 +928,6 @@ async function writeStatus(
 				"error",
 			);
 		}
-	}
-}
-
-// Seek near the end so even a large log needs only a small buffer.
-async function readTail(logPath: string): Promise<string> {
-	try {
-		const fh = await fs.open(logPath, "r");
-		try {
-			const { size } = await fh.stat();
-			const len = Math.min(size, TAIL_BYTES);
-			const buf = Buffer.alloc(len);
-			await fh.read(buf, 0, len, size - len);
-			return buf.toString("utf-8");
-		} finally {
-			await fh.close();
-		}
-	} catch {
-		return "(log unreadable)";
 	}
 }
 
@@ -956,10 +988,15 @@ async function sweepDirectory(directory: string, kind: "status" | "log", nowMs: 
 				if (!name.endsWith(".log")) continue;
 				const { mtimeMs } = await fs.stat(file);
 				if (nowMs - mtimeMs <= KEEP_LOG_S * 1000) continue;
-				await fs.rm(file, { force: true });
-				removed++;
+				await withLogLock(file, async () => {
+					if (nowMs - (await fs.stat(file)).mtimeMs <= KEEP_LOG_S * 1000) return;
+					await fs.rm(file, { force: true });
+					removed++;
+				});
 			}
 		} catch (error) {
+			// A writer still owns this log, even if it has stopped growing.
+			if (kind === "log" && error instanceof TaskLockBusyError) continue;
 			// Files can disappear or be partially written while a sweep is running.
 			if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") continue;
 			failure ??= String(error).slice(0, 120);
@@ -1060,10 +1097,13 @@ if (bashSetting !== undefined && bashSetting !== "off") {
 // Background task progress and logs
 const FINAL_WRITE_RETRY_MS = 1000;
 const TOUCH_S = envNum("PI_AUTOBG_TOUCH_S", 30, 10, 600);
-// Warn once per silent period. A log size change starts a new period.
+// Warn once per silent period. Each chunk starts a new period, even past the cap.
 const BG_STUCK_S = envNum("PI_AUTOBG_BG_STUCK_S", 1800, 60, 86400);
 const TAIL_BYTES = 32_768;
-const MAX_LOG_BYTES = envNum("PI_AUTOBG_MAX_LOG_KB", 65_536, 1, 16_777_216) * 1024;
+const MAX_LOG_BYTES = Math.floor(envNum("PI_AUTOBG_MAX_LOG_KB", 65_536, 1, 16_777_216) * 1024);
+const TRUNCATION = `log truncated at ${MAX_LOG_BYTES / 1024} KiB`;
+const LOG_MARKER = Buffer.from(`\n[autobg] ${TRUNCATION} (PI_AUTOBG_MAX_LOG_KB)\n`);
+const LOG_TAIL_BYTES = Math.min(TAIL_BYTES, Math.floor((MAX_LOG_BYTES - LOG_MARKER.length) / 2));
 const BG_DIR = process.env.PI_AUTOBG_DIR
 	? process.env.PI_AUTOBG_DIR.replace(/^~/, os.homedir())
 	: path.join(os.homedir(), ".pi", "agent", "bg");

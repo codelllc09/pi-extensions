@@ -18,7 +18,7 @@ export type Task = {
 	updated?: number;
 	/** Session ID of the owner, if known. */
 	owner?: string;
-	/** Skip stale reminders for "bg" tasks. autobg watches their logs. */
+	/** Skip stale reminders for "bg" tasks. autobg watches their output. */
 	kind?: string;
 	/** Optional unit displayed in the task listing. */
 	unit?: string;
@@ -30,14 +30,26 @@ export function statusPath(id: string) {
 
 export class TaskLockBusyError extends Error {}
 
-// Move the lock back to the private directory before removing its contents.
 export async function withTaskLock<T>(id: string, action: () => Promise<T>): Promise<T> {
 	await fs.mkdir(STATUS_DIR, { recursive: true });
-	const lock = path.join(STATUS_DIR, `.task-${id}.lock`);
-	const staging = await fs.mkdtemp(path.join(STATUS_DIR, ".task-lock-"));
+	return withWriterLock(STATUS_DIR, "task", id, action, 20);
+}
+
+// A log may outlive its status, shell and session. Coordinate writers and
+// sweepers in the log directory, independently of the short-lived task lock.
+export function withLogLock<T>(file: string, action: () => Promise<T>): Promise<T> {
+	return withWriterLock(path.dirname(file), "log", path.basename(file), action, 2);
+}
+
+// Move the lock back to the private directory before removing its contents.
+async function withWriterLock<T>(
+	dir: string, kind: "task" | "log", id: string, action: () => Promise<T>, attempts: number,
+): Promise<T> {
+	const lock = path.join(dir, `.${kind}-${id}.lock`);
+	const staging = await fs.mkdtemp(path.join(dir, `.${kind}-lock-`));
 	try {
 		await fs.writeFile(path.join(staging, `writer-${process.pid}`), "");
-		await acquireTaskLock(id, staging, lock);
+		await acquireLock(id, staging, lock, attempts);
 		try {
 			return await action();
 		} finally {
@@ -49,8 +61,8 @@ export async function withTaskLock<T>(id: string, action: () => Promise<T>): Pro
 }
 
 // Publish the lock and its owner together. A rename cannot replace a nonempty directory.
-async function acquireTaskLock(id: string, staging: string, lock: string) {
-	for (let attempt = 0; attempt < 20; attempt++) {
+async function acquireLock(id: string, staging: string, lock: string, attempts: number) {
+	for (let attempt = 0; attempt < attempts; attempt++) {
 		try {
 			await fs.rename(staging, lock);
 			return;

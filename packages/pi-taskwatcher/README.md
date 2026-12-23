@@ -88,11 +88,12 @@ completion notification and does not recreate the file.
 If the task lock times out at exit, autobg retries the final status write
 once after 1 second. The completion notification does not wait for the retry.
 
-- A log stops at 64 MiB with a truncation marker. The command keeps running
-  and its later output is discarded.
-- If the log size stays unchanged for 30 minutes, the agent gets a reminder.
-  On completion the original session receives the exit code, duration and log
-  tail if still open.
+- Each log is limited to 64 MiB by default. On overflow, autobg warns once
+  and marks the cut. The command keeps running. When both pipes close, autobg
+  writes the latest output (up to 32 KiB) after the marker, within the limit.
+- After 30 minutes without stdout or stderr, the agent gets a reminder.
+  On shell exit the original session receives the exit code, duration and
+  recent output if still open.
 - Run `PI_AUTOBG_BASH=off pi` to let pi or another extension handle bash.
   Autobg still watches for stalled commands but won't move them to the background.
 - For watched tools, autobg warns after 3 minutes without progress and asks pi
@@ -101,8 +102,8 @@ once after 1 second. The completion notification does not wait for the retry.
   servers without an explicit timeout.
 
 **Use a dedicated log directory.** By default, cleanup deletes **all** `.log`
-files there after 24 hours without changes. It also removes completed background
-task statuses after 1 hour without updates.
+files there after 24 hours without changes. It skips logs still being written
+and removes completed background task statuses after 1 hour without updates.
 
 ## Wake
 
@@ -137,8 +138,8 @@ Closing the session cancels all pending reminders.
 | `PI_AUTOBG_BASH` | unset | Set to `off` to let pi or another extension handle bash |
 | `PI_AUTOBG_DEMOTE_MS` | `120000` | Time before background handoff |
 | `PI_AUTOBG_DIR` | `~/.pi/agent/bg` | Dedicated log directory |
-| `PI_AUTOBG_TOUCH_S` | `30` | Background status and log check interval |
-| `PI_AUTOBG_BG_STUCK_S` | `1800` | Unchanged log size threshold |
+| `PI_AUTOBG_TOUCH_S` | `30` | Background status and silence check interval |
+| `PI_AUTOBG_BG_STUCK_S` | `1800` | Seconds without background output before a reminder |
 | `PI_AUTOBG_CLEANUP` | `1` | Set to 0 to disable cleanup |
 | `PI_AUTOBG_KEEP_DONE_MIN` | `60` | Completed status retention |
 | `PI_AUTOBG_KEEP_LOG_H` | `24` | Log retention |

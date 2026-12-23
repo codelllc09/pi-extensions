@@ -1,6 +1,7 @@
 // Fast checks for the handoff between the tool result and the shell's real exit.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir, constants } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -16,7 +17,10 @@ Object.assign(process.env, {
 	PI_AUTOBG_CLEANUP: "0",
 	PI_AUTOBG_MAX_LOG_KB: "1",
 });
-const { default: autobg, AutoBgState, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts, shellInvocation, silenceHint, capOutput } = await import("../autobg.ts");
+const {
+	default: autobg, AutoBgState, OutputTail, runBash, listBackgroundTasks,
+	shellExitCode, scanBgArtifacts, shellInvocation, silenceHint,
+} = await import("../autobg.ts");
 
 function openSession(id) {
 	const handlers = {};
@@ -150,7 +154,13 @@ test("an exited shell keeps its status during the output grace period", async ()
 async function detach(command) {
 	const notices = [];
 	const { promise: finished, resolve } = Promise.withResolvers();
-	const state = new AutoBgState({ sendUserMessage: resolve });
+	const messages = [];
+	const state = new AutoBgState({
+		sendUserMessage(text) {
+			messages.push(text);
+			if (text.includes("Background command finished")) resolve(text);
+		},
+	});
 	state.uiContext = { ui: { notify: (text, kind) => notices.push([text, kind]) } };
 	const controller = new AbortController();
 	let result = "";
@@ -169,7 +179,7 @@ async function detach(command) {
 	const status = JSON.parse(await readFile(join(root, id + ".json"), "utf8"));
 	assert.equal(status.owner, "owner");
 	assert.equal(status.done, 1);
-	return { id, message, notices, result };
+	return { id, message, messages, notices, result };
 }
 
 test("a short explicit timeout hands off both output streams and the real exit code", { timeout: 5000 }, async () => {
@@ -183,29 +193,100 @@ test("a short explicit timeout hands off both output streams and the real exit c
 	assert.doesNotMatch(log, /before/);
 });
 
-test("the log limit marks only output that was dropped", async () => {
-	const capped = async (...chunks) => {
-		const stream = capOutput(4);
-		for (const chunk of chunks) stream.write(Buffer.from(chunk));
-		stream.end();
-		return (await stream.toArray()).join("");
-	};
-	const marked = /^abcd\n\[autobg\] log truncated at [^\n]*; later output discarded\n$/;
-	assert.equal(await capped("ab", "cd"), "abcd");
-	assert.match(await capped("abcd", "e", "f"), marked);
-	assert.match(await capped("abc", "def", "g"), marked);
+test("the output tail wraps across chunks and keeps the end of oversized writes", () => {
+	const tail = new OutputTail(4);
+	let all = "";
+	for (const text of ["ab", "cd", "ef", "g", "hijklmn", "op", "qrst", "u"]) {
+		all += text;
+		tail.append(Buffer.from(text));
+		assert.equal(tail.total, all.length);
+		assert.equal(tail.bytes().toString(), all.slice(-4));
+	}
 });
 
-test("a log at its size limit ends with one marker while the command keeps draining", { timeout: 10000 }, async () => {
+test("a capped log keeps the first and last output within one budget", { timeout: 10000 }, async () => {
 	// 4 MiB overflows the pipe buffer: a command that stopped being read would never exit.
-	const { id, message } = await detach("sleep 0.3; yes autobg-cap | head -c 4194304; exit 5");
+	const { id, message, messages, notices, result } = await detach(
+		"sleep 0.3; echo START; yes autobg-cap | head -c 4194304; echo FINAL-ERROR; exit 5",
+	);
 	assert.match(message, /exit 5/);
 	const log = await readFile(join(root, "logs", id + ".log"), "utf8");
-	const marker = "\n[autobg] log truncated at 1 KiB (PI_AUTOBG_MAX_LOG_KB); later output discarded\n";
-	assert.equal(log.length, 1024 + marker.length);
-	assert.ok(log.endsWith(marker));
+	assert.equal(Buffer.byteLength(log), 1024);
+	assert.match(log, /^START\n/);
+	assert.equal(log.match(/\[autobg\] log truncated/g)?.length, 1);
+	assert.match(log, /FINAL-ERROR\n$/);
+	assert.match(message, /output tail:\n.*FINAL-ERROR/s);
 	assert.match(message, /log truncated at 1 KiB/);
+	assert.doesNotMatch(result + message, /full log/);
+	assert.equal(notices.filter(([text]) => text.includes("log truncated")).length, 1);
+	assert.equal(messages.join("").match(/Capturing recent output/g)?.length, 1);
 });
+
+test("an exact fit stays intact and unmarked", { timeout: 5000 }, async () => {
+	const { id, message, notices } = await detach("sleep 0.3; printf '%01024d' 0");
+	assert.equal(await readFile(join(root, "logs", id + ".log"), "utf8"), "0".repeat(1024));
+	assert.doesNotMatch(message + notices.join(""), /log truncated/);
+});
+
+test("a late overflow preserves UTF-8 on both sides of the marker", { timeout: 6000 }, async () => {
+	// Force a split in both the first and last 484 bytes at a 1 KiB limit.
+	const text = "汉".repeat(341);
+	const { id, message } = await detach(`sleep 0.3; printf '%s' '${text}a'; sleep 0.2; printf '%s' '${text}'`);
+	const log = await readFile(join(root, "logs", id + ".log"), "utf8");
+	assert.ok(Buffer.byteLength(log) <= 1024);
+	assert.match(log, /^汉+\n\[autobg\] log truncated[^\n]+\n汉+$/);
+	assert.doesNotMatch(message, /\uFFFD/);
+});
+
+test("cleanup respects an active writer after status removal and session shutdown", { timeout: 8000 }, async () => {
+	const first = openSession("writer");
+	const id = await first.run("sleep 0.5; printf '%02048d' 0; sleep 2; echo LAST");
+	const log = join(root, "logs", id + ".log");
+	first.close();
+	await rm(join(root, id + ".json"));
+	await waitForLog(log, /log truncated/);
+	await utimes(log, 1, 1);
+	const other = new AutoBgState({});
+	await scanBgArtifacts(Date.now(), other);
+	assert.ok((await stat(log)).size > 0);
+	await waitForLog(log, /LAST\n$/);
+	assert.deepEqual(first.messages, []);
+	assert.deepEqual(first.notices, []);
+	await utimes(log, 1, 1);
+	await scanBgArtifacts(Date.now(), other);
+	await assert.rejects(readFile(log), { code: "ENOENT" });
+});
+
+test("a descendant can finish the capped log after the shell exits", { timeout: 9000 }, async () => {
+	// Hold the pipe past the exit grace period, with a bounded fallback if the test fails.
+	const { id, message, messages } = await detach(
+		"sleep 0.3; printf '%02048d' 0; echo SHELL; " +
+		"(for i in {1..50}; do test -f release && break; sleep 0.1; done; echo CHILD) & exit 5",
+	);
+	const log = join(root, "logs", id + ".log");
+	assert.match(message, /exit 5/);
+	assert.match(message, /output tail:.*SHELL/s);
+	assert.doesNotMatch(message, /output tail:.*CHILD/s);
+	await utimes(log, 1, 1);
+	await scanBgArtifacts();
+	assert.ok((await stat(log)).size <= 1024);
+	await writeFile(join(root, "release"), "");
+	await waitForLog(log, /CHILD\n$/);
+	assert.ok((await stat(log)).size <= 1024);
+	assert.equal(messages.join("").match(/Background command finished/g)?.length, 1);
+});
+
+async function waitForLog(file, pattern) {
+	for (let i = 0; i < 100; i++) {
+		try {
+			if (pattern.test(await readFile(file, "utf8"))) return;
+		} catch (error) {
+			if (error.code !== "ENOENT") throw error;
+		}
+		await sleep(40);
+	}
+	assert.fail(`log never matched ${pattern}`);
+}
 
 test("switching sessions hides old tasks and their output but preserves their results", { timeout: 6000 }, async () => {
 	const first = openSession("first");
@@ -350,10 +431,28 @@ test("a busy final write warns and stops if the retry also times out", { timeout
 test("a failed log directory is announced and the shell still completes", { timeout: 5000 }, async () => {
 	await rm(join(root, "logs"), { recursive: true, force: true });
 	await writeFile(join(root, "logs"), "not a directory");
-	const { notices, message } = await detach("sleep 0.3; echo done");
+	const { notices, message } = await detach("sleep 0.3; yes flood | head -c 262144; echo done");
 	assert.ok(notices.some(([text, kind]) => kind === "error" && text.includes("cannot create")));
 	assert.match(message, /exit 0/);
 	assert.match(message, /log unreadable/);
+	assert.match(message, /output tail:.*done/s);
+});
+
+test("cleanup recovers the log lock of a crashed writer", async () => {
+	const logs = join(root, "logs");
+	await rm(logs, { recursive: true, force: true });
+	await mkdir(logs);
+	const file = join(logs, "abandoned.log");
+	await writeFile(file, "old");
+	await utimes(file, 1, 1);
+	const script = `
+		import { withLogLock } from ${JSON.stringify(new URL("../task-files.ts", import.meta.url).href)};
+		await withLogLock(process.argv[1], async () => process.exit(42));
+	`;
+	const child = spawnSync(process.execPath, ["--input-type=module", "-e", script, file], { encoding: "utf8" });
+	assert.equal(child.status, 42, child.stderr);
+	assert.equal((await scanBgArtifacts()).logs, 1);
+	assert.deepEqual(await readdir(logs), []);
 });
 
 test("cleanup warns once for repeated failures and preserves unrelated files", async () => {
