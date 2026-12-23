@@ -7,6 +7,7 @@ import { tmpdir, constants } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 const root = await mkdtemp(join(tmpdir(), "autobg-bash-"));
 after(() => rm(root, { recursive: true, force: true }));
@@ -520,17 +521,94 @@ async function waitForCompletion(id) {
 	await sleep(150);
 }
 
-test("/reload flushes an existing batch even if the plugin never returns", async t => {
+// Hold a batch long enough to inspect it, even on slow Git Bash startups.
+function extendBatchWindow(t) {
 	const previous = process.env.PI_AUTOBG_WAKE_BATCH_MS;
 	process.env.PI_AUTOBG_WAKE_BATCH_MS = "30000";
-	t.after(() => { process.env.PI_AUTOBG_WAKE_BATCH_MS = previous; });
-	const before = openSession("reload-pending", { load: await reloaded("pending") });
-	const id = await before.run("sleep 0.5; echo ready; exit 8");
+	const restore = () => { process.env.PI_AUTOBG_WAKE_BATCH_MS = previous; };
+	t.after(restore);
+	return restore;
+}
+
+test("/reload lets the new runner handle the first tool call from a pending notice", { timeout: 15000 }, async t => {
+	// Keep pi's sendUserMessage and tool dispatch intact. Only the model runs offline.
+	const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } =
+		await import("@earendil-works/pi-coding-agent");
+	const { fauxProvider, fauxAssistantMessage, fauxToolCall } = await import("@earendil-works/pi-ai/providers/faux");
+	const modelRuntime = await ModelRuntime.create({
+		authPath: join(root, "auth.json"), modelsPath: null, modelsStorePath: join(root, "models"),
+		allowModelNetwork: false, refreshOnCreate: false,
+	});
+	const faux = fauxProvider();
+	faux.setResponses([
+		fauxAssistantMessage(fauxToolCall("bash", { command: "echo reloaded" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("done"),
+	]);
+	modelRuntime.registerNativeProvider(faux.provider);
+	const options = { cwd: root, agentDir: root, settingsManager: SettingsManager.inMemory() };
+	const resourceLoader = new DefaultResourceLoader({
+		...options, additionalExtensionPaths: [fileURLToPath(new URL("../autobg.ts", import.meta.url))],
+		noExtensions: true, noThemes: true, noSkills: true, noPromptTemplates: true, noContextFiles: true,
+	});
+	const restoreWindow = extendBatchWindow(t);
+	await resourceLoader.reload();
+	assert.deepEqual(resourceLoader.getExtensions().errors, []);
+	const { session } = await createAgentSession({
+		...options, resourceLoader, modelRuntime, model: faux.getModel(),
+		sessionManager: SessionManager.inMemory(root), tools: ["bash"],
+	});
+	t.after(() => session.dispose());
+	const errors = [];
+	await session.bindExtensions({ onError: event => errors.push(event.error) });
+	const bash = session.extensionRunner.getToolDefinition("bash");
+	const result = await bash.execute("probe", { command: "sleep 0.5; echo ready; exit 8", timeout: 0.1 });
+	const id = /task id: (\S+)/.exec(result.content[0].text)?.[1];
+	assert.ok(id);
 	await waitForCompletion(id);
-	assert.deepEqual(before.messages, []);
+	assert.equal(faux.state.callCount, 0);
+	restoreWindow();
+	await session.reload();
+	for (let i = 0; i < 100 && !faux.state.callCount; i++) await sleep(40);
+	await session.waitForIdle();
+	const tool = session.messages.find(m => m.role === "toolResult");
+	assert.equal(tool?.isError, false, tool?.content[0]?.text);
+	assert.equal(tool.content[0].text.trim(), "reloaded");
+	const prompts = session.messages.filter(m => m.role === "user");
+	assert.equal(prompts.length, 1);
+	assert.ok(prompts[0].content[0].text.includes(`[${id}] Background command finished: exit 8`));
+	assert.deepEqual(errors, []);
+});
+
+test("/reload applies the new batch window to new background commands", async t => {
+	const before = openSession("reload-window");
 	before.close("reload");
-	assert.equal(finished(before, id).length, 1);
-	assert.match(before.messages[0], /exit 8/);
+	extendBatchWindow(t);
+	const after = openSession("reload-window", { load: await reloaded("window"), reloadedFrom: before });
+	const id = await after.run("sleep 0.5; printf '%02100d' 1; echo ready");
+	await waitForCompletion(id);
+	assert.equal(after.messages.length, 0);
+	after.close();
+	assert.equal(after.messages.length, 1);
+	assert.match(after.messages[0], /2 notices/);
+	assert.equal(finished(after, id).length, 1);
+});
+
+test("/reload keeps pending notices ahead of completions during the handoff", async t => {
+	extendBatchWindow(t);
+	const before = openSession("reload-order", { load: await reloaded("order") });
+	const first = await before.run("sleep 0.5; echo first");
+	await waitForCompletion(first);
+	const second = await before.run("sleep 0.5; echo second");
+	before.close("reload");
+	await waitForCompletion(second);
+	assert.deepEqual(before.messages, []);
+	const after = openSession("reload-order", { reloadedFrom: before });
+	after.close();
+	assert.equal(after.messages.length, 1);
+	const [text] = after.messages;
+	assert.match(text, /2 notices/);
+	assert.deepEqual([...text.matchAll(/\[([^\]]+)\] Background command finished/g)].map(m => m[1]), [first, second]);
+	assert.equal(text.match(/\(sent /g)?.length, 2);
 });
 
 test("/reload holds truncation warnings for the new UI and agent", async () => {

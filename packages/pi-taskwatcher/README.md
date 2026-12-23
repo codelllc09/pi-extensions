@@ -94,9 +94,10 @@ once after 1 second. The completion notification does not wait for the retry.
 - After 30 minutes without stdout or stderr, the agent gets a reminder.
   On shell exit the original session receives the exit code, duration and
   recent output if still open.
-- Background commands keep running during `/reload`. If autobg returns within
-  60 seconds, it resumes tracking them and delivers notices held during reload.
-  Otherwise, it drops those notices and stops tracking the old commands.
+- Background commands keep running during `/reload`. Autobg holds unsent
+  notices, including those queued before reload. If it returns within
+  60 seconds, it resumes tracking and uses the new batch window. Otherwise
+  it drops the notices and stops tracking the old commands.
 - Run `PI_AUTOBG_BASH=off pi` to let pi or another extension handle bash.
   Autobg still watches for stalled commands but won't move them to the background.
 - For watched tools, autobg warns after 3 minutes without progress and asks pi

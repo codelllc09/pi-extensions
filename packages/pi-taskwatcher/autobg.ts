@@ -62,16 +62,17 @@ export default function autobg(pi: ExtensionAPI) {
 
 	pi.on("turn_end", (_event, ctx) => {
 		// Flush held follow-ups when pi already has messages pending.
-		if (ctx?.hasPendingMessages?.()) flushWakes(state);
+		if (state.pending.length && ctx?.hasPendingMessages?.()) flushWakes(state);
 	});
 
 	pi.on("session_shutdown", (event, ctx) => {
-		// Send the existing batch while pi still accepts calls from this instance.
-		flushWakes(state);
 		const session = state.bashSession;
-		if (session.current === state) {
-			if (event?.reason === "reload") awaitReload(session, ctx.sessionManager);
-			else session.close();
+		if (event?.reason === "reload") {
+			// A new turn here could call tools through a runner that pi is invalidating.
+			if (session.current === state) awaitReload(state, ctx.sessionManager);
+		} else {
+			flushWakes(state);
+			if (session.current === state) session.close();
 		}
 		stopWatching(state);
 		state.promptBalance = 0;
@@ -97,14 +98,34 @@ export class AutoBgState {
 
 	wakeFailAnnounced = new Set<string>();
 	wakeTimer: NodeJS.Timeout | undefined;
-	pendingText = "";
-	pendingCount = 0;
+	pending: string[] = [];
+	pendingChars = 0;
 
 	cleanupTimer: NodeJS.Timeout | undefined;
 	failedSweeps = 0;
 
 	constructor(pi: ExtensionAPI) {
 		this.pi = pi;
+	}
+
+	// Commands can outlive a reload. Use the receiving instance's batch window.
+	queueFollowUp(text: string) {
+		const count = this.pending.length;
+		const length = batchHeader(count + 1).length + this.pendingChars + 2 * count + text.length;
+		if (count && length > WAKE_BATCH_MAX_CHARS) flushWakes(this);
+		this.pending.push(text);
+		this.pendingChars += text.length;
+		// Keep the timer referenced so pi can try to send the batch before exiting.
+		if (!this.wakeTimer) this.wakeTimer = setTimeout(flushWakes, WAKE_BATCH_MS, this);
+	}
+
+	takeWakes() {
+		clearTimeout(this.wakeTimer);
+		this.wakeTimer = undefined;
+		this.pendingChars = 0;
+		const notices = this.pending;
+		this.pending = [];
+		return notices;
 	}
 }
 
@@ -136,7 +157,7 @@ class BashSession {
 
 	followUp(message: string) {
 		const text = stamped(message);
-		if (this.current) queueFollowUp(this.current, text);
+		if (this.current) this.current.queueFollowUp(text);
 		else if (this.reloadTimer) this.held.push({ text, kind: "followUp" });
 	}
 
@@ -156,7 +177,9 @@ const RELOADING = Symbol.for("pi-taskwatcher.autobg.reloading");
 const shared = globalThis as unknown as { [RELOADING]?: WeakMap<object, BashSession> };
 const reloading = (shared[RELOADING] ??= new WeakMap());
 
-function awaitReload(session: BashSession, manager: object) {
+function awaitReload(state: AutoBgState, manager: object) {
+	const session = state.bashSession;
+	for (const text of state.takeWakes()) session.held.push({ text, kind: "followUp" });
 	session.current = undefined;
 	reloading.set(manager, session);
 	// A reload may remove the plugin entirely.
@@ -178,7 +201,7 @@ function takeOver(state: AutoBgState, manager: object, id?: string) {
 	state.bashSession = session;
 	// Replay individual notices through the normal size guard, preserving their original timestamps.
 	for (const { text, kind } of session.held) {
-		if (kind === "followUp") queueFollowUp(state, text);
+		if (kind === "followUp") state.queueFollowUp(text);
 		else safeNotify(state, text, kind);
 	}
 	session.held.length = 0;
@@ -867,24 +890,11 @@ function safeNotify(state: AutoBgState, msg: string, kind: NoticeKind = "info") 
 // Send steering messages now. Collect follow-ups until the batch is flushed.
 export function wake(state: AutoBgState, key: string, msg: string, mode: "followUp" | "steer" = "followUp") {
 	if (mode === "steer") sendWake(state, key, stamped(msg), mode);
-	else queueFollowUp(state, stamped(msg));
+	else state.queueFollowUp(stamped(msg));
 }
 
 function stamped(msg: string) {
 	return `${msg}\n(sent ${stampNow()})`;
-}
-
-function queueFollowUp(state: AutoBgState, text: string) {
-	// Count the header and the blank line between messages too.
-	const header = batchHeader(state.pendingCount + 1);
-	const length = header.length + state.pendingText.length + 2 + text.length;
-	if (state.pendingCount > 0 && length > WAKE_BATCH_MAX_CHARS) flushWakes(state);
-	if (state.pendingCount > 0) state.pendingText += "\n\n";
-	state.pendingText += text;
-	state.pendingCount++;
-
-	// Keep the timer referenced so pi can try to send the batch before exiting.
-	if (!state.wakeTimer) state.wakeTimer = setTimeout(flushWakes, WAKE_BATCH_MS, state);
 }
 
 function batchHeader(count: number) {
@@ -893,13 +903,9 @@ function batchHeader(count: number) {
 }
 
 export function flushWakes(state: AutoBgState) {
-	clearTimeout(state.wakeTimer);
-	state.wakeTimer = undefined;
-	if (!state.pendingCount) return;
-
-	const body = batchHeader(state.pendingCount) + state.pendingText;
-	state.pendingText = "";
-	state.pendingCount = 0;
+	const notices = state.takeWakes();
+	if (!notices.length) return;
+	const body = batchHeader(notices.length) + notices.join("\n\n");
 	sendWake(state, "batch", body, "followUp");
 }
 
