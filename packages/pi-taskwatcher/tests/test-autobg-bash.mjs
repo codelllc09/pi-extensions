@@ -272,12 +272,12 @@ test("cleanup respects an active writer after status removal and session shutdow
 	const log = join(root, "logs", id + ".log");
 	first.close();
 	await rm(join(root, id + ".json"));
-	await waitForLog(log, /log truncated/);
+	await waitForFile(log, /log truncated/);
 	await utimes(log, 1, 1);
 	const other = new AutoBgState({});
 	await scanBgArtifacts(Date.now(), other);
 	assert.ok((await stat(log)).size > 0);
-	await waitForLog(log, /LAST\n$/);
+	await waitForFile(log, /LAST\n$/);
 	assert.deepEqual(first.messages, []);
 	assert.deepEqual(first.notices, []);
 	await utimes(log, 1, 1);
@@ -299,12 +299,12 @@ test("a descendant can finish the capped log after the shell exits", { timeout: 
 	await scanBgArtifacts();
 	assert.ok((await stat(log)).size <= 1024);
 	await writeFile(join(root, "release"), "");
-	await waitForLog(log, /CHILD\n$/);
+	await waitForFile(log, /CHILD\n$/);
 	assert.ok((await stat(log)).size <= 1024);
 	assert.equal(messages.join("").match(/Background command finished/g)?.length, 1);
 });
 
-async function waitForLog(file, pattern) {
+async function waitForFile(file, pattern) {
 	for (let i = 0; i < 100; i++) {
 		try {
 			if (pattern.test(await readFile(file, "utf8"))) return;
@@ -313,7 +313,7 @@ async function waitForLog(file, pattern) {
 		}
 		await sleep(40);
 	}
-	assert.fail(`log never matched ${pattern}`);
+	assert.fail(`${file} never matched ${pattern}`);
 }
 
 test("switching sessions hides old tasks and their output but preserves their results", { timeout: 6000 }, async () => {
@@ -514,6 +514,68 @@ test("cleanup warns once for repeated failures and preserves unrelated files", a
 const reloaded = async (copy) => (await import(`../autobg.ts?copy=${copy}`)).default;
 const finished = (session, id) => session.messages.filter((text) => text.includes(`[${id}] Background command finished`));
 
+async function waitForCompletion(id) {
+	await waitForFile(join(root, id + ".json"), /"done":1/);
+	// The final write becomes visible before the writer releases its lock and queues the notice.
+	await sleep(150);
+}
+
+test("/reload flushes an existing batch even if the plugin never returns", async t => {
+	const previous = process.env.PI_AUTOBG_WAKE_BATCH_MS;
+	process.env.PI_AUTOBG_WAKE_BATCH_MS = "30000";
+	t.after(() => { process.env.PI_AUTOBG_WAKE_BATCH_MS = previous; });
+	const before = openSession("reload-pending", { load: await reloaded("pending") });
+	const id = await before.run("sleep 0.5; echo ready; exit 8");
+	await waitForCompletion(id);
+	assert.deepEqual(before.messages, []);
+	before.close("reload");
+	assert.equal(finished(before, id).length, 1);
+	assert.match(before.messages[0], /exit 8/);
+});
+
+test("/reload holds truncation warnings for the new UI and agent", async () => {
+	const before = openSession("reload-ui");
+	const id = await before.run("sleep 0.6; printf '%02100d' 1; echo LAST");
+	before.close("reload");
+	await waitForCompletion(id);
+	const after = openSession("reload-ui", { load: await reloaded("ui"), reloadedFrom: before });
+	after.close();
+	assert.deepEqual([...before.notices, ...before.messages], []);
+	assert.equal(after.notices.filter(text => text.includes("log truncated")).length, 1);
+	assert.equal(after.messages.join("").match(/Capturing recent output/g)?.length, 1);
+	assert.equal(finished(after, id).length, 1);
+	assert.match(after.messages.join(""), /output tail:.*LAST/s);
+});
+
+test("/reload splits held notices without losing or duplicating completions", async () => {
+	const before = openSession("reload-size");
+	const ids = await Promise.all(Array.from({ length: 6 }, (_, i) =>
+		before.run(`sleep 1; printf '%02100d' ${i}`)));
+	before.close("reload");
+	await Promise.all(ids.map(waitForCompletion));
+	const after = openSession("reload-size", { load: await reloaded("size"), reloadedFrom: before });
+	after.close();
+	assert.deepEqual(before.messages, []);
+	assert.ok(after.messages.every(text => text.length <= 12_000), after.messages.map(text => text.length).join());
+	const completions = after.messages.join("").match(/Background command finished/g);
+	assert.equal(completions?.length, ids.length);
+	for (const id of ids) assert.equal(finished(after, id).length, 1);
+});
+
+test("a late /reload cannot deliver expired notices", async t => {
+	const before = openSession("reload-timeout");
+	const id = await before.run("sleep 0.5; echo expired");
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	before.close("reload");
+	t.mock.timers.tick(60_001);
+	t.mock.timers.reset();
+	const after = openSession("reload-timeout", { load: await reloaded("late"), reloadedFrom: before });
+	assert.equal(await after.list(), "No backgrounded commands running.");
+	await waitForCompletion(id);
+	after.close();
+	assert.deepEqual([...before.messages, ...after.messages], []);
+});
+
 test("a command still running after /reload reports to the reloaded session", async () => {
 	const before = openSession("reload-running");
 	const id = await before.run("sleep 1.5; echo survived");
@@ -522,6 +584,7 @@ test("a command still running after /reload reports to the reloaded session", as
 	assert.match(await between.list(), new RegExp(id));
 	between.close("reload");
 	const after = openSession("reload-running", { load: await reloaded("running-2"), reloadedFrom: between });
+	before.close(); // A stale shutdown must not close the new owner's session.
 	await sleep(2800);
 
 	assert.equal(finished(after, id).length, 1);
