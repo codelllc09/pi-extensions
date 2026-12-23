@@ -67,11 +67,11 @@ export default function autobg(pi: ExtensionAPI) {
 
 	pi.on("session_shutdown", (event, ctx) => {
 		const session = state.bashSession;
+		// Sending a batch here could start a turn on a runner that pi is invalidating.
 		if (event?.reason === "reload") {
-			// A new turn here could call tools through a runner that pi is invalidating.
 			if (session.current === state) awaitReload(state, ctx.sessionManager);
 		} else {
-			flushWakes(state);
+			state.takeWakes();
 			if (session.current === state) session.close();
 		}
 		stopWatching(state);
@@ -115,7 +115,7 @@ export class AutoBgState {
 		if (count && length > WAKE_BATCH_MAX_CHARS) flushWakes(this);
 		this.pending.push(text);
 		this.pendingChars += text.length;
-		// Keep the timer referenced so pi can try to send the batch before exiting.
+		// Keep the timer referenced until delivery or session shutdown.
 		if (!this.wakeTimer) this.wakeTimer = setTimeout(flushWakes, WAKE_BATCH_MS, this);
 	}
 
@@ -228,8 +228,8 @@ function registerBash(state: AutoBgState) {
 				"are automatically detached to the background: " +
 				"the result you receive says so and the command keeps running " +
 				"(NOT killed, NOT failed). Do not re-run it. " +
-				"You will be notified with its exit code and output tail when it finishes; " +
-				"meanwhile proceed with other work or read the log file given in the result. " +
+				"If this session stays open, you will receive the exit code and output tail. " +
+				"Meanwhile proceed with other work or read the log file given in the result. " +
 				"Large logs stop updating at the limit. The completion notice includes recent output.",
 		],
 	});
@@ -463,7 +463,7 @@ function detachNotice(task: BackgroundTask, foregroundMs: number): string {
 			`detached to background (pid ${task.child.pid}, NOT killed):`,
 		`- task id: ${task.id} (footer chip; /autobg, /task-status)`,
 		`- log: ${task.logPath} (capped at ${MAX_LOG_BYTES / 1024} KiB)`,
-		"- you will be notified on exit (exit code + output tail); pick up from there",
+		"- if this session stays open, expect the exit code and output tail when the command finishes",
 		"- sanity-check now if you expected this to finish much sooner: " +
 			"tail the log once — it may be stuck (waiting on input/network) " +
 			"rather than slow; slow-but-alive is fine to leave running",

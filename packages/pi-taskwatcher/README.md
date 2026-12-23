@@ -93,7 +93,8 @@ once after 1 second. The completion notification does not wait for the retry.
   writes the latest output (up to 32 KiB) after the marker, within the limit.
 - After 30 minutes without stdout or stderr, the agent gets a reminder.
   On shell exit the original session receives the exit code, duration and
-  recent output if still open.
+  recent output if still open. Quitting pi, switching sessions or forking
+  cancels unsent notices for the original session.
 - Background commands keep running during `/reload`. Autobg holds unsent
   notices, including those queued before reload. If it returns within
   60 seconds, it resumes tracking and uses the new batch window. Otherwise

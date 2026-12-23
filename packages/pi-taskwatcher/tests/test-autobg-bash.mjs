@@ -54,6 +54,7 @@ function openSession(id, { load = autobg, reloadedFrom } = {}) {
 			return notices.at(-1);
 		},
 		sessionManager: ctx.sessionManager,
+		endTurnWithPendingMessages: () => handlers.turn_end({ type: "turn_end" }, { hasPendingMessages: () => true }),
 		close: (reason = "quit") => handlers.session_shutdown({ type: "session_shutdown", reason }, ctx),
 	};
 }
@@ -579,6 +580,19 @@ test("/reload lets the new runner handle the first tool call from a pending noti
 	assert.deepEqual(errors, []);
 });
 
+for (const reason of ["quit", "new", "resume", "fork"]) {
+	test(`${reason} cancels pending notices inherited from /reload`, async () => {
+		const before = openSession(reason);
+		const id = await before.run("sleep 0.5; echo ready");
+		before.close("reload");
+		await waitForCompletion(id);
+		const after = openSession(reason, { reloadedFrom: before });
+		after.close(reason);
+		await sleep(200); // Past the receiving session's 100 ms batch window.
+		assert.deepEqual([...before.messages, ...after.messages], []);
+	});
+}
+
 test("/reload applies the new batch window to new background commands", async t => {
 	const before = openSession("reload-window");
 	before.close("reload");
@@ -587,6 +601,7 @@ test("/reload applies the new batch window to new background commands", async t 
 	const id = await after.run("sleep 0.5; printf '%02100d' 1; echo ready");
 	await waitForCompletion(id);
 	assert.equal(after.messages.length, 0);
+	after.endTurnWithPendingMessages();
 	after.close();
 	assert.equal(after.messages.length, 1);
 	assert.match(after.messages[0], /2 notices/);
@@ -603,6 +618,7 @@ test("/reload keeps pending notices ahead of completions during the handoff", as
 	await waitForCompletion(second);
 	assert.deepEqual(before.messages, []);
 	const after = openSession("reload-order", { reloadedFrom: before });
+	after.endTurnWithPendingMessages();
 	after.close();
 	assert.equal(after.messages.length, 1);
 	const [text] = after.messages;
@@ -617,6 +633,7 @@ test("/reload holds truncation warnings for the new UI and agent", async () => {
 	before.close("reload");
 	await waitForCompletion(id);
 	const after = openSession("reload-ui", { load: await reloaded("ui"), reloadedFrom: before });
+	after.endTurnWithPendingMessages();
 	after.close();
 	assert.deepEqual([...before.notices, ...before.messages], []);
 	assert.equal(after.notices.filter(text => text.includes("log truncated")).length, 1);
@@ -632,6 +649,7 @@ test("/reload splits held notices without losing or duplicating completions", as
 	before.close("reload");
 	await Promise.all(ids.map(waitForCompletion));
 	const after = openSession("reload-size", { load: await reloaded("size"), reloadedFrom: before });
+	after.endTurnWithPendingMessages();
 	after.close();
 	assert.deepEqual(before.messages, []);
 	assert.ok(after.messages.every(text => text.length <= 12_000), after.messages.map(text => text.length).join());
