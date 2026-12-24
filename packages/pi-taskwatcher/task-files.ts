@@ -100,8 +100,8 @@ async function removeAbandonedLock(lock: string) {
 }
 
 // Only the lock holder writes this task. Readers see either the old file or the new one.
-export async function writeStatusAtomic(task: Task, signal?: AbortSignal) {
-	signal?.throwIfAborted();
+export async function writeStatusAtomic(task: Task, checkOpen?: () => void) {
+	checkOpen?.();
 	const filePath = statusPath(task.id);
 	const temporary = `${filePath}.${process.pid}.tmp`;
 	try {
@@ -111,7 +111,7 @@ export async function writeStatusAtomic(task: Task, signal?: AbortSignal) {
 		for (let attempt = 0; ; attempt++) {
 			try {
 				// Shutdown may have happened while staging or waiting for a reader.
-				signal?.throwIfAborted();
+				checkOpen?.();
 				await fs.rename(temporary, filePath);
 				return;
 			} catch (error) {
@@ -122,7 +122,7 @@ export async function writeStatusAtomic(task: Task, signal?: AbortSignal) {
 			}
 		}
 	} catch (error) {
-		if (signal?.aborted || process.platform === "win32") {
+		if (checkOpen || process.platform === "win32") {
 			await fs.rm(temporary, { force: true }).catch(() => {});
 		}
 		throw new Error(`cannot write status file ${filePath}: ${String(error).slice(0, 160)}`);

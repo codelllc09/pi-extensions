@@ -17,8 +17,11 @@ export default function taskwatcher(pi: ExtensionAPI) {
 	let watcher = new TaskWatcher(pi);
 	pi.on("session_start", (_event, ctx) => {
 		const id = sessionIdOf(ctx);
-		if (watcher.context && (watcher.context !== ctx || watcher.sessionId !== id)) watcher.stop();
-		if (watcher.closed) watcher = new TaskWatcher(pi);
+		// Pi creates a new context on every bind, even for the same session.
+		if (!watcher.canBind(ctx, id)) {
+			watcher.stop();
+			watcher = new TaskWatcher(pi);
+		}
 		watcher.start(ctx, id);
 	});
 	pi.on("session_shutdown", () => watcher.stop());
@@ -57,15 +60,33 @@ class TaskWatcher {
 	}
 
 	// Commands can run before the first session_start.
-	readonly lifetime = new AbortController();
+	private stopped = false;
 
 	get closed() {
-		return this.lifetime.signal.aborted;
+		if (this.stopped) return true;
+		// Direct SDK disposal invalidates the context without sending session_shutdown.
+		try {
+			void this.context?.sessionManager;
+			return false;
+		} catch {
+			return true;
+		}
+	}
+
+	private checkOpen = () => {
+		if (this.closed) throw new Error("task session closed");
+	};
+
+	canBind(ctx: ExtensionContext, id?: string) {
+		if (this.closed) return false;
+		if (!this.context) return true;
+		return this.context.sessionManager === ctx.sessionManager && this.sessionId === id;
 	}
 
 	start(ctx: ExtensionContext, id?: string) {
 		this.context = ctx;
 		this.sessionId = id;
+		this.lastFooter = undefined;
 		this.scheduleRefresh(0);
 		if (envIssues.length) {
 			notify(ctx, `[task-status] ignored invalid env: ${envIssues.join("; ")}`, "error");
@@ -73,7 +94,7 @@ class TaskWatcher {
 	}
 
 	stop() {
-		this.lifetime.abort(new Error("task session closed"));
+		this.stopped = true;
 		clearTimeout(this.timer);
 		this.timer = undefined;
 		this.context = undefined;
@@ -84,7 +105,7 @@ class TaskWatcher {
 		const timer = setTimeout(async () => {
 			await this.refresh(this.context);
 			// A restart or shutdown may have replaced this timer during the read.
-			if (this.timer !== timer) return;
+			if (this.timer !== timer || this.closed) return;
 			const backOff = this.consecutiveFailures >= FAIL_NOTIFY_EVERY;
 			this.scheduleRefresh(backOff ? BACKOFF_MS : REFRESH_MS);
 		}, delay);
@@ -100,9 +121,8 @@ class TaskWatcher {
 	// share one subsequent scan and wait for its footer update.
 	async refresh(ctx: ExtensionContext | undefined) {
 		if (!ctx) return;
-		const session = this.context;
 		if (this.refreshing) await this.refreshing;
-		if (session !== this.context) return;
+		if (this.closed) return;
 		this.refreshing ??= this.refreshOnce(ctx).finally(() => { this.refreshing = undefined; });
 		return this.refreshing;
 	}
@@ -113,6 +133,7 @@ class TaskWatcher {
 			const { tasks, truncated, dirError } = await readStatusDir(this.badFiles);
 
 			if (this.closed) return;
+			ctx = this.context ?? ctx; // The UI can be rebound while reading.
 			this.reportDirectoryError(ctx, dirError);
 			this.reportOwnerlessTasks(ctx, tasks);
 			this.reportFileProblems(ctx, truncated);
@@ -148,7 +169,7 @@ class TaskWatcher {
 
 	// 4. Show the most recently updated tasks in the footer
 
-	lastFooter = "";
+	lastFooter?: string;
 
 	renderFooter(ctx: ExtensionContext, visibleTasks: Task[]) {
 		const theme = ctx.ui.theme;
@@ -231,7 +252,7 @@ class TaskWatcher {
 				if (!task || task.owner || task.updated !== snapshot.updated) return;
 				if (isDone(task) || task.kind === "bg" || !this.sessionId) return;
 				task.owner = this.sessionId;
-				await writeStatusAtomic(task, this.lifetime.signal);
+				await writeStatusAtomic(task, this.checkOpen);
 				return task;
 			});
 			this.reportedClaimFailures.delete(id);
@@ -417,7 +438,7 @@ class TaskWatcher {
 		}
 
 		try {
-			this.lifetime.signal.throwIfAborted();
+			this.checkOpen();
 			let text: string;
 			const action = params.action;
 			switch (action) {
@@ -452,7 +473,7 @@ class TaskWatcher {
 	// A session can close while we are waiting for the task lock.
 	removeStatus(id: string, force: boolean) {
 		return withTaskLock(id, () => {
-			this.lifetime.signal.throwIfAborted();
+			this.checkOpen();
 			return fs.rm(statusPath(id), { force });
 		});
 	}
@@ -460,7 +481,7 @@ class TaskWatcher {
 	// Both the command and the tool use these ownership rules.
 	async changeOwner(action: "claim" | "release", id: string, source: "command" | "tool") {
 		const task = await readTask(id);
-		this.lifetime.signal.throwIfAborted();
+		this.checkOpen();
 		if (action === "claim" && !this.sessionId) {
 			throw new Error("claim needs a session id (isolation unavailable in this session)");
 		}
@@ -471,7 +492,7 @@ class TaskWatcher {
 		}
 		if (action === "release") {
 			delete task.owner;
-			await writeStatusAtomic(task, this.lifetime.signal);
+			await writeStatusAtomic(task, this.checkOpen);
 			return `released "${id}" — ownerless again (hidden here unless PI_TASK_SHOW_OWNERLESS=1)`;
 		}
 
@@ -482,7 +503,7 @@ class TaskWatcher {
 			throw new Error(`"${id}" belongs to another conversation — ${hint}`);
 		}
 		task.owner = this.sessionId;
-		await writeStatusAtomic(task, this.lifetime.signal);
+		await writeStatusAtomic(task, this.checkOpen);
 		return source === "command"
 			? `claimed "${id}" — its chip now belongs to this conversation`
 			: `claimed "${id}" — its chip and watchdog now belong to this conversation`;
@@ -490,7 +511,7 @@ class TaskWatcher {
 
 	async updateProgress(id: string, params: ProgressInput) {
 		const previous = await readTask(id);
-		this.lifetime.signal.throwIfAborted();
+		this.checkOpen();
 		const total = params.total;
 		const label = params.label ?? previous?.label ?? id;
 		let task: Task;
@@ -502,7 +523,7 @@ class TaskWatcher {
 			task = { id, label, done, total, updated: nowSec() };
 			if (params.note) task.note = params.note;
 			if (this.isolationEnabled()) task.owner = this.sessionId;
-			await writeStatusAtomic(task, this.lifetime.signal);
+			await writeStatusAtomic(task, this.checkOpen);
 			return setInstructions(task, this.cliPath);
 		}
 
@@ -540,7 +561,7 @@ class TaskWatcher {
 		}
 		if (params.note) task.note = params.note;
 		task.updated = nowSec();
-		await writeStatusAtomic(task, this.lifetime.signal);
+		await writeStatusAtomic(task, this.checkOpen);
 
 		// Updating a task from an older writer does not claim it.
 		if (previous && !this.canWatch(previous) && !previous.owner) {
