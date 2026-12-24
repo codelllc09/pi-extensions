@@ -74,6 +74,23 @@ run these
 [[ $(grep -c '^npm install --prefix ' "$calls") == 1 ]]
 [[ $(grep -v '^npm ' "$calls") == 'pi install ./packages/b' ]]
 
+# An unresolved agent path must never turn a pinned package into a fresh install.
+cat > "$scratch/bin/realpath" <<'STUB'
+#!/usr/bin/env bash
+exit 3
+STUB
+chmod +x "$scratch/bin/realpath"
+expect_failure these
+[[ $output == *'1 failed' && $(cat "$calls") == 'pi install ./packages/b' ]]
+(
+	source "$checkout/install-common.sh"
+	LOCKED=1 FAILED=0 DRY=1
+	install_locked
+	[[ $FAILED == 1 ]]
+) 2> "$scratch/agent-path.log"
+grep -Fq 'cannot resolve the Pi agent directory' "$scratch/agent-path.log"
+rm "$scratch/bin/realpath"
+
 INSTALL_TEST_NPM_RC=42 expect_failure these
 [[ $output == *'1 from lockfile, 1 failed' ]]
 INSTALL_TEST_PI_RC=32 INSTALL_TEST_NPM_RC=42 expect_failure these
