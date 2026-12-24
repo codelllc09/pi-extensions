@@ -1083,14 +1083,27 @@ test("/reload holds truncation warnings for the new UI and agent", async () => {
 
 test("/reload splits held notices without losing or duplicating completions", async () => {
 	const before = openSession("reload-size");
-	const ids = await Promise.all(Array.from({ length: 6 }, (_, i) =>
-		before.run(`sleep 1; printf '%02100d' ${i}`)));
-	before.close("reload");
+	// Git Bash can take longer to launch all six shells than the first one
+	// takes to finish. Release their output only once the handoff has begun.
+	const run = i => before.run(
+		"for n in {1..100}; do " +
+		`if test -f "$PI_TASK_STATUS_DIR/release-batch"; then printf '%02100d' ${i}; exit 0; fi; ` +
+		"sleep 0.1; done; exit 1",
+	);
+	let ids;
+	try {
+		ids = await Promise.all(Array.from({ length: 6 }, (_, i) => run(i)));
+	} finally {
+		before.close("reload");
+		await writeFile(join(root, "release-batch"), "");
+	}
 	await Promise.all(ids.map(waitForCompletion));
 	const after = openSession("reload-size", { load: await reloaded("size"), reloadedFrom: before });
 	after.endTurnWithPendingMessages();
 	after.close();
 	assert.deepEqual(before.messages, []);
+	assert.ok(after.messages.length > 1);
+	assert.equal(after.messages.join("").match(/Capturing recent output/g)?.length, ids.length);
 	assert.ok(after.messages.every(text => text.length <= 12_000), after.messages.map(text => text.length).join());
 	const completions = after.messages.join("").match(/Background command finished/g);
 	assert.equal(completions?.length, ids.length);
