@@ -13,9 +13,99 @@ const dir = await fs.mkdtemp(join(tmpdir(), "task-refresh-"));
 after(() => fs.rm(dir, { recursive: true, force: true }));
 process.env.PI_TASK_STATUS_DIR = dir;
 const { statusPath, withTaskLock, writeStatusAtomic } = await import("../task-files.ts");
+const { default: register } = await import("../taskwatcher.ts");
+
+// Pi emits a new context for each bindExtensions call on the same runner.
+function binding(t) {
+	const handlers = {};
+	const lines = [], reminders = [];
+	let id = "one", valid = true, tool, list;
+	const manager = { getSessionId: () => id };
+	const ctx = () => ({
+		get sessionManager() {
+			if (!valid) throw new Error("extension context is stale");
+			return manager;
+		},
+		ui: {
+			theme: { fg: (_, text) => text },
+			setStatus: (_, value) => lines.push(value),
+			notify() {},
+		},
+	});
+	register({
+		on: (name, fn) => { handlers[name] = fn; },
+		registerTool: def => { tool = def; },
+		registerCommand: (_, command) => { list = command.handler; },
+		sendUserMessage: text => reminders.push(text),
+	});
+	t.after(async () => {
+		handlers.session_shutdown();
+		for (const name of ["old", "later"]) await fs.rm(statusPath(name), { force: true });
+	});
+	return {
+		lines, reminders,
+		bind(next = id) { id = next; handlers.session_start({}, ctx()); },
+		invalidate() { valid = false; },
+		scan: () => list("", ctx()),
+		call: (action, id) => tool.execute(action, { action, id, total: 4 }),
+	};
+}
+
+test("rebinding the same session preserves pending work and reminder history", async t => {
+	const session = binding(t);
+	const updated = Math.floor(Date.now() / 1000) - 180;
+	await fs.writeFile(statusPath("old"), JSON.stringify({ id: "old", done: 1, total: 3, owner: "one", updated }));
+	session.bind();
+	await session.scan();
+	assert.equal(session.reminders.length, 1);
+	const pending = session.call("bump", "later");
+	session.bind();
+	const result = await pending;
+	await session.scan();
+	assert.ok(!result.isError, result.content[0].text);
+	assert.equal(session.reminders.length, 1);
+	assert.match(session.lines.at(-1), /later 1\/4/);
+});
+
+test("the first scan after a rebind paints a fresh UI, even for an empty session", async t => {
+	const session = binding(t);
+	session.bind();
+	await session.call("set", "old");
+	assert.match(session.lines.at(-1), /old 0\/4/);
+	session.lines.length = 0;
+	session.bind();
+	await session.scan();
+	assert.match(session.lines.at(-1), /old 0\/4/);
+	session.bind("two");
+	await session.scan();
+	assert.equal(session.lines.at(-1), undefined);
+});
+
+test("disposing an SDK runner while waiting for a lock cannot delete a task", async t => {
+	const session = binding(t);
+	session.bind();
+	await session.call("set", "old");
+	const pending = session.call("remove", "old");
+	session.invalidate();
+	assert.equal((await pending).isError, true);
+	assert.equal(JSON.parse(await fs.readFile(statusPath("old"), "utf8")).owner, "one");
+});
+
+test("a disposed SDK runner cannot claim an ownerless task during a scan", async t => {
+	const session = binding(t);
+	process.env.PI_TASK_SHOW_OWNERLESS = "1";
+	t.after(() => { delete process.env.PI_TASK_SHOW_OWNERLESS; });
+	const updated = Math.floor(Date.now() / 1000) - 180;
+	await fs.writeFile(statusPath("old"), JSON.stringify({ id: "old", done: 1, total: 3, updated }));
+	session.bind();
+	const pending = session.scan();
+	session.invalidate();
+	await pending;
+	assert.equal(JSON.parse(await fs.readFile(statusPath("old"), "utf8")).owner, undefined);
+	assert.equal(session.reminders.length, 0);
+});
 
 test("a status request during a poll waits for a fresh scan", async t => {
-	const { default: register } = await import("../taskwatcher.ts");
 	const handlers = {};
 	const lines = [];
 	const notices = [];
@@ -98,7 +188,6 @@ for (const persistent of [false, true]) {
 
 for (const action of ["auto-claim", "published claim", "set", "bump", "done", "remove", "claim", "release", "clear", "staged write"]) {
 	test(`a pending ${action} cannot affect a new session`, { timeout: 5000 }, async t => {
-		const { default: register } = await import("../taskwatcher.ts");
 		const handlers = {};
 		const reminders = [];
 		const notices = [];
@@ -190,7 +279,6 @@ for (const action of ["auto-claim", "published claim", "set", "bump", "done", "r
 }
 
 test("restarting with a changed session ID resets the watcher even if the context is reused", async t => {
-	const { default: register } = await import("../taskwatcher.ts");
 	const handlers = {};
 	let tool;
 	register({

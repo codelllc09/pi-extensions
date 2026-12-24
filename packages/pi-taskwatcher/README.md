@@ -38,6 +38,8 @@ After 30 minutes, tasks leave the footer. Hidden tasks can still trigger reminde
 Session isolation filters the footer and reminders. Use unique IDs across
 sessions because the agent's `set` can replace another session's task.
 If sessions claim the same ownerless task at once, only one succeeds.
+Rebinding the same session preserves pending updates and reminder history.
+Switching sessions refreshes the footer, even when the new session has no tasks.
 Closing a session cancels pending task changes and reminders. Changes already
 published stay in place.
 With isolation enabled, `PI_TASK_SHOW_OWNERLESS=1` lets the winning session send a reminder.
