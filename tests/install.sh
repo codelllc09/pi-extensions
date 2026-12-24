@@ -68,4 +68,55 @@ run recommended
 [[ $(grep -c '^npm install --prefix ' "$calls") == 1 ]]
 [[ $(cat "$calls") != *'pi install npm:@narumitw/pi-usage'* ]]
 grep -Fq '!skills/council-mode/**' "$settings"
+
+# Explicit filters (including an empty allowlist) belong to the user.
+cat > "$settings" <<'JSON'
+{"theme":"中文","packages":[
+  {"source":"npm:pi-subagents","skills":["custom/**"],"extensions":[]},
+  {"source":"npm:pi-subagents","skills":[]},
+  {"source":"npm:pi-subagents","prompts":["review"]},
+  {"source":"npm:unrelated","skills":["elsewhere"]}
+]}
+JSON
+run recommended
+source "$checkout/install-common.sh"
+run_installer_python - "$settings" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    data = json.load(file)
+assert data["theme"] == "中文"
+assert data["packages"] == [
+    {"source": "npm:pi-subagents", "skills": ["custom/**"], "extensions": []},
+    {"source": "npm:pi-subagents", "skills": []},
+    {"source": "npm:pi-subagents", "prompts": ["review"], "skills": ["!skills/council-mode/**"]},
+    {"source": "npm:unrelated", "skills": ["elsewhere"]},
+], "installer replaced existing filters"
+PY
+cp "$settings" "$scratch/first.json"
+run recommended
+cmp "$settings" "$scratch/first.json"
+[[ ! -e $settings.lock ]]
+
+# Respect a concurrent Pi writer. Retrying later must read the new settings.
+echo '{"packages":["npm:pi-subagents"]}' > "$settings"
+mkdir "$settings.lock"
+cp "$settings" "$scratch/before.json"
+if bash "$checkout/install-recommended-pkgs.sh" > "$scratch/locked.log" 2>&1; then
+	echo "installer ignored Pi settings lock" >&2
+	exit 1
+fi
+cmp "$settings" "$scratch/before.json"
+echo '{"packages":[{"source":"npm:pi-subagents","skills":["chosen"]}]}' > "$settings"
+rmdir "$settings.lock"
+cp "$settings" "$scratch/after.json"
+run recommended
+cmp "$settings" "$scratch/after.json"
+[[ ! -e $settings.lock ]]
+# A parse error must release our lock and leave the original bytes alone.
+echo '{invalid' > "$settings"
+if bash "$checkout/install-recommended-pkgs.sh" > "$scratch/invalid.log" 2>&1; then
+	echo "installer accepted invalid settings" >&2
+	exit 1
+fi
+[[ ! -e $settings.lock && $(cat "$settings") == '{invalid' ]]
 echo "Installer tests passed"

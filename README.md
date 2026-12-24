@@ -51,6 +51,8 @@ Both take `-n` to print the commands without running them. `install-these-pkgs.s
 
 npm sources already declared in `settings.json` (and present in `~/.pi/agent/npm/package.json`) are not passed to `pi install` again — that resolves `@latest` and rewrites the lockfile. They are installed once by a bare `npm install` inside `~/.pi/agent/npm`, so the versions pinned in its `package-lock.json` apply. New sources still go through `pi install`.
 
+The recommended installer excludes `council-mode` for `pi-subagents` only when no `skills` filter is set. Existing filters and other package options are preserved.
+
 ## License
 
 MIT
