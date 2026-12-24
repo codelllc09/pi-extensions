@@ -1090,22 +1090,25 @@ test("/reload splits held notices without losing or duplicating completions", as
 		`if test -f "$PI_TASK_STATUS_DIR/release-batch"; then printf '%02100d' ${i}; exit 0; fi; ` +
 		"sleep 0.1; done; exit 1",
 	);
-	let ids;
-	try {
-		ids = await Promise.all(Array.from({ length: 6 }, (_, i) => run(i)));
-	} finally {
-		before.close("reload");
-		await writeFile(join(root, "release-batch"), "");
-	}
-	await Promise.all(ids.map(waitForCompletion));
+	// Even if one launch fails, let every detached shell see the release
+	// file and finish before the test directory is removed.
+	const started = await Promise.allSettled(Array.from({ length: 6 }, (_, i) => run(i)));
+	before.close("reload");
+	await writeFile(join(root, "release-batch"), "");
+	const ids = started.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+	const completed = await Promise.allSettled(ids.map(waitForCompletion));
 	const after = openSession("reload-size", { load: await reloaded("size"), reloadedFrom: before });
 	after.endTurnWithPendingMessages();
 	after.close();
+	const failed = [...started, ...completed].find(result => result.status === "rejected");
+	if (failed) throw failed.reason;
 	assert.deepEqual(before.messages, []);
 	assert.ok(after.messages.length > 1);
-	assert.equal(after.messages.join("").match(/Capturing recent output/g)?.length, ids.length);
 	assert.ok(after.messages.every(text => text.length <= 12_000), after.messages.map(text => text.length).join());
-	const completions = after.messages.join("").match(/Background command finished/g);
+	const text = after.messages.join("\n");
+	const warnings = [...text.matchAll(/\[autobg\] (\S+): log truncated at .*?Capturing recent output/g)];
+	assert.deepEqual(warnings.map(match => match[1]).sort(), [...ids].sort());
+	const completions = text.match(/Background command finished/g);
 	assert.equal(completions?.length, ids.length);
 	for (const id of ids) assert.equal(finished(after, id).length, 1);
 });
