@@ -34,7 +34,7 @@ done
 command -v pi >/dev/null || { echo "pi not found in PATH; install pi first" >&2; exit 1; }
 DRY=$dry FAILED=0 LOCKED=0
 
-total=0 failed=0
+total=0
 for dir in packages/*; do
 	[[ -f "$dir/package.json" ]] || continue
 	name=${dir##*/}
@@ -48,5 +48,5 @@ for dir in packages/*; do
 	install_pkg "$src" "$name"
 done
 install_locked
-echo "done: $total package(s), $LOCKED from lockfile, $failed failed"
-exit $((failed > 0))
+echo "done: $total package(s), $LOCKED from lockfile, $FAILED failed"
+exit $((FAILED > 0))

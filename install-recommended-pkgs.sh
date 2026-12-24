@@ -38,12 +38,11 @@ pkgs=(
 	cc-safety-net
 )
 
-failed=0
 for pkg in "${pkgs[@]}"; do
 	install_pkg "npm:$pkg" "$pkg"
 done
 install_locked
-if [[ $dry == 0 && $failed == 0 ]]; then
+if [[ $dry == 0 && $FAILED == 0 ]]; then
 	run_installer_python - "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json" <<'PY'
 import json, sys
 p = sys.argv[1]; s = json.load(open(p, encoding="utf-8")); pk = s.get("packages", [])
@@ -56,5 +55,5 @@ if changed:  # pi 自己写 settings.json 不带末尾换行，这里保持一�
     open(p, "w", encoding="utf-8").write(json.dumps(s, ensure_ascii=False, indent=2))
 PY
 fi
-echo "done: ${#pkgs[@]} package(s), $LOCKED from lockfile, $failed failed"
-exit $((failed > 0))
+echo "done: ${#pkgs[@]} package(s), $LOCKED from lockfile, $FAILED failed"
+exit $((FAILED > 0))
