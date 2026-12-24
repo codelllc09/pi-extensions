@@ -120,7 +120,7 @@ class TaskWatcher {
 	scheduleRefresh(delay: number) {
 		clearTimeout(this.timer);
 		const timer = setTimeout(async () => {
-			await this.refresh(this.context);
+			await this.refresh();
 			// A restart or shutdown may have replaced this timer during the read.
 			if (this.timer !== timer || this.closed) return;
 			const backOff = this.consecutiveFailures >= FAIL_NOTIFY_EVERY;
@@ -136,11 +136,12 @@ class TaskWatcher {
 
 	// A running scan may predate a tool write. Requests arriving during it
 	// share one subsequent scan and wait for its footer update.
-	async refresh(ctx: ExtensionContext | undefined) {
-		if (!ctx) return;
+	async refresh() {
 		if (this.refreshing) await this.refreshing;
-		if (this.closed) return;
-		this.refreshing ??= this.refreshOnce(ctx).finally(() => { this.refreshing = undefined; });
+		// A command context can list files before binding. Only session_start
+		// enables the footer, automatic claims and reminders to the model.
+		if (!this.context || this.closed) return;
+		this.refreshing ??= this.refreshOnce(this.context).finally(() => { this.refreshing = undefined; });
 		return this.refreshing;
 	}
 
@@ -370,7 +371,7 @@ class TaskWatcher {
 			}
 			try {
 				const message = await withTaskLock(id, () => this.changeOwner(action, id, "command"));
-				await this.refresh(ctx);
+				await this.refresh();
 				if (!this.closed) ctx.ui.notify(message, "info");
 			} catch (error) {
 				if (!this.closed) ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
@@ -402,16 +403,17 @@ class TaskWatcher {
 		this.reportedFiles.clear();
 		this.reportedOwnerless.clear();
 		this.fileLimitReported = false;
-		await this.refresh(ctx);
+		await this.refresh();
 		if (!this.closed) ctx.ui.notify(`Removed ${removed} task status file(s)`, "info");
 	}
 
 	async showTaskList(ctx: ExtensionContext) {
 		// A refresh may claim a task. Read the current owners for the full listing.
-		await this.refresh(ctx);
+		await this.refresh();
 		if (this.closed) return;
 		const { tasks, truncated, dirError } = await readStatusDir(this.badFiles);
 		if (this.closed) return;
+		const sessionId = this.sessionId ?? this.unbound?.id;
 		const rows: string[] = [];
 		if (!tasks.length && !this.badFiles.size) {
 			rows.push(`No task statuses (dir: ${STATUS_DIR})`);
@@ -422,8 +424,8 @@ class TaskWatcher {
 			let row = `${marker} ${task.label ?? task.id}  ${counts} ${percentComplete(task)}%`;
 			if (isStale(task)) row += " [stale]";
 			if (!isVisible(task)) row += " [hidden]";
-			if (this.sessionId && task.owner && task.owner !== this.sessionId) row += " [other]";
-			if (this.sessionId && !task.owner) row += " [ownerless]";
+			if (sessionId && task.owner && task.owner !== sessionId) row += " [other]";
+			if (sessionId && !task.owner) row += " [ownerless]";
 			if (task.note) row += "  " + task.note;
 			rows.push(row);
 		}
@@ -476,7 +478,7 @@ class TaskWatcher {
 					return toolError(`unknown action "${params.action}"`);
 			}
 			// Refresh only after unlocking. It can claim another stalled task.
-			await this.refresh(this.context);
+			await this.refresh();
 			return { content: [{ type: "text" as const, text }], details: {} };
 		} catch (error) {
 			if (params.action === "remove") {

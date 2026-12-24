@@ -43,6 +43,8 @@ Switching sessions refreshes the footer, even when the new session has no tasks.
 Closing a session or changing its ID cancels pending task changes and
 reminders, even between SDK bindings. Published changes stay in place.
 Tasks created before the new session binds start without an owner.
+Until binding, `/task-status` lists tasks without updating the footer,
+claiming tasks or sending reminders.
 With isolation enabled, `PI_TASK_SHOW_OWNERLESS=1` lets the winning session send a reminder.
 
 ### Report progress from a script

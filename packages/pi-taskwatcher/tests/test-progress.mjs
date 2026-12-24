@@ -18,7 +18,7 @@ const { default: register } = await import("../taskwatcher.ts");
 // Pi emits a new context for each bindExtensions call on the same runner.
 function binding(t) {
 	const handlers = {};
-	const lines = [], reminders = [];
+	const lines = [], reminders = [], notes = [];
 	let id = "one", valid = true, tool, list;
 	const manager = { getSessionId: () => id };
 	const ctx = () => ({
@@ -29,7 +29,7 @@ function binding(t) {
 		ui: {
 			theme: { fg: (_, text) => text },
 			setStatus: (_, value) => lines.push(value),
-			notify() {},
+			notify: text => notes.push(text),
 		},
 	});
 	register({
@@ -43,7 +43,7 @@ function binding(t) {
 		for (const name of ["old", "later"]) await fs.rm(statusPath(name), { force: true });
 	});
 	return {
-		lines, reminders,
+		lines, reminders, notes,
 		bind(next = id) { id = next; handlers.session_start({}, ctx()); },
 		switchTo(next) { id = next; },
 		invalidate() { valid = false; },
@@ -176,6 +176,42 @@ test("an unbound session switch cancels earlier work even before the next bind",
 	assert.ok(!(await session.call("set", "later")).isError);
 	assert.equal(JSON.parse(await fs.readFile(statusPath("later"), "utf8")).owner, undefined);
 });
+
+for (const switched of [false, true]) {
+	test(`an unbound listing is read-only ${switched ? "after an ID switch" : "before the first bind"}`, async t => {
+		const session = binding(t);
+		if (switched) {
+			session.bind();
+			session.switchTo("two");
+		}
+		const updated = Math.floor(Date.now() / 1000) - 600;
+		const foreign = { id: "old", owner: "third", note: "private", done: 1, total: 4, updated };
+		const unowned = { id: "later", done: 2, total: 5, updated };
+		await fs.writeFile(statusPath("old"), JSON.stringify(foreign));
+		await fs.writeFile(statusPath("later"), JSON.stringify(unowned));
+		const previous = process.env.PI_TASK_SHOW_OWNERLESS;
+		t.after(() => {
+			if (previous === undefined) delete process.env.PI_TASK_SHOW_OWNERLESS;
+			else process.env.PI_TASK_SHOW_OWNERLESS = previous;
+		});
+		process.env.PI_TASK_SHOW_OWNERLESS = "1";
+		await session.scan();
+		assert.deepEqual(session.reminders, []);
+		assert.deepEqual(session.lines, []);
+		assert.match(session.notes.at(-1), /old .*\[other\].*private/);
+		assert.match(session.notes.at(-1), /later .*\[ownerless\]/);
+		assert.doesNotMatch(session.notes.at(-1), /claim <id>/);
+		assert.deepEqual(JSON.parse(await fs.readFile(statusPath("later"), "utf8")), unowned);
+		assert.deepEqual(JSON.parse(await fs.readFile(statusPath("old"), "utf8")), foreign);
+
+		process.env.PI_TASK_SHOW_OWNERLESS = "0";
+		session.bind();
+		await session.scan();
+		assert.ok(session.lines.length > 0);
+		assert.doesNotMatch(session.lines.join(" "), /private/);
+		assert.deepEqual(session.reminders, []);
+	});
+}
 
 test("an unbound command and tool belong to their respective sessions", async t => {
 	const session = binding(t);
