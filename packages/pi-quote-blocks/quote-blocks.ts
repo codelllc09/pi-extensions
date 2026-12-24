@@ -368,7 +368,7 @@ export default function (pi: ExtensionAPI): void {
 	dbg("factory invoked");
 	const store = sharedStore();
 	const quoteKeys = keysFor("quote");
-	const quoteKey = WINDOWS ? quoteKeys[0].replace(/\b[a-z]/g, letter => letter.toUpperCase()) : "Alt+Q";
+	const quoteKey = quoteKeys[0].replace(/\b[a-z]/g, letter => letter.toUpperCase());
 
 	// ---- Per-instance UI state ----
 	let currentCtx: ExtensionContext | undefined;

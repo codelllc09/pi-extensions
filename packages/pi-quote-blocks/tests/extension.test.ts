@@ -189,14 +189,21 @@ describe("shortcut configuration (PI_QUOTE_KEY_*)", () => {
 		expect(Object.keys(h.shortcuts)).not.toContain("alt+e");
 	});
 
-	it("shows the configured Windows shortcut and preserves Linux hints", async () => {
-		process.env.PI_QUOTE_KEY_QUOTE = "alt+j,ctrl+alt+j";
-		const h = harness();
+	it("shows the first configured quote key in every empty-state hint", async () => {
+		vi.stubEnv("PI_QUOTE_KEY_QUOTE", " Alt+J,ctrl+alt+j");
+		vi.stubEnv("PI_QUOTE_CLIPBOARD", "0");
+		vi.resetModules();
+		const { default: register } = await vi.importActual<typeof import("../quote-blocks")>("../quote-blocks");
+		const h = harness(register);
 		expect(h.shortcuts["alt+j"]).toBeDefined();
 		expect(h.shortcuts["ctrl+alt+j"]).toBeDefined();
 		expect(h.shortcuts[SHORTCUT]).toBeUndefined();
 		await h.shortcuts["alt+e"].handler(h.ctx);
-		expect(h.lastNote()).toContain(process.platform === "win32" ? "Alt+J" : "Alt+Q");
+		expect(h.lastNote()).toContain("Alt+J");
+		await h.commands.quotes.handler("", h.ctx);
+		expect(h.lastNote()).toContain("Alt+J");
+		await h.shortcuts["ctrl+alt+j"].handler(h.ctx);
+		expect(h.lastNote()).toContain("then press Alt+J.");
 	});
 
 	it("alt+shift+letter bindings warn only where pi-tui cannot match them", async () => {

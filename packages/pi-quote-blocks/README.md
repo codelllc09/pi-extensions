@@ -54,7 +54,7 @@ restarts at Q1 per batch.
 | `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | off / `quote-blocks-debug.log` in the Windows temp directory or `/tmp` elsewhere | Debug log |
 
 Nonempty key settings override the defaults. Use Pi key IDs separated by
-commas to bind multiple keys.
+commas to bind multiple keys. Quote hints show the first configured key.
 `alt+shift+<letter>` works with the Kitty keyboard protocol in pi-tui 1.10.0
 and later. Earlier versions warn at startup.
 
