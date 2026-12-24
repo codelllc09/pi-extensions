@@ -10,6 +10,9 @@ write blocked: src/app.ts already exists (4120 bytes) and has not been read this
 session. Read it first, then overwrite — or use edit for targeted changes.
 ```
 
+Each session keeps its own read history. Starting or closing one leaves the
+others' records intact.
+
 ## Why
 
 `write` replaces a whole file with whatever the model holds in memory. With a
