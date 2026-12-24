@@ -41,6 +41,7 @@
 
 在 Bash 中运行，确保 PATH 能找到 `pi` 和 `python3`。Windows 用 Git Bash 和 `python`（Python 3）。
 两个脚本都安装到用户级 pi 配置（`~/.pi/agent/settings.json`）。
+任一安装或锁定检查失败，脚本以非零状态退出。
 
 ```bash
 ./install-these-pkgs.sh          # 只装维护中的包，已发布的走 npm，私有包用本克隆目录

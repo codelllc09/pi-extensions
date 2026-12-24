@@ -16,13 +16,13 @@ cat > "$scratch/bin/pi" <<'STUB'
 #!/usr/bin/env bash
 echo "pi $*" >> "$calls"
 [[ ${INSTALL_PYTHON-} == "from parent" ]] || echo "changed INSTALL_PYTHON" >> "$calls"
-exit 0
+exit "${INSTALL_TEST_PI_RC:-0}"
 STUB
 cat > "$scratch/bin/npm" <<'STUB'
 #!/usr/bin/env bash
 echo "npm $*" >> "$calls"
 [[ ${INSTALL_PYTHON-} == "from parent" ]] || echo "changed INSTALL_PYTHON" >> "$calls"
-exit 0
+exit "${INSTALL_TEST_NPM_RC:-0}"
 STUB
 # Fail if the script picks the wrong interpreter, including a Store alias.
 case "$(uname -s)" in
@@ -47,6 +47,20 @@ run() {
 	if grep -E '^(changed INSTALL_PYTHON|wrong interpreter)$' "$calls" >&2; then return 1; fi
 }
 
+# The entry points must propagate failures after attempting the remaining packages.
+expect_failure() {
+	local script=$1 rc=0
+	shift
+	: > "$calls"
+	output=$(bash "$checkout/install-$script-pkgs.sh" "$@" 2>&1) || rc=$?
+	if [[ $rc != 1 || $output == *', 0 failed' ]]; then
+		echo "$script returned $rc: $output" >&2
+		exit 1
+	fi
+}
+
+INSTALL_TEST_PI_RC=32 expect_failure these --checkout
+[[ $output == *'2 failed' && $(wc -l < "$calls") -eq 2 ]]
 run these --checkout -n
 [[ ! -s $calls ]]
 run these --checkout
@@ -60,8 +74,31 @@ run these
 [[ $(grep -c '^npm install --prefix ' "$calls") == 1 ]]
 [[ $(grep -v '^npm ' "$calls") == 'pi install ./packages/b' ]]
 
+INSTALL_TEST_NPM_RC=42 expect_failure these
+[[ $output == *'1 from lockfile, 1 failed' ]]
+INSTALL_TEST_PI_RC=32 INSTALL_TEST_NPM_RC=42 expect_failure these
+[[ $output == *'1 from lockfile, 2 failed' ]]
+
+# Missing files are normal on first install. Unreadable metadata must never
+# fall through to a fresh pi install of a potentially pinned npm package.
+echo '{invalid' > "$settings"
+expect_failure these
+[[ $output == *'1 failed' && $(cat "$calls") == 'pi install ./packages/b' ]]
+echo '{"packages":["npm:a"]}' > "$settings"
+echo '{invalid' > "$PI_CODING_AGENT_DIR/npm/package.json"
+expect_failure these
+[[ $output == *'1 failed' && $(cat "$calls") == 'pi install ./packages/b' ]]
+
 echo '{"packages":["npm:pi-subagents","npm:@narumitw/pi-usage"]}' > "$settings"
 echo '{"dependencies":{"@narumitw/pi-usage":"1.0.0"}}' > "$PI_CODING_AGENT_DIR/npm/package.json"
+original=$(cat "$settings")
+INSTALL_TEST_PI_RC=32 expect_failure recommended
+[[ $output == *'1 from lockfile,'* && $(cat "$settings") == "$original" ]]
+INSTALL_TEST_NPM_RC=42 expect_failure recommended
+[[ $output == *'1 from lockfile, 1 failed' && $(cat "$settings") == "$original" ]]
+run recommended -n
+[[ ! -s $calls && $(cat "$settings") == "$original" ]]
+
 # An inherited OSTYPE must not change the interpreter for this Bash build.
 export OSTYPE="$foreign_os"
 run recommended

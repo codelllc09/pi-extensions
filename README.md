@@ -41,6 +41,7 @@ Not maintained here; install with `pi install npm:<name>`.
 
 Use Bash with `pi` and `python3` on PATH. On Windows use Git Bash and `python` (Python 3).
 Both scripts install into the user-level pi settings (`~/.pi/agent/settings.json`).
+Both exit with a nonzero status if an installation or lockfile check fails.
 
 ```bash
 ./install-these-pkgs.sh          # maintained packages from npm, private ones from this clone
