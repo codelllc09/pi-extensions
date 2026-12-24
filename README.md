@@ -31,6 +31,8 @@ Not maintained here; install with `pi install npm:<name>`.
 | [`@avifen/computer-use-linux`](https://github.com/agent-sh/computer-use-linux) | native Linux desktop control: AT-SPI trees, screenshots, window targeting, input |
 | [`pi-cc-extensions`](https://github.com/minuque/pi-cc-extensions) | Claude Code-style TUI output |
 | [`pi-cc-steer`](https://github.com/panbergco/pi-cc-steer) | Claude Code-style mid-turn steering |
+| [`pi-session-switch`](https://github.com/w-winter/dot314) | session picker with a live preview pane (`/switch-session`) |
+| [`@howaboua/pi-live-voice`](https://github.com/IgorWarzocha/howaboua-agent-stuff) | realtime voice, dictation, and LAN remote control |
 | [`@narumitw/pi-usage`](https://github.com/narumiruna/pi-extensions) | provider usage, limits, reset times, API balances |
 | [`@juicesharp/rpiv-ask-user-question`](https://github.com/juicesharp/rpiv-mono) | structured questionnaire with typed options |
 | [`cc-safety-net`](https://github.com/kenryu42/cc-safety-net) | blocks destructive commands and secret file access |

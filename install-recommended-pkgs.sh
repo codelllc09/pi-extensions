@@ -31,6 +31,8 @@ pkgs=(
 	@avifen/computer-use-linux
 	pi-cc-extensions
 	pi-cc-steer
+	pi-session-switch
+	@howaboua/pi-live-voice
 	@narumitw/pi-usage
 	@juicesharp/rpiv-ask-user-question
 	cc-safety-net
