@@ -32,14 +32,12 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 const known = new Map<string, number>();
 
 export function resolvePath(p: string, ctx: ExtensionContext): string {
-	if (process.platform === "win32") return resolveWindowsPath(p, ctx);
-	let s = p.trim();
-	if (s.startsWith("~/")) s = path.join(os.homedir(), s.slice(2));
-	return path.isAbsolute(s) ? s : path.resolve(ctx.cwd, s);
+	const name = normalizePath(p);
+	return path.isAbsolute(name) ? path.resolve(name) : path.resolve(normalizePath(ctx.cwd), name);
 }
 
 // Pi 1.11 writes names literally. Older tools normalized spaces and removed one leading @.
-export function windowsToolInput(p: string, version: string): string {
+export function toolInput(p: string, version: string): string {
 	const [major, minor] = version.split(".", 2).map(Number);
 	if (major === 1 && minor < 11) {
 		return p.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
@@ -47,18 +45,18 @@ export function windowsToolInput(p: string, version: string): string {
 	return p;
 }
 
-// Match the Windows drive forms and file URLs accepted by Pi's write tool.
-function resolveWindowsPath(p: string, ctx: ExtensionContext): string {
-	let s = p;
-	if (!s.includes("\\")) {
+// Match the write tool. Spaces at either end can be part of the filename.
+function normalizePath(s: string): string {
+	if (process.platform === "win32" && !s.includes("\\")) {
 		// Git Bash, WSL and Cygwin spell the drive as /d, /mnt/d or /cygdrive/d.
 		const drive = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(s);
 		if (drive) s = drive[1].toUpperCase() + ":/" + (drive[2] ?? "");
 	}
 	if (s === "~") return os.homedir();
-	if (s.startsWith("~/") || s.startsWith("~\\")) s = path.join(os.homedir(), s.slice(2));
-	if (s.startsWith("file://")) s = fileURLToPath(s);
-	return path.isAbsolute(s) ? path.resolve(s) : path.resolve(ctx.cwd, s);
+	if (s.startsWith("~/") || (process.platform === "win32" && s.startsWith("~\\"))) {
+		return path.join(os.homedir(), s.slice(2));
+	}
+	return s.startsWith("file://") ? fileURLToPath(s) : s;
 }
 
 // Windows drive and file names may differ in case between read and write.
@@ -111,15 +109,10 @@ export function decide(size: number, seenAt: number | undefined, cur: number | n
 	return null;
 }
 
-export default function (pi: ExtensionAPI) {
+export default async function (pi: ExtensionAPI) {
 	if (process.env.PI_WRITE_GUARD === "off") return;
-	if (process.platform === "win32") {
-		// Only Windows needs the host version. Keep Linux registration synchronous.
-		return import("@earendil-works/pi-coding-agent").then(({ VERSION }) =>
-			registerHooks(pi, (p, ctx) => resolvePath(windowsToolInput(p, VERSION), ctx)),
-		);
-	}
-	registerHooks(pi, resolvePath);
+	const { VERSION } = await import("@earendil-works/pi-coding-agent");
+	registerHooks(pi, (p, ctx) => resolvePath(toolInput(p, VERSION), ctx));
 }
 
 function registerHooks(pi: ExtensionAPI, resolveToolPath: typeof resolvePath) {

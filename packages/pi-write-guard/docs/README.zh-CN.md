@@ -17,7 +17,7 @@ session. Read it first, then overwrite — or use edit for targeted changes.
 
 对已有非空文件的 `write`，只有两种情况放行：本会话读过它、且 mtime 没变；或本会话自己写过/改过它（自己的写入会刷新记录，连续写不会自锁）。新文件、空文件永远放行。被拦时返回可操作的 reason；`edit` 从不拦。
 
-Windows 下按文件系统实际名称匹配大小写，支持 `file://` 及 Git Bash、WSL 和 Cygwin 盘符路径。Pi 1.11 起，开头的 `@` 和 Unicode 空格按文件名原样处理。
+按 Pi 的规则处理 `file://`、`~` 和文件名中的空格。Pi 1.10 去掉开头的一个 `@` 并将 Unicode 空格转为普通空格，Pi 1.11 原样保留。Windows 下还按文件系统实际名称匹配大小写，支持 Git Bash、WSL 和 Cygwin 盘符路径。
 
 ## 安装
 
