@@ -33,11 +33,13 @@ export function resolvePath(p: string, ctx: ExtensionContext): string {
 	return path.isAbsolute(name) ? path.resolve(name) : path.resolve(normalizePath(ctx.cwd), name);
 }
 
+const UNICODE_SPACES = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g;
+
 // Pi 1.11 writes names literally. Older tools normalized spaces and removed one leading @.
 export function toolInput(p: string, version: string): string {
 	const [major, minor] = version.split(".", 2).map(Number);
 	if (major === 1 && minor < 11) {
-		return p.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
+		return p.replace(UNICODE_SPACES, " ").replace(/^@/, "");
 	}
 	return p;
 }
@@ -54,6 +56,47 @@ function normalizePath(s: string): string {
 		return path.join(os.homedir(), s.slice(2));
 	}
 	return s.startsWith("file://") ? fileURLToPath(s) : s;
+}
+
+// Both hosts try these spellings in order. Writes never use a fallback.
+function spellings(name: string): string[] {
+	const nfd = name.normalize("NFD");
+	return [
+		name.replace(/ (AM|PM)\./gi, "\u202f$1."),
+		nfd,
+		name.replaceAll("'", "’"),
+		nfd.replaceAll("'", "’"),
+	];
+}
+
+function resolveToolPath(tool: string, input: string, ctx: ExtensionContext, version: string): string {
+	const exact = resolvePath(toolInput(input, version), ctx);
+	const legacyRead = version.startsWith("1.10.") && tool === "read";
+	const currentLookup = version.startsWith("1.11.") && (tool === "read" || tool === "edit");
+	if (!legacyRead && !currentLookup) return exact;
+
+	// Pi 1.10 varies the resolved path. Pi 1.11 varies only the user-supplied
+	// spelling, including decoded URL names, then tries ordinary spaces.
+	let name = legacyRead ? exact : input;
+	if (name.startsWith("file://")) name = fileURLToPath(name);
+	const candidates = new Set([name, ...spellings(name)]);
+	const plain = name.replace(UNICODE_SPACES, " ");
+	if (currentLookup && name !== plain) {
+		for (const value of [plain, ...spellings(plain)]) candidates.add(value);
+	}
+	if (candidates.size === 1) return exact;
+	for (const spelling of candidates) {
+		const candidate = spelling === name ? exact : resolvePath(spelling, ctx);
+		try {
+			if (legacyRead) fs.accessSync(candidate);
+			else fs.lstatSync(candidate);
+			return candidate;
+		} catch (error) {
+			// Never guess another file when the first spelling cannot be inspected.
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return exact;
+		}
+	}
+	return exact;
 }
 
 // Windows drive and file names may differ in case between read and write.
@@ -109,37 +152,37 @@ export function decide(size: number, seenAt: number | undefined, cur: number | n
 export default async function (pi: ExtensionAPI) {
 	if (process.env.PI_WRITE_GUARD === "off") return;
 	const { VERSION } = await import("@earendil-works/pi-coding-agent");
-	registerHooks(pi, (p, ctx) => resolvePath(toolInput(p, VERSION), ctx));
+	registerHooks(pi, VERSION);
 }
 
-function registerHooks(pi: ExtensionAPI, resolveToolPath: typeof resolvePath) {
+function registerHooks(pi: ExtensionAPI, version: string) {
 	// The host can reuse this module for independent extension instances.
 	const known = new Map<string, number>();
 	// Pi passes the same validated input to both hooks. Tool IDs can repeat or be empty.
-	let pending = new WeakSet<object>();
+	let pending = new WeakMap<object, { tool: string; abs: string; readMtime?: number | null }>();
 	let active = true;
 
 	pi.on("session_start", () => {
 		active = true;
 		known.clear();
-		pending = new WeakSet();
+		pending = new WeakMap();
 	});
 	pi.on("session_shutdown", () => {
 		active = false;
 		known.clear();
-		pending = new WeakSet();
+		pending = new WeakMap();
 	});
 
 	pi.on("tool_call", async (event, ctx) => {
 		const input = event.input as { path?: string };
 		if (!input?.path) return;
-		if (event.toolName === "read" || event.toolName === "edit") {
-			if (active) pending.add(input);
+		const tool = event.toolName;
+		if (tool !== "read" && tool !== "edit" && tool !== "write") return;
+		const abs = resolveToolPath(tool, input.path, ctx, version);
+		if (tool !== "write") {
+			if (active) pending.set(input, { tool, abs, readMtime: tool === "read" ? mtimeOf(abs) : undefined });
 			return;
 		}
-		if (event.toolName !== "write") return;
-
-		const abs = resolveToolPath(input.path, ctx);
 		const size = (() => {
 			try {
 				const st = fs.statSync(abs);
@@ -150,19 +193,22 @@ function registerHooks(pi: ExtensionAPI, resolveToolPath: typeof resolvePath) {
 		})();
 		const verdict = decide(size, known.get(historyKey(abs)), mtimeOf(abs), input.path);
 		if (verdict) return verdict;
-		if (active) pending.add(input);
+		if (active) pending.set(input, { tool, abs });
 	});
 
 	pi.on("tool_result", async (event, ctx) => {
 		// Pi can route a late result to the replacement runner after a reload.
 		const input = event.input as { path?: string } | undefined;
-		if (!active || !input?.path || !pending.delete(input) || event.isError) return;
+		if (!active || !input?.path) return;
+		const call = pending.get(input);
+		pending.delete(input);
+		if (!call || call.tool !== event.toolName || event.isError) return;
 
-		if (event.toolName === "read" || event.toolName === "write" || event.toolName === "edit") {
-			const abs = resolveToolPath(input.path, ctx);
-			const m = mtimeOf(abs);
-			// read success on a not-yet-existing path is harmless: skip.
-			if (m !== null) known.set(historyKey(abs), m);
-		}
+		// A different spelling may have appeared while Pi was reading.
+		const abs = resolveToolPath(call.tool, input.path, ctx, version);
+		if (abs !== call.abs) return;
+		const m = mtimeOf(abs);
+		if (m === null || (call.tool === "read" && call.readMtime !== m)) return;
+		known.set(historyKey(abs), m);
 	});
 }

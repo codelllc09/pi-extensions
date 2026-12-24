@@ -33,6 +33,10 @@ Pi 1.10 strips one leading `@` and normalizes Unicode spaces. Pi 1.11 preserves
 both. Windows also supports drive-letter and filename casing differences
 and Git Bash, WSL and Cygwin drive paths.
 
+For Pi 1.10 and 1.11, a successful read using a fallback Unicode spelling
+counts only for the file Pi selected. If the target or its modification
+time changes during the read, read it again before writing.
+
 ## Install
 
 ```bash
