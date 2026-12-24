@@ -308,7 +308,10 @@ describe("live microphone workers", () => {
 			recording.writeUInt32LE(0, 4);
 			recording.writeUInt32LE(0, 40);
 			onStop(() => {
-				fs.writeFileSync(file, source);
+				// A live reader may already be consuming PCM. Append the last sample
+				// and finalize the WAV header without truncating the recording.
+				fs.appendFileSync(file, source.subarray(-2));
+				fs.writeFileSync(file, source.subarray(0, 44), { flag: "r+" });
 				process.exit(process.platform === "win32" ? 0 : 1);
 			});
 			fs.writeFileSync(file, recording);
