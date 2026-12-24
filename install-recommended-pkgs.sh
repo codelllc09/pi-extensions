@@ -47,6 +47,37 @@ if [[ $dry == 0 && $FAILED == 0 ]]; then
 import codecs, json, os, sys, tempfile, time
 from pathlib import Path
 
+# Preserve access controls on the replacement, not just the visible mode.
+def prepare_access(target, temp, original):
+    if os.name == "nt":
+        return  # ReplaceFileW merges the original DACL at publication.
+    staged = temp.stat()
+    if (staged.st_uid, staged.st_gid) != (original.st_uid, original.st_gid):
+        os.chown(temp, original.st_uid, original.st_gid)
+    temp.chmod(original.st_mode)
+    if sys.platform == "linux":
+        # With an extended ACL the group bits are its mask, not group access.
+        acl = "system.posix_acl_access"
+        if acl in os.listxattr(target):
+            os.setxattr(temp, acl, os.getxattr(target, acl))
+        elif acl in os.listxattr(temp):
+            os.removexattr(temp, acl)
+
+def publish(temp, target, backup):
+    if os.name != "nt":
+        os.replace(temp, target)
+        return
+    import ctypes
+    replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
+    # Do not ignore ACL merge errors. Recover the original if Windows moved
+    # it aside before reporting a failure.
+    if not replace(str(target), str(temp), str(backup), 0, None, None):
+        error = ctypes.WinError(ctypes.get_last_error())
+        if backup.exists():
+            backup.rename(target)
+        raise error
+    backup.unlink()
+
 # Pi locks the settings path, even when it points to a symlink.
 path = Path(sys.argv[1])
 lock = Path(str(path) + ".lock")
@@ -78,13 +109,21 @@ try:
         content = json.dumps(settings, ensure_ascii=False, indent=2)
         if not os.access(target, os.W_OK):
             sys.exit("Pi settings are read-only.")
-        with tempfile.TemporaryDirectory(dir=target.parent) as staging:
-            temp = Path(staging) / "settings.json"
+        original = target.stat()
+        if original.st_nlink > 1:
+            sys.exit("Pi settings have multiple hard links. Update the skill filter manually.")
+        staging = Path(tempfile.mkdtemp(dir=target.parent))
+        temp = staging / "settings.json"
+        backup = staging / "original.json"
+        try:
             with temp.open("w", encoding=encoding, newline="") as file:
                 file.write(content)
-            if os.name != "nt":
-                temp.chmod(target.stat().st_mode)
-            os.replace(temp, target)
+            prepare_access(target, temp, original)
+            publish(temp, target, backup)
+        finally:
+            temp.unlink(missing_ok=True)
+            if not backup.exists():  # Retain the original if recovery itself failed.
+                staging.rmdir()
 finally:
     lock.rmdir()
 PY

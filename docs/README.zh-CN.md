@@ -53,7 +53,7 @@
 
 已在 `settings.json` 和 `~/.pi/agent/npm/package.json` 中声明的 npm 包，统一在 `~/.pi/agent/npm` 下执行一次 `npm install`，沿用锁定版本。新包才走 `pi install`。
 
-推荐安装脚本只在 `pi-subagents` 未设置 `skills` 时排除 `council-mode`，保留已有的筛选规则和其他包选项。
+推荐安装脚本只在 `pi-subagents` 未设置 `skills` 时排除 `council-mode`，保留已有的筛选规则和其他包选项。若设置文件有多个硬链接，请手动添加筛选规则以保留这些链接。
 
 ## 许可证
 

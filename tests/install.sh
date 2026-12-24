@@ -161,6 +161,53 @@ cp "$settings" "$scratch/after.json"
 run recommended
 cmp "$settings" "$scratch/after.json"
 [[ ! -e $settings.lock ]]
+# A replacement must preserve access rules, including explicit ACL entries.
+echo '{"packages":["npm:pi-subagents"]}' > "$settings"
+if [[ $(uname -s) == Linux ]] && command -v setfacl >/dev/null && command -v getfacl >/dev/null; then
+	chmod 600 "$settings"
+	if setfacl -m u:65534:r-- "$settings"; then
+		getfacl -pcn "$settings" > "$scratch/before.acl"
+		run recommended
+		getfacl -pcn "$settings" > "$scratch/after.acl"
+		diff -u "$scratch/before.acl" "$scratch/after.acl"
+		grep -Fq '!skills/council-mode/**' "$settings"
+	fi
+elif [[ $wrong == python3 ]]; then
+	export INSTALL_TEST_SETTINGS
+	INSTALL_TEST_SETTINGS=$(cygpath -w "$settings")
+	acl() {
+		powershell.exe -NoProfile -NonInteractive -Command '
+			$ErrorActionPreference = "Stop"
+			$acl = Get-Acl -LiteralPath $env:INSTALL_TEST_SETTINGS
+			$acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)'
+	}
+	powershell.exe -NoProfile -NonInteractive -Command '
+		$ErrorActionPreference = "Stop"
+		$acl = Get-Acl -LiteralPath $env:INSTALL_TEST_SETTINGS
+		$acl.SetAccessRuleProtection($true, $true)
+		Set-Acl -LiteralPath $env:INSTALL_TEST_SETTINGS -AclObject $acl'
+	acl > "$scratch/before.acl"
+	run recommended
+	acl > "$scratch/after.acl"
+	cmp "$scratch/before.acl" "$scratch/after.acl"
+	grep -Fq '!skills/council-mode/**' "$settings"
+fi
+
+# Replacing one name of a hard-linked file would split the user's settings.
+echo '{"packages":["npm:pi-subagents"]}' > "$settings"
+run_installer_python - "$settings" "$scratch/linked.json" <<'PY'
+import os, sys
+os.link(*sys.argv[1:])
+PY
+if bash "$checkout/install-recommended-pkgs.sh" > "$scratch/linked.log" 2>&1; then
+	echo "installer split hard-linked settings" >&2
+	exit 1
+fi
+grep -Fq 'hard link' "$scratch/linked.log"
+cmp "$settings" "$scratch/linked.json"
+[[ ! -e $settings.lock ]]
+rm "$scratch/linked.json"
+
 # A parse error must release our lock and leave the original bytes alone.
 echo '{invalid' > "$settings"
 if bash "$checkout/install-recommended-pkgs.sh" > "$scratch/invalid.log" 2>&1; then
