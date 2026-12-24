@@ -73,7 +73,8 @@ Quotes and selections are private to each session. Copies loaded in the same
 editor share one draft. `/reload` restores marked quotes only if the draft
 and last user turn still match, even after removing or reordering copies.
 New blocks skip markers already in the draft. Closing the first copy cancels
-pending edits and clipboard reads across all copies.
+pending edits and clipboard reads across all copies. An open editor or block
+manager cannot change a replacement block, even if its marker and text match.
 
 ## Compatibility
 
