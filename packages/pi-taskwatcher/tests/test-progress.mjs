@@ -45,6 +45,7 @@ function binding(t) {
 	return {
 		lines, reminders,
 		bind(next = id) { id = next; handlers.session_start({}, ctx()); },
+		switchTo(next) { id = next; },
 		invalidate() { valid = false; },
 		scan: (args = "") => list(args, ctx()),
 		call: (action, id) => tool.execute(action, { action, id, total: 4 }, undefined, undefined, ctx()),
@@ -123,6 +124,39 @@ test("binding a different session cancels a pending unbound tool", async t => {
 	session.bind("two");
 	assert.equal((await pending).isError, true);
 	await assert.rejects(fs.stat(statusPath("old")), { code: "ENOENT" });
+});
+
+test("the first bind preserves a tool started after an unbound session switch", async t => {
+	const session = binding(t);
+	assert.ok(!(await session.call("set", "old")).isError);
+	session.switchTo("two");
+	const current = session.call("set", "later");
+	session.bind();
+	assert.ok(!(await current).isError);
+	assert.equal(JSON.parse(await fs.readFile(statusPath("later"), "utf8")).owner, "two");
+});
+
+test("an unbound session switch cancels earlier work even before the next bind", async t => {
+	const session = binding(t);
+	const pending = session.call("set", "old");
+	session.switchTo("two");
+	assert.equal((await pending).isError, true);
+	await assert.rejects(fs.stat(statusPath("old")), { code: "ENOENT" });
+	assert.ok(!(await session.call("set", "later")).isError);
+	assert.equal(JSON.parse(await fs.readFile(statusPath("later"), "utf8")).owner, undefined);
+});
+
+test("an unbound command and tool belong to their respective sessions", async t => {
+	const session = binding(t);
+	await session.call("set", "old");
+	const clearing = session.scan("clear");
+	session.switchTo("two");
+	const pending = session.call("set", "later");
+	session.bind();
+	await clearing;
+	assert.ok(!(await pending).isError);
+	assert.equal(JSON.parse(await fs.readFile(statusPath("old"), "utf8")).owner, undefined);
+	assert.equal(JSON.parse(await fs.readFile(statusPath("later"), "utf8")).owner, "two");
 });
 
 test("a disposed SDK runner cannot claim an ownerless task during a scan", async t => {
