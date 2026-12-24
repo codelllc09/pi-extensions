@@ -115,28 +115,29 @@ export default async function (pi: ExtensionAPI) {
 function registerHooks(pi: ExtensionAPI, resolveToolPath: typeof resolvePath) {
 	// The host can reuse this module for independent extension instances.
 	const known = new Map<string, number>();
-	const pending = new Set<string>();
+	// Pi passes the same validated input to both hooks. Tool IDs can repeat or be empty.
+	let pending = new WeakSet<object>();
 	let active = true;
 
 	pi.on("session_start", () => {
 		active = true;
 		known.clear();
-		pending.clear();
+		pending = new WeakSet();
 	});
 	pi.on("session_shutdown", () => {
 		active = false;
 		known.clear();
-		pending.clear();
+		pending = new WeakSet();
 	});
 
 	pi.on("tool_call", async (event, ctx) => {
+		const input = event.input as { path?: string };
+		if (!input?.path) return;
 		if (event.toolName === "read" || event.toolName === "edit") {
-			if (active) pending.add(event.toolCallId);
+			if (active) pending.add(input);
 			return;
 		}
 		if (event.toolName !== "write") return;
-		const input = event.input as { path?: string };
-		if (!input?.path) return;
 
 		const abs = resolveToolPath(input.path, ctx);
 		const size = (() => {
@@ -149,15 +150,13 @@ function registerHooks(pi: ExtensionAPI, resolveToolPath: typeof resolvePath) {
 		})();
 		const verdict = decide(size, known.get(historyKey(abs)), mtimeOf(abs), input.path);
 		if (verdict) return verdict;
-		if (active) pending.add(event.toolCallId);
+		if (active) pending.add(input);
 	});
 
 	pi.on("tool_result", async (event, ctx) => {
 		// Pi can route a late result to the replacement runner after a reload.
-		if (!active || (event.toolCallId && !pending.delete(event.toolCallId))) return;
-		if (event.isError) return;
 		const input = event.input as { path?: string } | undefined;
-		if (!input?.path) return;
+		if (!active || !input?.path || !pending.delete(input) || event.isError) return;
 
 		if (event.toolName === "read" || event.toolName === "write" || event.toolName === "edit") {
 			const abs = resolveToolPath(input.path, ctx);

@@ -11,7 +11,8 @@ session. Read it first, then overwrite — or use edit for targeted changes.
 ```
 
 Each session keeps its own read history. Starting or closing one leaves the
-others' records intact.
+others' records intact. Late results from a previous session are ignored,
+even if a tool call ID is reused.
 
 ## Why
 
