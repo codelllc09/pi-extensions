@@ -41,9 +41,8 @@ it("guards the same file across pi path spellings", async () => {
 	const session = await instance();
 	await session.start();
 	const absolute = join(cwd, file);
-	const variants = [absolute];
+	const variants = [absolute, pathToFileURL(absolute).href, cwd + "/./" + file];
 	if (process.platform === "win32") {
-		variants.push(pathToFileURL(absolute).href, cwd + "/./" + file);
 		const slash = absolute.replaceAll("\\", "/");
 		const drive = "/" + slash[0].toLowerCase() + slash.slice(2);
 		variants.push(slash, drive, "/mnt" + drive, "/cygdrive" + drive);
@@ -53,7 +52,7 @@ it("guards the same file across pi path spellings", async () => {
 	for (const name of variants) expect(await session.gate(name), name).toBeUndefined();
 });
 
-it.runIf(process.platform === "win32")("keeps literal names distinct on Pi 1.11", async () => {
+it("keeps literal names distinct on Pi 1.11", async () => {
 	for (const name of ["@" + file, file.replace(" ", "\u00a0")]) {
 		writeFileSync(join(cwd, name), "separate content");
 		for (const version of ["1.10.0", "1.11.0"]) {
@@ -71,6 +70,21 @@ it.runIf(process.platform === "win32")("keeps literal names distinct on Pi 1.11"
 				vi.doUnmock("@earendil-works/pi-coding-agent");
 			}
 		}
+	}
+});
+
+it("checks the path the installed Pi write tool actually creates", async () => {
+	const { createWriteTool } = await import("@earendil-works/pi-coding-agent");
+	const write = createWriteTool(cwd);
+	const session = await instance();
+	const inputs = [" leading.md", "@at.md", "unicode\u00a0space.md", pathToFileURL(join(cwd, "file #1.md")).href];
+	if (process.platform !== "win32") inputs.push("trailing.md ");
+	for (const path of inputs) {
+		await session.start();
+		await write.execute("create", { path, content: "previous data" });
+		expect(await session.gate(path), path).toMatchObject({ block: true });
+		await session.read(path);
+		expect(await session.gate(path), path).toBeUndefined();
 	}
 });
 

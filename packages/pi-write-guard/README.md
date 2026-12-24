@@ -27,9 +27,10 @@ or edited it itself this session (its own writes refresh the record, so
 consecutive writes never self-block). New and empty files always pass. Blocked
 calls return an actionable reason; `edit` is never gated.
 
-On Windows the guard recognizes the same file across drive-letter and filename
-casing, `file://` URLs and Git Bash, WSL and Cygwin drive paths. With Pi 1.11
-or newer, a leading `@` and Unicode spaces are part of the filename.
+The guard follows Pi's handling of `file://` URLs, `~` and spaces in filenames.
+Pi 1.10 strips one leading `@` and normalizes Unicode spaces. Pi 1.11 preserves
+both. Windows also supports drive-letter and filename casing differences
+and Git Bash, WSL and Cygwin drive paths.
 
 ## Install
 

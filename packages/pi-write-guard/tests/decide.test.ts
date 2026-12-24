@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { decide, resolvePath, windowsToolInput } from "../write-guard";
+import { decide, resolvePath, toolInput } from "../write-guard";
 
 describe("decide", () => {
 	it("passes new, missing and empty files", () => {
@@ -29,13 +29,13 @@ describe("decide", () => {
 	});
 });
 
-describe("Windows tool input", () => {
+describe("tool input", () => {
 	it("follows the host's filename rules for @ and Unicode spaces", () => {
 		const name = "@types/a\u00a0b\u3000c.md";
-		expect(windowsToolInput(name, "1.10.0")).toBe("types/a b c.md");
-		expect(windowsToolInput("@@file", "1.10.0")).toBe("@file");
-		expect(windowsToolInput(name, "1.11.0")).toBe(name);
-		expect(windowsToolInput(name, "2.0.0")).toBe(name);
+		expect(toolInput(name, "1.10.0")).toBe("types/a b c.md");
+		expect(toolInput("@@file", "1.10.0")).toBe("@file");
+		expect(toolInput(name, "1.11.0")).toBe(name);
+		expect(toolInput(name, "2.0.0")).toBe(name);
 	});
 });
 
@@ -46,9 +46,9 @@ describe("resolvePath", () => {
 		// The literal ~/ prefix is input syntax on both platforms.
 		expect(resolvePath("~/x.md", ctx)).toBe(join(homedir(), "x.md"));
 		const windows = process.platform === "win32";
-		expect(resolvePath("~", ctx)).toBe(windows ? homedir() : join(cwd, "~"));
+		expect(resolvePath("~", ctx)).toBe(homedir());
 		if (process.platform === "win32") expect(resolvePath("~\\x.md", ctx)).toBe(join(homedir(), "x.md"));
-		expect(resolvePath(" file.md", ctx)).toBe(join(cwd, windows ? " file.md" : "file.md"));
+		expect(resolvePath(" file.md", ctx)).toBe(join(cwd, " file.md"));
 		expect(resolvePath(join("a", "b.ts"), ctx)).toBe(join(cwd, "a", "b.ts"));
 		if (!windows) {
 			expect(resolvePath("@file.md", ctx)).toBe(join(cwd, "@file.md"));
