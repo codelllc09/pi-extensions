@@ -51,7 +51,7 @@ import {
 	type ExtensionContext,
 	type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type KeyId } from "@earendil-works/pi-tui";
+import { getKeybindings, truncateToWidth, visibleWidth, wrapTextWithAnsi, type KeyId } from "@earendil-works/pi-tui";
 
 export const MIN_PI_VERSION = "1.0.3";
 /** Pi versions whose private renderer/editor APIs were checked by hand. Documentation
@@ -348,11 +348,37 @@ function insertMarker(ctx: ExtensionContext, marker: string): void {
 	dbg(`insertMarker: appended ${marker} (no pasteToEditor)`);
 }
 
+/** Pi 1.10 and 1.11 reserve these action IDs in ExtensionRunner.getShortcuts.
+ * Read the user's bindings at display time, after the TUI has been set up. */
+const RESERVED_ACTIONS = [
+	"app.interrupt", "app.clear", "app.exit", "app.suspend", "app.thinking.cycle",
+	"app.model.cycleForward", "app.model.cycleBackward", "app.model.select", "app.tools.expand",
+	"app.thinking.toggle", "app.editor.external", "app.message.copy", "app.message.followUp",
+	"tui.input.submit", "tui.select.confirm", "tui.select.cancel", "tui.input.copy", "tui.editor.deleteToLineEnd",
+] as const;
+
+function hintKey(keys: KeyId[], later: KeyId[]): KeyId | undefined {
+	const bindings = getKeybindings();
+	const supportsAltShift = altShiftKeySupported(VERSION);
+	return keys.find(key => !later.includes(key)
+		&& (supportsAltShift || !DEAD_KEY_PATTERN.test(key))
+		&& !RESERVED_ACTIONS.some(action => bindings.getKeys(action).includes(key)));
+}
+
 export default function (pi: ExtensionAPI): void {
 	dbg("factory invoked");
 	let store: QuoteStore = { quotes: new Map(), nextId: 1 };
 	const quoteKeys = keysFor("quote");
-	const quoteKey = quoteKeys[0].replace(/\b[a-z]/g, letter => letter.toUpperCase());
+	const foldKeys = keysFor("fold");
+	const manageKeys = keysFor("manage");
+	const laterKeys = [...foldKeys, ...manageKeys];
+	const remapHint = "Set PI_QUOTE_KEY_QUOTE to an available key.";
+	const quoteHint = () => hintKey(quoteKeys, laterKeys)?.replace(/\b[a-z]/g, letter => letter.toUpperCase());
+
+	function emptyHint(): string {
+		const key = quoteHint();
+		return key ? `No quote blocks (select text + ${key})` : `No quote blocks. ${remapHint}`;
+	}
 
 	// ---- Per-instance UI state ----
 	let currentCtx: ExtensionContext | undefined;
@@ -452,7 +478,8 @@ export default function (pi: ExtensionAPI): void {
 		const shouldFold = foldOverride === "folded" || (foldOverride !== "expanded" && totalLines > FOLD_THRESHOLD);
 
 		if (shouldFold) {
-			const summary = `❝❝❝ ${store.quotes.size} quote blocks · ${totalLines} lines · ${keysFor("fold")[0]} expand`;
+			const key = hintKey(foldKeys, manageKeys);
+			const summary = `❝❝❝ ${store.quotes.size} quote blocks · ${totalLines} lines · ${key ? `${key} expand` : "/quotes unfold"}`;
 			const line = truncateToWidth(fg("accent", summary), width, fg("dim", "…"));
 			cachedWidth = width;
 			cachedLines = [line];
@@ -549,11 +576,11 @@ export default function (pi: ExtensionAPI): void {
 		}
 
 		if (!raw) {
-			const hint = CLIPBOARD_FALLBACK
-				? `Select transcript text with mouse (or copy text to clipboard), then press ${quoteKey}.`
-				: `Select transcript text with mouse, then press ${quoteKey}.`;
+			const quoteKey = quoteHint();
+			const clipboard = CLIPBOARD_FALLBACK ? " (or copy text to clipboard)" : "";
+			const hint = quoteKey ? `Select transcript text with mouse${clipboard}, then press ${quoteKey}.` : remapHint;
 			ctx.ui.notify(failure ? `${failure} ${hint}` : hint, "warning");
-			dbg(`${quoteKey}: no text (${failure || "no selection, empty clipboard"})`);
+			dbg(`${quoteKey ?? "quote"}: no text (${failure || "no selection, empty clipboard"})`);
 			return;
 		}
 
@@ -590,7 +617,7 @@ export default function (pi: ExtensionAPI): void {
 		});
 	}
 
-	// ---- Fold toggle: Alt+F ----
+	// ---- Fold toggle ----
 	function toggleFold(ctx: ExtensionContext): void {
 		if (store.quotes.size === 0) {
 			ctx.ui.notify("No quote blocks", "info");
@@ -601,7 +628,7 @@ export default function (pi: ExtensionAPI): void {
 		ctx.ui.notify(foldOverride === "expanded" ? "Quote blocks expanded" : "Quote blocks folded", "info");
 	}
 
-	for (const key of keysFor("fold")) {
+	for (const key of foldKeys) {
 		pi.registerShortcut(key, {
 			description: "Fold / expand quote blocks",
 			handler: async (ctx) => toggleFold(ctx),
@@ -832,7 +859,7 @@ export default function (pi: ExtensionAPI): void {
 				return;
 			}
 			if (!store.quotes.size) {
-				ctx.ui.notify(`No quote blocks (select text + ${quoteKey})`, "info");
+				ctx.ui.notify(emptyHint(), "info");
 				return;
 			}
 			// Read-only: pruneQuotes() has a side effect on an empty draft now, and this
@@ -1115,7 +1142,7 @@ export default function (pi: ExtensionAPI): void {
 	async function manageBlocks(ctx: ExtensionContext): Promise<void> {
 		if (!ctx.hasUI || ctx.mode !== "tui") return;
 		if (!store.quotes.size) {
-			ctx.ui.notify(`No quote blocks (select text + ${quoteKey})`, "info");
+			ctx.ui.notify(emptyHint(), "info");
 			return;
 		}
 		const draft = currentDraft();
@@ -1138,7 +1165,7 @@ export default function (pi: ExtensionAPI): void {
 		}
 	}
 
-	for (const key of keysFor("manage")) {
+	for (const key of manageKeys) {
 		pi.registerShortcut(key, {
 			description: "Manage quote blocks: preview, edit, remove, re-insert marker, or clear all",
 			handler: async (ctx) => manageBlocks(ctx),
