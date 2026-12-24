@@ -1,8 +1,7 @@
 {
 	"compilerOptions": {
 		"target": "ES2022",
-		"module": "NodeNext",
-		"moduleResolution": "NodeNext",
+		"module": "Preserve",
 		"lib": ["ES2023"],
 		"types": ["node"],
 		"strict": true,

@@ -28,7 +28,8 @@
  *
  * Design notes from debugging history (2026-10):
  *   - Only /reload hands blocks to another instance. Pi keeps the session
- *     manager across reloads, so it identifies the matching editor draft.
+ *     manager across reloads. Include the source path so two installations
+ *     sharing an editor cannot take each other's blocks.
  *   - pruneQuotes() must NOT prune when the draft is empty: on submit the
  *     TUI clears the editor BEFORE the input event fires, so an empty draft
  *     at that moment means "submitting", not "user deleted the markers".
@@ -147,7 +148,7 @@ interface QuoteStore {
 	quotes: Map<number, string>;
 	nextId: number;
 }
-const RELOAD = Symbol.for("pi.quoteBlocks.reload");
+const RELOAD = Symbol.for(`pi.quoteBlocks.reload:${import.meta.url.split(/[?#]/, 1)[0]}`);
 type Reloads = WeakMap<ExtensionContext["sessionManager"], QuoteStore>;
 const reloads: Reloads = (globalThis as Record<symbol, Reloads>)[RELOAD] ??= new WeakMap();
 
