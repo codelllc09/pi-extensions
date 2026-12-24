@@ -3,7 +3,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionUIContext, ModelRegistry } from "@earendil-works/pi-coding-agent";
-import { matchesKey } from "@earendil-works/pi-tui";
+import { getKeybindings, matchesKey } from "@earendil-works/pi-tui";
 import factory, { deadAltShiftKeys, keysFor, SHORTCUT } from "../quote-blocks";
 
 beforeEach(() => {
@@ -210,6 +210,57 @@ describe("shortcut configuration (PI_QUOTE_KEY_*)", () => {
 		expect(h.lastNote()).toContain("Alt+J");
 		await h.shortcuts["ctrl+alt+j"].handler(h.ctx);
 		expect(h.lastNote()).toContain("then press Alt+J.");
+	});
+
+	it("skips keys assigned to the manager, fold, or a reserved Pi action", async () => {
+		vi.stubEnv("PI_QUOTE_KEY_QUOTE", "alt+e,alt+h,ctrl+c,alt+j,ctrl+alt+j");
+		vi.stubEnv("PI_QUOTE_CLIPBOARD", "0");
+		vi.resetModules();
+		const { default: register } = await vi.importActual<typeof import("../quote-blocks")>("../quote-blocks");
+		const h = harness(register);
+		await h.shortcuts["alt+e"].handler(h.ctx);
+		expect(h.lastNote()).toContain("Alt+J");
+		await h.shortcuts["ctrl+alt+j"].handler(h.ctx);
+		expect(h.lastNote()).toContain("then press Alt+J.");
+		h.ctx.mode = "rpc";
+		await h.commands.quotes.handler("", h.ctx);
+		expect(h.lastNote()).toContain("Alt+J");
+	});
+
+	it("uses Pi's current bindings even after the factory ran", async () => {
+		vi.stubEnv("PI_QUOTE_KEY_QUOTE", "alt+x,alt+j");
+		const h = harness();
+		const spy = vi.spyOn(getKeybindings(), "getKeys");
+		try {
+			spy.mockImplementation(action => action === "app.interrupt" ? ["alt+x"] : []);
+			await h.shortcuts["alt+e"].handler(h.ctx);
+			expect(h.lastNote()).toContain("Alt+J");
+			spy.mockReturnValue([]);
+			await h.shortcuts["alt+e"].handler(h.ctx);
+			expect(h.lastNote()).toContain("Alt+X");
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("offers a remapping hint when all quote keys are taken", async () => {
+		vi.stubEnv("PI_QUOTE_KEY_QUOTE", "ctrl+c,alt+e");
+		const h = harness();
+		await h.shortcuts["alt+e"].handler(h.ctx);
+		expect(h.lastNote()).toContain("PI_QUOTE_KEY_QUOTE");
+		expect(h.lastNote()).not.toContain("Ctrl+C");
+	});
+
+	it("shows an available fold key or the unfold command on a collapsed card", async () => {
+		for (const [keys, hint] of [["alt+e,alt+x", "alt+x"], ["alt+e", "/quotes unfold"]]) {
+			vi.stubEnv("PI_QUOTE_KEY_FOLD", keys);
+			const h = harness();
+			await h.events.session_start({ reason: "startup" }, h.ctx);
+			h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "one" }] } }];
+			await h.commands.quote.handler("", h.ctx);
+			await h.commands.quotes.handler("fold", h.ctx);
+			expect(h.render().join(" ")).toContain(hint);
+		}
 	});
 
 	it("alt+shift+letter bindings warn only where pi-tui cannot match them", async () => {

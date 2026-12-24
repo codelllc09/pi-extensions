@@ -50,7 +50,7 @@ Windows 默认用 `Alt+R` 引用，其他平台用 `Alt+Q`。若 WSL 中 Pi 占�
 | `PI_QUOTE_CLIPBOARD` | 开 | `=0` 关闭剪贴板回退 |
 | `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | 关 / `quote-blocks-debug.log`（Windows 临时目录，其他平台为 `/tmp`） | 调试日志 |
 
-非空的键位设置优先于默认值。使用 Pi 的按键名称，多个键用逗号分隔。引用提示显示第一个配置的键。
+非空的键位设置优先于默认值。使用 Pi 的按键名称，多个键用逗号分隔。提示跳过 Pi 保留键和被后续操作占用的键（依次注册引用、折叠、管理）。
 pi-tui 1.10.0 起可通过 Kitty 键盘协议匹配 `alt+shift+<字母>`。更早版本会在启动时警告。
 
 ## 工作方式
