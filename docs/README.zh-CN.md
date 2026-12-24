@@ -32,6 +32,7 @@
 | [`pi-cc-extensions`](https://github.com/minuque/pi-cc-extensions) | Claude Code 风格的 TUI 输出 |
 | [`pi-cc-steer`](https://github.com/panbergco/pi-cc-steer) | Claude Code 风格的中途转向 |
 | [`pi-session-switch`](https://github.com/w-winter/dot314) | 会话选择器加实时预览（`/switch-session`） |
+| [`@howaboua/pi-live-voice`](https://github.com/IgorWarzocha/howaboua-agent-stuff) | 实时语音、听写和局域网远程控制 |
 | [`@narumitw/pi-usage`](https://github.com/narumiruna/pi-extensions) | 供应商用量、限额、重置时间、API 余额 |
 | [`@juicesharp/rpiv-ask-user-question`](https://github.com/juicesharp/rpiv-mono) | 带类型选项的结构化问卷 |
 | [`cc-safety-net`](https://github.com/kenryu42/cc-safety-net) | 拦截破坏性命令和敏感文件访问 |
