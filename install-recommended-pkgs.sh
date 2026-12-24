@@ -44,7 +44,7 @@ done
 install_locked
 if [[ $dry == 0 && $FAILED == 0 ]]; then
 	run_installer_python - "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json" <<'PY'
-import json, os, sys, tempfile, time
+import codecs, json, os, sys, tempfile, time
 from pathlib import Path
 
 # Pi locks the settings path, even when it points to a symlink.
@@ -60,7 +60,9 @@ for attempt in range(10):
         time.sleep(0.02)
 
 try:
-    settings = json.loads(path.read_text(encoding="utf-8"))
+    raw = path.read_bytes()
+    encoding = "utf-8-sig" if raw.startswith(codecs.BOM_UTF8) else "utf-8"
+    settings = json.loads(raw.decode(encoding))
     packages = settings.get("packages", [])
     changed = False
     for i, entry in enumerate(packages):
@@ -78,7 +80,7 @@ try:
             sys.exit("Pi settings are read-only.")
         with tempfile.TemporaryDirectory(dir=target.parent) as staging:
             temp = Path(staging) / "settings.json"
-            with temp.open("w", encoding="utf-8", newline="") as file:
+            with temp.open("w", encoding=encoding, newline="") as file:
                 file.write(content)
             if os.name != "nt":
                 temp.chmod(target.stat().st_mode)

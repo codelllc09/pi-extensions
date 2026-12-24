@@ -106,6 +106,18 @@ run recommended
 [[ $(cat "$calls") != *'pi install npm:@narumitw/pi-usage'* ]]
 grep -Fq '!skills/council-mode/**' "$settings"
 
+# Both Pi and npm accept a UTF-8 BOM. A settings update must keep it.
+bom=$'\xef\xbb\xbf'
+printf '%s%s\n' "$bom" '{"packages":["npm:a","npm:pi-subagents"]}' > "$settings"
+printf '%s%s\n' "$bom" '{"dependencies":{"a":"1.0.0","pi-subagents":"1.0.0"}}' > "$PI_CODING_AGENT_DIR/npm/package.json"
+run these
+[[ $output == *'1 from lockfile, 0 failed' ]]
+[[ $(grep -v '^npm ' "$calls") == 'pi install ./packages/b' ]]
+run recommended
+[[ $output == *'1 from lockfile, 0 failed' && $(cat "$calls") != *'pi install npm:pi-subagents'* ]]
+[[ $(cat "$settings") == "$bom{"* ]]
+grep -Fq '!skills/council-mode/**' "$settings"
+
 # Explicit filters (including an empty allowlist) belong to the user.
 cat > "$settings" <<'JSON'
 {"theme":"中文","packages":[
