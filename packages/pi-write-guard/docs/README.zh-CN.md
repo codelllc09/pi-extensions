@@ -21,6 +21,8 @@ session. Read it first, then overwrite — or use edit for targeted changes.
 
 按 Pi 的规则处理 `file://`、`~` 和文件名中的空格。Pi 1.10 去掉开头的一个 `@` 并将 Unicode 空格转为普通空格，Pi 1.11 原样保留。Windows 下还按文件系统实际名称匹配大小写，支持 Git Bash、WSL 和 Cygwin 盘符路径。
 
+在 Pi 1.10 和 1.11 中，使用备用 Unicode 拼写读取成功时，只记录 Pi 选中的文件。读取期间若目标或修改时间发生变化，写入前需重新读取。
+
 ## 安装
 
 ```bash

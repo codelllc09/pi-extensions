@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -76,6 +76,83 @@ it("keeps literal names distinct on Pi 1.11", async () => {
 				vi.doUnmock("@earendil-works/pi-coding-agent");
 			}
 		}
+	}
+});
+
+it("records the spelling opened by the installed Pi read tool", async () => {
+	const { createReadTool } = await import("@earendil-works/pi-coding-agent");
+	const read = createReadTool(cwd);
+	const session = await instance();
+	for (const [requested, actual] of [
+		["café.md", "cafe\u0301.md"],
+		["d'écran.md", "d’e\u0301cran.md"],
+		[pathToFileURL(join(cwd, "l'été #1.md")).href, "l’été #1.md"],
+	]) {
+		await session.start();
+		writeFileSync(join(cwd, actual), "chosen by Pi");
+		const event = await session.call("read", requested);
+		const result = await read.execute("read", { path: requested });
+		expect(result.content[0]).toMatchObject({ text: "chosen by Pi" });
+		await session.finish(event);
+		expect(await session.gate(actual)).toBeUndefined();
+	}
+});
+
+it("keeps a literal name separate from fallback spellings", async () => {
+	const literal = "d'été.md", curly = "d’été.md", decomposed = literal.normalize("NFD");
+	for (const name of [literal, curly, decomposed]) writeFileSync(join(cwd, name), name);
+	const session = await instance();
+	await session.start();
+	await session.read(literal);
+	expect(await session.gate(literal)).toBeUndefined();
+	expect(await session.gate(curly)).toMatchObject({ block: true });
+	expect(await session.gate(decomposed)).toMatchObject({ block: true });
+});
+
+it("does not transfer a pending read to a file created under the requested spelling", async () => {
+	const requested = "l'ami.md", actual = "l’ami.md";
+	writeFileSync(join(cwd, actual), "read this");
+	const session = await instance();
+	const event = await session.call("read", requested);
+	writeFileSync(join(cwd, requested), "created later");
+	await session.finish(event);
+	expect(await session.gate(requested)).toMatchObject({ block: true });
+	expect(await session.gate(actual)).toMatchObject({ block: true });
+});
+
+it("keeps an in-flight read from approving a newer revision", async () => {
+	const session = await instance();
+	const pending = await session.call("read");
+	writeFileSync(join(cwd, file), "changed during read");
+	utimesSync(join(cwd, file), 10, 10);
+	await session.finish(pending);
+	expect(await session.gate()).toMatchObject({ block: true });
+	await session.read();
+	expect(await session.gate()).toBeUndefined();
+});
+
+it("uses Pi 1.11 fallback order for read and edit, without changing write paths", async () => {
+	vi.doMock("@earendil-works/pi-coding-agent", () => ({ VERSION: "1.11.0" }));
+	try {
+		const session = await instance();
+		for (const tool of ["read", "edit"]) {
+			for (const [requested, actual] of [
+				["a\u00a0b.md", "a b.md"],
+				["shot 9 PM.png", "shot 9\u202fPM.png"],
+				["d'été.md", "d'e\u0301te\u0301.md"],
+			]) {
+				await session.start();
+				writeFileSync(join(cwd, actual), "actual");
+				writeFileSync(join(cwd, "d’été.md"), "other candidate");
+				await session.result(tool, requested);
+				expect(await session.gate(actual)).toBeUndefined();
+				expect(await session.gate("d’été.md")).toMatchObject({ block: true });
+				// A write to a new spelling must still create a new file.
+				expect(await session.gate(requested)).toBeUndefined();
+			}
+		}
+	} finally {
+		vi.doUnmock("@earendil-works/pi-coding-agent");
 	}
 });
 
