@@ -12,11 +12,15 @@ import { STATUS_DIR, statusPath, type Task, withTaskLock, writeStatusAtomic } fr
 
 // 1. Connect the plugin to pi
 
-// Each plugin instance needs its own timer and reminder history.
+// In-flight commands keep their original watcher, even after a restart.
 export default function taskwatcher(pi: ExtensionAPI) {
-	const watcher = new TaskWatcher(pi);
-
-	pi.on("session_start", (_event, ctx) => watcher.start(ctx));
+	let watcher = new TaskWatcher(pi);
+	pi.on("session_start", (_event, ctx) => {
+		const id = sessionIdOf(ctx);
+		if (watcher.context && (watcher.context !== ctx || watcher.sessionId !== id)) watcher.stop();
+		if (watcher.closed) watcher = new TaskWatcher(pi);
+		watcher.start(ctx, id);
+	});
 	pi.on("session_shutdown", () => watcher.stop());
 
 	// The user types /task-status. The model calls task_progress.
@@ -28,6 +32,14 @@ export default function taskwatcher(pi: ExtensionAPI) {
 		...progressTool,
 		execute: (_callId, params) => watcher.handleTool(params),
 	});
+}
+
+function sessionIdOf(ctx: ExtensionContext) {
+	try {
+		return ctx.sessionManager?.getSessionId();
+	} catch {
+		return undefined; // Some hosts have no session ID.
+	}
 }
 
 class TaskWatcher {
@@ -44,14 +56,16 @@ class TaskWatcher {
 		this.pi = pi;
 	}
 
-	start(ctx: ExtensionContext) {
-		this.context = ctx;
-		try {
-			this.sessionId = ctx.sessionManager?.getSessionId();
-		} catch {
-			this.sessionId = undefined; // Some hosts have no session ID.
-		}
+	// Commands can run before the first session_start.
+	readonly lifetime = new AbortController();
 
+	get closed() {
+		return this.lifetime.signal.aborted;
+	}
+
+	start(ctx: ExtensionContext, id?: string) {
+		this.context = ctx;
+		this.sessionId = id;
 		this.scheduleRefresh(0);
 		if (envIssues.length) {
 			notify(ctx, `[task-status] ignored invalid env: ${envIssues.join("; ")}`, "error");
@@ -59,8 +73,10 @@ class TaskWatcher {
 	}
 
 	stop() {
+		this.lifetime.abort(new Error("task session closed"));
 		clearTimeout(this.timer);
 		this.timer = undefined;
+		this.context = undefined;
 	}
 
 	scheduleRefresh(delay: number) {
@@ -88,6 +104,7 @@ class TaskWatcher {
 			(globalThis as any).__taskStatusTestHook?.("refresh");
 			const { tasks, truncated, dirError } = await readStatusDir(this.badFiles);
 
+			if (this.closed) return;
 			this.reportDirectoryError(ctx, dirError);
 			this.reportOwnerlessTasks(ctx, tasks);
 			this.reportFileProblems(ctx, truncated);
@@ -98,6 +115,7 @@ class TaskWatcher {
 			await this.remindStalledTasks(ctx, sessionTasks);
 			this.consecutiveFailures = 0;
 		} catch (error) {
+			if (this.closed) return;
 			this.consecutiveFailures++;
 			if (this.consecutiveFailures % FAIL_NOTIFY_EVERY === 0) {
 				notify(ctx,
@@ -178,6 +196,7 @@ class TaskWatcher {
 			// Ownerless tasks reach this point only if the user opted in or isolation is off.
 			const needsClaim = this.isolationEnabled() && !task.owner;
 			const current = needsClaim ? await this.claimBeforeReminder(ctx, task) : task;
+			if (this.closed) return;
 			if (!current) continue;
 
 			try {
@@ -202,17 +221,18 @@ class TaskWatcher {
 		try {
 			const claimed = await withTaskLock(id, async () => {
 				const task = await readTask(id);
+				if (this.closed) return;
 				if (!task || task.owner || task.updated !== snapshot.updated) return;
 				if (isDone(task) || task.kind === "bg" || !this.sessionId) return;
 				task.owner = this.sessionId;
-				await writeStatusAtomic(task);
+				await writeStatusAtomic(task, this.lifetime.signal);
 				return task;
 			});
 			this.reportedClaimFailures.delete(id);
 			return claimed;
 		} catch (error) {
 			// Never send an unconfirmed reminder. Retry on the next poll.
-			if (this.reportedClaimFailures.has(id)) return;
+			if (this.closed || this.reportedClaimFailures.has(id)) return;
 			this.reportedClaimFailures.add(id);
 			notify(ctx, `[task-status] cannot claim "${id}" for reminder: ${String(error).slice(0, 160)}`, "error");
 		}
@@ -292,6 +312,7 @@ class TaskWatcher {
 	// 6. Handle /task-status
 
 	async handleCommand(args: string, ctx: ExtensionContext) {
+		if (this.closed) return;
 		const input = (args ?? "").trim();
 		const [action, id] = input.split(/\s+/);
 		if (input === "clear") {
@@ -306,9 +327,9 @@ class TaskWatcher {
 			try {
 				const message = await withTaskLock(id, () => this.changeOwner(action, id, "command"));
 				await this.refresh(ctx);
-				ctx.ui.notify(message, "info");
+				if (!this.closed) ctx.ui.notify(message, "info");
 			} catch (error) {
-				ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+				if (!this.closed) ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
 			}
 			return;
 		}
@@ -319,10 +340,11 @@ class TaskWatcher {
 		let removed = 0;
 		try {
 			for (const name of await fs.readdir(STATUS_DIR)) {
+				if (this.closed) return;
 				if (!name.endsWith(".json")) continue;
 				try {
 					const id = path.basename(name, ".json");
-					await withTaskLock(id, () => fs.unlink(path.join(STATUS_DIR, name)));
+					await this.removeStatus(id, false);
 					removed++;
 				} catch {
 					// Continue clearing other files. Report only successful removals.
@@ -331,18 +353,21 @@ class TaskWatcher {
 		} catch {
 			// The refresh below reports directory errors.
 		}
+		if (this.closed) return;
 		this.badFiles.clear();
 		this.reportedFiles.clear();
 		this.reportedOwnerless.clear();
 		this.fileLimitReported = false;
 		await this.refresh(ctx);
-		ctx.ui.notify(`Removed ${removed} task status file(s)`, "info");
+		if (!this.closed) ctx.ui.notify(`Removed ${removed} task status file(s)`, "info");
 	}
 
 	async showTaskList(ctx: ExtensionContext) {
 		// A refresh may claim a task. Read the current owners for the full listing.
 		await this.refresh(ctx);
+		if (this.closed) return;
 		const { tasks, truncated, dirError } = await readStatusDir(this.badFiles);
+		if (this.closed) return;
 		const rows: string[] = [];
 		if (!tasks.length && !this.badFiles.size) {
 			rows.push(`No task statuses (dir: ${STATUS_DIR})`);
@@ -386,6 +411,7 @@ class TaskWatcher {
 		}
 
 		try {
+			this.lifetime.signal.throwIfAborted();
 			let text: string;
 			const action = params.action;
 			switch (action) {
@@ -394,7 +420,7 @@ class TaskWatcher {
 					text = await withTaskLock(id, () => this.changeOwner(action, id, "tool"));
 					break;
 				case "remove":
-					await withTaskLock(id, () => fs.rm(statusPath(id), { force: true }));
+					await this.removeStatus(id, true);
 					text = `removed status for "${id}"`;
 					break;
 				case "set":
@@ -417,9 +443,18 @@ class TaskWatcher {
 		}
 	}
 
+	// A session can close while we are waiting for the task lock.
+	removeStatus(id: string, force: boolean) {
+		return withTaskLock(id, () => {
+			this.lifetime.signal.throwIfAborted();
+			return fs.rm(statusPath(id), { force });
+		});
+	}
+
 	// Both the command and the tool use these ownership rules.
 	async changeOwner(action: "claim" | "release", id: string, source: "command" | "tool") {
 		const task = await readTask(id);
+		this.lifetime.signal.throwIfAborted();
 		if (action === "claim" && !this.sessionId) {
 			throw new Error("claim needs a session id (isolation unavailable in this session)");
 		}
@@ -430,7 +465,7 @@ class TaskWatcher {
 		}
 		if (action === "release") {
 			delete task.owner;
-			await writeStatusAtomic(task);
+			await writeStatusAtomic(task, this.lifetime.signal);
 			return `released "${id}" — ownerless again (hidden here unless PI_TASK_SHOW_OWNERLESS=1)`;
 		}
 
@@ -441,7 +476,7 @@ class TaskWatcher {
 			throw new Error(`"${id}" belongs to another conversation — ${hint}`);
 		}
 		task.owner = this.sessionId;
-		await writeStatusAtomic(task);
+		await writeStatusAtomic(task, this.lifetime.signal);
 		return source === "command"
 			? `claimed "${id}" — its chip now belongs to this conversation`
 			: `claimed "${id}" — its chip and watchdog now belong to this conversation`;
@@ -449,6 +484,7 @@ class TaskWatcher {
 
 	async updateProgress(id: string, params: ProgressInput) {
 		const previous = await readTask(id);
+		this.lifetime.signal.throwIfAborted();
 		const total = params.total;
 		const label = params.label ?? previous?.label ?? id;
 		let task: Task;
@@ -460,7 +496,7 @@ class TaskWatcher {
 			task = { id, label, done, total, updated: nowSec() };
 			if (params.note) task.note = params.note;
 			if (this.isolationEnabled()) task.owner = this.sessionId;
-			await writeStatusAtomic(task);
+			await writeStatusAtomic(task, this.lifetime.signal);
 			return setInstructions(task, this.cliPath);
 		}
 
@@ -498,7 +534,7 @@ class TaskWatcher {
 		}
 		if (params.note) task.note = params.note;
 		task.updated = nowSec();
-		await writeStatusAtomic(task);
+		await writeStatusAtomic(task, this.lifetime.signal);
 
 		// Updating a task from an older writer does not claim it.
 		if (previous && !this.canWatch(previous) && !previous.owner) {
