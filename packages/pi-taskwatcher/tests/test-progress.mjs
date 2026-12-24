@@ -46,8 +46,8 @@ function binding(t) {
 		lines, reminders,
 		bind(next = id) { id = next; handlers.session_start({}, ctx()); },
 		invalidate() { valid = false; },
-		scan: () => list("", ctx()),
-		call: (action, id) => tool.execute(action, { action, id, total: 4 }),
+		scan: (args = "") => list(args, ctx()),
+		call: (action, id) => tool.execute(action, { action, id, total: 4 }, undefined, undefined, ctx()),
 	};
 }
 
@@ -89,6 +89,40 @@ test("disposing an SDK runner while waiting for a lock cannot delete a task", as
 	session.invalidate();
 	assert.equal((await pending).isError, true);
 	assert.equal(JSON.parse(await fs.readFile(statusPath("old"), "utf8")).owner, "one");
+});
+
+for (const action of ["set", "bump", "done", "remove", "clear"]) {
+	test(`disposing before the first bind cancels a pending ${action}`, async t => {
+		const session = binding(t);
+		const original = JSON.stringify({ id: "old", done: 1, total: 3 });
+		await fs.writeFile(statusPath("old"), original);
+		const pending = action === "clear" ? session.scan("clear") : session.call(action, "old");
+		session.invalidate();
+		const result = await pending;
+		if (action !== "clear") assert.equal(result.isError, true);
+		assert.equal(await fs.readFile(statusPath("old"), "utf8"), original);
+		assert.deepEqual(session.lines, []);
+		assert.deepEqual(session.reminders, []);
+	});
+}
+
+test("unbound tools do not start the UI or assign owners before the session binds", async t => {
+	const session = binding(t);
+	assert.ok(!(await session.call("set", "old")).isError);
+	assert.equal(JSON.parse(await fs.readFile(statusPath("old"), "utf8")).owner, undefined);
+	assert.deepEqual(session.lines, []);
+	const pending = session.call("set", "later");
+	session.bind();
+	assert.ok(!(await pending).isError);
+	assert.equal(JSON.parse(await fs.readFile(statusPath("later"), "utf8")).owner, "one");
+});
+
+test("binding a different session cancels a pending unbound tool", async t => {
+	const session = binding(t);
+	const pending = session.call("set", "old");
+	session.bind("two");
+	assert.equal((await pending).isError, true);
+	await assert.rejects(fs.stat(statusPath("old")), { code: "ENOENT" });
 });
 
 test("a disposed SDK runner cannot claim an ownerless task during a scan", async t => {
