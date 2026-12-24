@@ -60,6 +60,8 @@ export const MIN_PI_VERSION = "1.0.3";
  * only: every version at or above MIN_PI_VERSION runs the capability probe in getRenderer
  * and falls back to the clipboard if it fails. */
 export const TESTED_PI_VERSIONS = ["1.0.3", "1.4.0", "1.7.0", "1.8.0"];
+/** First pi-tui version whose Kitty CSI-u matcher resolves alt+shift+<key>. */
+export const ALT_SHIFT_KEY_VERSION = "1.10.0";
 const WINDOWS = process.platform === "win32";
 // Pi uses Alt+Q for the queue on Windows. Keep the existing key on Linux.
 export const SHORTCUT = WINDOWS ? "alt+r" : "alt+q"; // remap via PI_QUOTE_KEY_QUOTE
@@ -99,18 +101,25 @@ export function keysFor(action: KeyAction): KeyId[] {
 	return keys.length > 0 ? (keys as KeyId[]) : [KEY_DEFAULTS[action]];
 }
 
-/** pi-tui 1.4.0–1.8.0 cannot match alt+shift+letter/digit in ANY encoding (legacy
+/** pi-tui before 1.10.0 cannot match alt+shift+letter/digit in ANY encoding (legacy
  * ESC+uppercase has no key id; kitty CSI-u forms collapse the shifted letter
- * onto the base key and collide with plain alt+<key>) — warn rather than let
- * a configured key sit silently dead. */
+ * onto the base key and collide with plain alt+<key>). 1.10.0+ matches the
+ * CSI-u form directly, so only warn where the binding would stay dead. */
 const DEAD_KEY_PATTERN = /^alt\+shift\+[a-z0-9]$/;
-function warnDeadKeys(ctx: ExtensionContext): void {
-	const dead = (Object.keys(KEY_DEFAULTS) as KeyAction[]).flatMap((action) =>
+function altShiftKeySupported(version: string): boolean {
+	return versionAtLeast(version, ALT_SHIFT_KEY_VERSION);
+}
+export function deadAltShiftKeys(version: string): string[] {
+	if (altShiftKeySupported(version)) return [];
+	return (Object.keys(KEY_DEFAULTS) as KeyAction[]).flatMap((action) =>
 		keysFor(action).filter((key) => DEAD_KEY_PATTERN.test(key)).map((key) => `${action}: ${key}`),
 	);
+}
+function warnDeadKeys(ctx: ExtensionContext): void {
+	const dead = deadAltShiftKeys(VERSION);
 	if (dead.length > 0 && ctx.hasUI) {
 		ctx.ui.notify(
-			`Quote blocks: these configured keys match no terminal encoding in pi-tui 1.4.0–1.8.0 and stay dead: ${dead.join(", ")}. Use alt+<key>, ctrl+alt+<key>, … instead.`,
+			`Quote blocks: these configured keys match no terminal encoding before pi-tui ${ALT_SHIFT_KEY_VERSION} and stay dead: ${dead.join(", ")}. Use alt+<key>, ctrl+alt+<key>, … instead.`,
 			"warning",
 		);
 	}

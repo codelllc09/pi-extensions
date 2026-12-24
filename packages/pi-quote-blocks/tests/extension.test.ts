@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tmpdir } from "node:os";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { matchesKey } from "@earendil-works/pi-tui";
-import factory, { keysFor, SHORTCUT } from "../quote-blocks";
+import factory, { deadAltShiftKeys, keysFor, SHORTCUT } from "../quote-blocks";
 
 beforeEach(() => {
 	for (const name of ["PI_QUOTE_KEY_QUOTE", "PI_QUOTE_KEY_FOLD", "PI_QUOTE_KEY_MANAGE"]) {
@@ -199,13 +199,15 @@ describe("shortcut configuration (PI_QUOTE_KEY_*)", () => {
 		expect(h.lastNote()).toContain(process.platform === "win32" ? "Alt+J" : "Alt+Q");
 	});
 
-	it("configured alt+shift+letter warns as a dead binding at session start", async () => {
+	it("alt+shift+letter bindings warn only where pi-tui cannot match them", async () => {
 		process.env.PI_QUOTE_KEY_MANAGE = "alt+shift+e";
+		expect(deadAltShiftKeys("1.8.0")).toEqual(["manage: alt+shift+e"]);
+		expect(deadAltShiftKeys("1.10.0")).toEqual([]);
+
 		const h = harness();
 		await h.events.session_start({ type: "session_start" }, h.ctx);
 		const warning = h.notes.find(([type]) => type === "warning")?.[1] ?? "";
-		expect(warning).toContain("alt+shift+e");
-		expect(warning).toContain("dead");
+		expect(warning).not.toContain("dead"); // devDeps pin pi-tui 1.10.0
 	});
 });
 
@@ -214,7 +216,7 @@ describe("extension factory", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("fold binding: alt+h parses everywhere and is free of pi built-ins; alt+shift+q stays dead", () => {
+	it("fold binding: alt+h parses everywhere and is free of pi built-ins; alt+shift+q matches under Kitty CSI-u", () => {
 		// Snapshot of pi 1.4.0 default alt+* keys (KEYBINDINGS: TUI editor
 		// readline-style keys + app actions + Windows variants), re-verified for
 		// 1.7.0, 1.8.0 and 1.10.0 (keybindings.js).
@@ -229,17 +231,17 @@ describe("extension factory", () => {
 		expect(builtinAltKeys).not.toContain("alt+e");
 		expect(builtinAltKeys).not.toContain("alt+r");
 		expect(matchesKey("\x1bh", "alt+h")).toBe(true);
-		// Verified against pi-tui 1.4.0's matcher:
-		// - legacy: ESC + uppercase Q has no key id
-		// - kitty "\x1b[113:81;3u"/"\x1b[113;3u" normalize the shifted letter
-		//   back to lowercase and match plain alt+q
-		// - kitty "\x1b[81;3u" matches nothing
+		// pi-tui before 1.10.0 collapsed the Kitty CSI-u shifted letter onto the
+		// base key and matched alt+q (quote selection!), not alt+shift+q; 1.10.0
+		// matches the CSI-u form directly. Legacy ESC+uppercase still matches nothing.
 		expect(matchesKey("\x1bQ", "alt+shift+q")).toBe(false);
-		expect(matchesKey("\x1bQ", "alt+shift+q")).toBe(false);
+		expect(matchesKey("\x1b[113;4u", "alt+shift+q")).toBe(true);
+		expect(matchesKey("\x1b[113:81;4u", "alt+shift+q")).toBe(true);
+		expect(matchesKey("\x1b[113;4u", "alt+q")).toBe(false);
 		expect(matchesKey("\x1b[113:81;3u", "alt+shift+q")).toBe(false);
 		expect(matchesKey("\x1b[113;3u", "alt+shift+q")).toBe(false);
 		expect(matchesKey("\x1b[81;3u", "alt+shift+q")).toBe(false);
-		expect(matchesKey("\x1b[113:81;3u", "alt+q")).toBe(true); // the collision
+		expect(matchesKey("\x1b[113:81;3u", "alt+q")).toBe(true); // alt-only still matches
 	});
 
 	it("registers shortcuts, commands, and lifecycle events", () => {

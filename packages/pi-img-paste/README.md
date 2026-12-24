@@ -8,9 +8,10 @@ view it inside the terminal.
 
 ## How it works
 
-Pi saves each image pasted with `Ctrl+V` as `pi-clipboard-<uuid>.<ext>` in
-the system temporary directory. The editor shows `[fig1]`, `[fig2]`, and
-so on. On submit, the labels resolve to image paths.
+Pi's own `Ctrl+V` writes pasted clipboard images to
+`os.tmpdir()/pi-clipboard-<uuid>.<ext>` (`/tmp/...` on Linux). The editor
+shows `[fig1]`, `[fig2]`, and so on immediately. On submit, the labels
+resolve to image paths:
 
 - **vision model**: the image is attached, and the path stays in the text
   as `[image: <path>]`.

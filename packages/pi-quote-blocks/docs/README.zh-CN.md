@@ -51,7 +51,7 @@ Windows 默认用 `Alt+R` 引用，其他平台用 `Alt+Q`。若 WSL 中 Pi 占�
 | `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | 关 / `quote-blocks-debug.log`（Windows 临时目录，其他平台为 `/tmp`） | 调试日志 |
 
 非空的键位设置优先于默认值。使用 Pi 的按键名称，多个键用逗号分隔。
-`alt+shift+<字母>` 在 pi-tui 1.4.0–1.8.0 中都无法匹配任何编码，配置后启动时会警告。
+pi-tui 1.10.0 起可通过 Kitty 键盘协议匹配 `alt+shift+<字母>`。更早版本会在启动时警告。
 
 ## 工作方式
 
