@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # Shared by install-these-pkgs.sh / install-recommended-pkgs.sh (source it, do not run).
 #
-# Rule: an npm source already declared in settings.json is NOT passed to `pi install` —
-# pi resolves @latest and rewrites agent/npm/package.json + package-lock.json, which
-# defeats the lockfile. Declared packages are installed once, at the end, by a bare
-# `npm install` inside agent/npm (lock-pinned). Undeclared sources still go through
-# `pi install` so they get added to settings.json; local-path sources always do
-# (idempotent for existing entries, no npm involved).
+# Match npm sources by name, as Pi does. Install declared dependencies once
+# via the agent lockfile. When restoring a missing dependency, pass the full
+# configured source to Pi so adding the bare name cannot erase a version.
 
 agent_dir() { realpath -m "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"; }
 
@@ -19,7 +16,7 @@ run_installer_python() {
 }
 
 # Only an absent declaration or dependency (exit 3) permits a fresh install.
-# A broken lock check must not silently resolve a pinned package to latest.
+# In that case print the exact source to install. An error never allows an upgrade.
 locked() {
 	run_installer_python - "$(agent_dir)/settings.json" "$(agent_dir)/npm/package.json" "$1" <<'PY'
 import json, sys
@@ -36,35 +33,44 @@ try:
     packages = read(settings).get("packages", [])
     if not isinstance(packages, list):
         raise ValueError("expected a packages list")
-    if not any((e["source"] if isinstance(e, dict) else e) == src for e in packages):
-        sys.exit(3)
-    deps = read(pkgjson).get("dependencies", {})
-    if not isinstance(deps, dict):
-        raise ValueError("expected a dependencies object")
+    # Both installers request bare names, including npm:@scope/name.
+    matches = set()
+    for entry in packages:
+        source = entry["source"] if isinstance(entry, dict) else entry
+        if not isinstance(source, str):
+            raise ValueError("expected a package source")
+        if source == src or source.startswith(src + "@"):
+            matches.add(source)
+    if matches:
+        deps = read(pkgjson).get("dependencies", {})
+        if not isinstance(deps, dict):
+            raise ValueError("expected a dependencies object")
+        if src[4:] in deps:
+            sys.exit(0)
+        if len(matches) > 1:
+            raise ValueError("conflicting npm versions")
+        src = matches.pop()
+    sys.stdout.write(src)
+    sys.exit(3)
 except (OSError, ValueError, AttributeError, KeyError) as error:
     sys.exit(f"Cannot check {src}: {error}")
-name = src[4:]  # strip npm:
-if name.startswith("@"):
-    name = "@" + name[1:].split("@")[0]
-else:
-    name = name.split("@")[0]
-sys.exit(0 if name in deps else 3)
 PY
 }
 
 # install_pkg <source> <label>
 install_pkg() {
-	local src="$1" label="${2:-$1}"
+	local src="$1" label="${2:-$1}" configured
 	if [[ $src == npm:* ]]; then
-		if locked "$src"; then
+		if configured=$(locked "$src"); then
 			echo "locked: $src (installed from package-lock.json)"
 			LOCKED=$((LOCKED + 1))
 			return 0
-		elif [[ $? != 3 ]]; then
+		elif [[ $? != 3 || -z $configured ]]; then
 			echo "FAILED: cannot check lock for $label" >&2
 			FAILED=$((FAILED + 1))
 			return 0
 		fi
+		src=$configured
 	fi
 	echo "pi install $src"
 	[[ $DRY == 1 ]] && return 0
