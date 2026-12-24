@@ -37,9 +37,13 @@ export const NOTE =
 	"ls -la / stat / readlink -f.";
 
 /** Whether a shell command is a read-only inspection that throws stderr away. */
-export function shouldWarn(command: string): boolean {
+export function shouldWarn(command: string, platform = process.platform): boolean {
 	if (!/\s2>(\/dev\/null|&-)/.test(command)) return false;
-	// Split on separators; mis-splitting inside quotes only makes the check more conservative.
+	// Git Bash accepts quoted Windows paths. Keep spaces in executable names
+	// and git -C directories from splitting one argument into several words.
+	if (platform === "win32") {
+		command = command.replace(/"[^"]*"|'[^']*'/g, arg => arg.slice(1, -1).replace(/[\s;&|]/g, "_"));
+	}
 	const segments = command.split(/\n|&&|\|\||;|&|\|/);
 	for (const raw of segments) {
 		// Skip env assignments, common prefixes and shell keywords, then take the first word.
@@ -47,7 +51,9 @@ export function shouldWarn(command: string): boolean {
 			.replace(/^\s*[{(]+/, "")
 			.match(/^\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)*(?:(?:sudo|nice|command|env|nohup|time|timeout(?:\s+-?\S+)?|do|then|else|elif|if|while|until|!)\s+)*([^\s]+)/);
 		if (!m) continue;
-		const word = m[1].replace(/^.*\//, "");
+		const word = platform === "win32"
+			? m[1].replace(/^.*[\\/]/, "").replace(/\.exe$/i, "").toLowerCase()
+			: m[1].replace(/^.*\//, "");
 		if (INSPECT.has(word)) return true;
 		if (word === "git") {
 			const sub = raw.slice(raw.indexOf(m[1]) + m[1].length).match(/^\s+(?:-C\s+\S+\s+|--\S+\s+)*([a-z-]+)/);

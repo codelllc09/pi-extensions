@@ -23,6 +23,8 @@ redirect or use ls -la / stat / readlink -f.
 - 命令某一段的首词是只读检查命令：`ls`、`cat`、`stat`、`readlink`、`test` / `[`、`find`、`grep` / `rg`、`wc`、`head`、`tail`、`diff`、`jq`……或 git 的只读子命令（`status`、`log`、`rev-parse`……）；
 - 命令含 `2>/dev/null` 或 `2>&-`。`2>&1` 不吞 stderr，不算。
 
+Windows 的 Git Bash 下也识别 `ls.exe`、`git.exe` 等命令及带空格的引号路径。
+
 提醒同时写进 `structuredContent.output`，codemode 脚本打印嵌套 bash 结果时也能看到。
 
 ## 安装

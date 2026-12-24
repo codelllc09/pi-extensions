@@ -22,6 +22,24 @@ describe("shouldWarn", () => {
 		}
 	});
 
+	it("recognizes Windows executable names only on Windows", () => {
+		for (const cmd of [
+			"git.exe status 2>/dev/null",
+			"rg.EXE term . 2>&-",
+			"ls.exe missing 2>/dev/null",
+			'"/c/Program Files/Git/bin/git.exe" -C "D:/my repo" log 2>/dev/null',
+			"cd project && 'C:\\Program Files\\Git\\usr\\bin\\stat.exe' file 2>/dev/null",
+		]) {
+			expect(shouldWarn(cmd, "win32"), cmd).toBe(true);
+			expect(shouldWarn(cmd, "linux"), cmd).toBe(false);
+			expect(shouldWarn(cmd), cmd).toBe(process.platform === "win32");
+		}
+		for (const cmd of ["git.exe commit 2>/dev/null", 'echo "a & ls.exe" 2>/dev/null', "echo git.exe status 2>/dev/null",
+			"ls.exe a 2>&1", "git.exe.exe status 2>&-", "rg.exe foo 2>nul"]) {
+			expect(shouldWarn(cmd, "win32"), cmd).toBe(false);
+		}
+	});
+
 	it("leaves other commands alone", () => {
 		for (const cmd of [
 			"ls -la x 2>&1",

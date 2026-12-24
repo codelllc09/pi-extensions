@@ -31,6 +31,9 @@ All of these hold:
 - the command contains `2>/dev/null` or `2>&-`. `2>&1` keeps stderr, so it does
   not count.
 
+Git Bash on Windows also accepts executable names such as `ls.exe` and
+`git.exe`, including quoted paths with spaces.
+
 The note is also added to `structuredContent.output`, so codemode scripts that
 print a nested bash result show it too.
 
