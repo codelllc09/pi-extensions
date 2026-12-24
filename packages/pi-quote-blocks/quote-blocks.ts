@@ -145,11 +145,15 @@ dbg("module evaluated");
 
 // ---- Per-session handoff across /reload in the same process ----
 
+// Give each revision its own identity. An editor can outlive a block,
+// even when a new block reuses the same marker and text.
+type QuoteBlock = { readonly raw: string };
+
 interface QuoteStore {
 	closed?: boolean;
-	quotes: Map<number, string>;
+	quotes: Map<number, QuoteBlock>;
 	nextId: number;
-	pendingSubmit?: Map<number, string>;
+	pendingSubmit?: Map<number, QuoteBlock>;
 	foldOverride?: "expanded" | "folded";
 	preview?: { width: number; order: string; lines: string[] };
 }
@@ -157,7 +161,7 @@ interface QuoteStore {
 // Pi delivers one start event to all copies in the same editor. Shortcuts,
 // commands and input handlers can come from different copies of the plugin.
 // Only the next reload may consume a draft saved without a start event.
-const DRAFTS = Symbol.for("pi.quoteBlocks.drafts.v1");
+const DRAFTS = Symbol.for("pi.quoteBlocks.drafts.v2");
 type Drafts = WeakMap<ExtensionContext["sessionManager"], { start?: object; key?: string; store: QuoteStore }>;
 const drafts: Drafts = (globalThis as Record<symbol, Drafts>)[DRAFTS] ??= new WeakMap();
 
@@ -493,7 +497,7 @@ export default function (pi: ExtensionAPI): void {
 		const theme = currentCtx?.ui.theme as ThemeLike | undefined;
 		const fg = (c: string, t: string) => (theme ? theme.fg(c, t) : t);
 		const totalLines = [...store.quotes.values()].reduce(
-			(sum, raw) => sum + Math.min(raw.replace(/\r\n?/g, "\n").split("\n").length, MAX_PREVIEW_LINES) + 2,
+			(sum, { raw }) => sum + Math.min(raw.replace(/\r\n?/g, "\n").split("\n").length, MAX_PREVIEW_LINES) + 2,
 			store.quotes.size, // per-block gap (one trailing gap is popped below)
 		);
 		const shouldFold = store.foldOverride === "folded"
@@ -516,7 +520,7 @@ export default function (pi: ExtensionAPI): void {
 			(a, b) => draft.indexOf(markerOf(a[0])) - draft.indexOf(markerOf(b[0])),
 		);
 		const lines: string[] = [];
-		for (const [id, raw] of ordered) {
+		for (const [id, { raw }] of ordered) {
 			const quoteLines = raw.replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "").split("\n");
 			const header = `❝ Q${id} · ${quoteLines.length} line${quoteLines.length > 1 ? "s" : ""}`;
 			lines.push(truncateToWidth(fg("accent", header), width, "…"));
@@ -607,7 +611,7 @@ export default function (pi: ExtensionAPI): void {
 	/** Store `raw` as a new block, insert its marker at the cursor, announce it. */
 	function createBlock(ctx: ExtensionContext, raw: string, source: string): void {
 		const id = allocateId();
-		store.quotes.set(id, raw);
+		store.quotes.set(id, { raw });
 		insertMarker(ctx, markerOf(id));
 		if (source === "selection") {
 			try {
@@ -754,7 +758,7 @@ export default function (pi: ExtensionAPI): void {
 	/** What submit would send for the current draft, without consuming blocks. */
 	function expandedDraft(draft: string): string {
 		let text = draft;
-		for (const [id, raw] of store.quotes) {
+		for (const [id, { raw }] of store.quotes) {
 			const marker = markerOf(id);
 			if (!text.includes(marker)) continue;
 			const quote = formatQuote(raw);
@@ -765,8 +769,8 @@ export default function (pi: ExtensionAPI): void {
 
 	/** Open ctx.ui.editor on a block's text; emptied text removes the block. */
 	async function editBlock(ctx: ExtensionContext, id: number): Promise<void> {
-		const raw = store.quotes.get(id);
-		if (raw === undefined) {
+		const block = store.quotes.get(id);
+		if (!block) {
 			ctx.ui.notify(`No block Q${id}`, "warning");
 			return;
 		}
@@ -775,15 +779,15 @@ export default function (pi: ExtensionAPI): void {
 			return;
 		}
 		const session = store;
-		const edited = await ctx.ui.editor(`Edit quote block Q${id}`, raw);
-		if (edited === undefined || !isCurrent(session) || store.quotes.get(id) !== raw) return;
+		const edited = await ctx.ui.editor(`Edit quote block Q${id}`, block.raw);
+		if (edited === undefined || !isCurrent(session) || store.quotes.get(id) !== block) return;
 		const clean = edited.replace(/\r\n?/g, "\n").trim();
 		if (!clean) {
 			removeBlock(ctx, id);
 			ctx.ui.notify(`Block Q${id} emptied → removed`, "info");
 			return;
 		}
-		store.quotes.set(id, clean);
+		store.quotes.set(id, { raw: clean });
 		invalidateWidget();
 		ctx.ui.notify(`Block Q${id} updated (${clean.split("\n").length} lines)`, "info");
 	}
@@ -884,7 +888,7 @@ export default function (pi: ExtensionAPI): void {
 			// Read-only: pruneQuotes() has a side effect on an empty draft now, and this
 			// branch runs without a TUI (RPC mode reads "" from the editor every time).
 			const list = [...store.quotes.entries()]
-				.map(([id, raw]) => {
+				.map(([id, { raw }]) => {
 					const first = raw.split("\n")[0].trim().slice(0, 40);
 					return `Q${id} · ${raw.split("\n").length} lines · ${first}`;
 				})
@@ -918,16 +922,16 @@ export default function (pi: ExtensionAPI): void {
 	async function pickBlock(
 		ctx: ExtensionContext,
 		title: string,
-		ordered: Array<[number, string]>,
+		ordered: ReadonlyMap<number, QuoteBlock>,
 	): Promise<ManagerDecision | undefined> {
 		const session = store;
 		const targets: PickTarget[] = [
-			...ordered.map(([id]): PickTarget => ({ kind: "block", id })),
+			...Array.from(ordered.keys(), (id): PickTarget => ({ kind: "block", id })),
 			{ kind: "clearAll" },
 		];
 		const labelOf = (target: PickTarget): string => {
 			if (target.kind === "clearAll") return "── clear all blocks ──";
-			const lines = (store.quotes.get(target.id) ?? "").split("\n");
+			const lines = (ordered.get(target.id)?.raw ?? "").split("\n");
 			return `Q${target.id} · ${lines.length} lines · ${lines[0].trim().slice(0, 40)}`;
 		};
 		const customFn: ExtensionUIContext["custom"] | undefined = (ctx.ui as Partial<ExtensionUIContext>).custom;
@@ -939,6 +943,7 @@ export default function (pi: ExtensionAPI): void {
 			if (index < 0) return undefined;
 			const target = targets[index];
 			if (target.kind === "clearAll") return { kind: "clear" };
+			if (store.quotes.get(target.id) !== ordered.get(target.id)) return undefined;
 			const actions = ["edit text", "remove block", `insert ${markerOf(target.id)} at cursor`];
 			const action = await ctx.ui.select(`Block Q${target.id}`, actions);
 			if (action === undefined || !isCurrent(session)) return undefined;
@@ -973,7 +978,7 @@ export default function (pi: ExtensionAPI): void {
 					}
 					const id = activeId();
 					if (id === undefined) return rows;
-					const content = (store.quotes.get(id) ?? "").replace(/\r\n?/g, "\n").split("\n");
+					const content = (ordered.get(id)?.raw ?? "").replace(/\r\n?/g, "\n").split("\n");
 					const budget = PREVIEW_ROWS - 1; // last row reserved for the "+N more" hint
 					let used = 0;
 					let consumed = 0;
@@ -1165,15 +1170,22 @@ export default function (pi: ExtensionAPI): void {
 			return;
 		}
 		const draft = currentDraft();
-		const ordered = [...store.quotes.entries()].sort(
+		const ordered = new Map([...store.quotes].sort(
 			(a, b) => draft.indexOf(markerOf(a[0])) - draft.indexOf(markerOf(b[0])),
-		);
+		));
 		const session = store;
 		const decision = await pickBlock(ctx, "Quote blocks", ordered);
 		if (!decision || !isCurrent(session)) return;
 		if (decision.kind === "clear") {
+			if (ordered.size !== store.quotes.size) return;
+			for (const [id, block] of ordered) {
+				if (store.quotes.get(id) !== block) return;
+			}
 			clearAllBlocks(ctx);
-		} else if (decision.kind === "edit") {
+			return;
+		}
+		if (store.quotes.get(decision.id) !== ordered.get(decision.id)) return;
+		if (decision.kind === "edit") {
 			await editBlock(ctx, decision.id);
 		} else if (decision.kind === "remove") {
 			removeBlock(ctx, decision.id);
@@ -1206,7 +1218,7 @@ export default function (pi: ExtensionAPI): void {
 		let text = event.text;
 		let changed = false;
 		const expanded: number[] = [];
-		for (const [id, raw] of blocks) {
+		for (const [id, { raw }] of blocks) {
 			const marker = markerOf(id);
 			if (text.includes(marker)) {
 				const quote = formatQuote(raw);

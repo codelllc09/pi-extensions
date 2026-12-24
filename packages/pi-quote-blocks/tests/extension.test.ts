@@ -408,6 +408,70 @@ describe("extension factory", () => {
 		expect(await later.events.input({ text: later.draft })).toEqual({ action: "continue" });
 	});
 
+	it.each(["edit", "remove", "insert", "clear"] as const)("ignores a pending %s when another copy replaces Q1 with identical text", async action => {
+		const a = harness(), b = harness();
+		const start = { reason: "startup" };
+		await a.events.session_start(start, a.ctx);
+		await b.events.session_start(start, a.ctx);
+		a.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "initial" }] } }];
+		await a.commands.quote.handler("", a.ctx);
+
+		let resume!: (value: string) => void;
+		const result = new Promise<string>(resolve => { resume = resolve; });
+		let pending: Promise<void>;
+		if (action === "edit") {
+			Object.defineProperty(a.ctx.ui, "editor", { value: () => result });
+			pending = a.commands.quotes.handler("edit Q1", a.ctx);
+		} else {
+			a.customMode = "select-fallback";
+			a.ctx.ui.select = title => {
+				if (action === "insert") return title === "Quote blocks" ? Promise.resolve("Q1 · 1 lines · initial") : result;
+				return title === "Quote blocks" ? result : Promise.resolve("remove block");
+			};
+			pending = a.shortcuts["alt+e"].handler(a.ctx);
+			if (action === "insert") await Promise.resolve(); // reach the second menu
+		}
+
+		await b.commands.quotes.handler("remove Q1", a.ctx);
+		await b.commands.quote.handler("", a.ctx);
+		const notes = a.notes.length;
+		const replies = {
+			edit: "late", remove: "Q1 · 1 lines · initial",
+			insert: "insert [Q1] at cursor", clear: "── clear all blocks ──",
+		};
+		resume(replies[action]);
+		await pending;
+		expect(a.notes).toHaveLength(notes);
+		expect(a.draft).toBe("[Q1]");
+		expect(await b.events.input({ text: a.draft })).toMatchObject({ text: "> initial" });
+	});
+
+	it("leaves the draft intact when another block arrives after clear was confirmed", async () => {
+		const h = harness();
+		await h.events.session_start({ reason: "startup" }, h.ctx);
+		h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "initial" }] } }];
+		await h.commands.quote.handler("", h.ctx);
+		h.customKeys.push("tui.select.down", "tui.select.confirm", "tui.select.up", "tui.select.confirm");
+		const clear = h.shortcuts["alt+e"].handler(h.ctx);
+		await h.commands.quote.handler("", h.ctx);
+		await clear;
+		expect(h.draft).toBe("[Q1][Q2]");
+		expect(h.lastNote()).not.toContain("removed");
+	});
+
+	it("keeps an edit valid when a different block is added", async () => {
+		const h = harness();
+		await h.events.session_start({ reason: "startup" }, h.ctx);
+		h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "initial" }] } }];
+		await h.commands.quote.handler("", h.ctx);
+		h.editorNext = "updated";
+		const edit = h.commands.quotes.handler("edit Q1", h.ctx);
+		await h.commands.quote.handler("", h.ctx);
+		await edit;
+		expect(h.render().join(" ")).toContain("updated");
+		expect(h.draft).toContain("[Q2]");
+	});
+
 	it("closes pending edits and widgets across copies at the first shutdown", async () => {
 		const a = harness(), b = harness(), restored = harness();
 		const start = { reason: "startup" };
