@@ -49,7 +49,7 @@ class TaskWatcher {
 	context?: ExtensionContext;
 	sessionId?: string;
 	timer?: NodeJS.Timeout;
-	refreshing = false;
+	refreshing?: Promise<void>;
 	consecutiveFailures = 0;
 
 	constructor(pi: ExtensionAPI) {
@@ -96,10 +96,18 @@ class TaskWatcher {
 
 	badFiles = new Map<string, BadFile>();
 
-	// A timer, command or tool can request a refresh. Only one runs at a time.
+	// A running scan may predate a tool write. Requests arriving during it
+	// share one subsequent scan and wait for its footer update.
 	async refresh(ctx: ExtensionContext | undefined) {
-		if (!ctx || this.refreshing) return;
-		this.refreshing = true;
+		if (!ctx) return;
+		const session = this.context;
+		if (this.refreshing) await this.refreshing;
+		if (session !== this.context) return;
+		this.refreshing ??= this.refreshOnce(ctx).finally(() => { this.refreshing = undefined; });
+		return this.refreshing;
+	}
+
+	async refreshOnce(ctx: ExtensionContext) {
 		try {
 			(globalThis as any).__taskStatusTestHook?.("refresh");
 			const { tasks, truncated, dirError } = await readStatusDir(this.badFiles);
@@ -124,8 +132,6 @@ class TaskWatcher {
 					"error",
 				);
 			}
-		} finally {
-			this.refreshing = false;
 		}
 	}
 
