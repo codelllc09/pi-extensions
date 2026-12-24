@@ -44,15 +44,47 @@ done
 install_locked
 if [[ $dry == 0 && $FAILED == 0 ]]; then
 	run_installer_python - "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json" <<'PY'
-import json, sys
-p = sys.argv[1]; s = json.load(open(p, encoding="utf-8")); pk = s.get("packages", [])
-changed = False
-for i, e in enumerate(pk):
-    src = e["source"] if isinstance(e, dict) else e
-    if src == "npm:pi-subagents" and not (isinstance(e, dict) and e.get("skills") == ["!skills/council-mode/**"]):
-        pk[i] = {"source": src, "skills": ["!skills/council-mode/**"]}; changed = True
-if changed:  # pi 自己写 settings.json 不带末尾换行，这里保持一致，避免无意义的 diff
-    open(p, "w", encoding="utf-8").write(json.dumps(s, ensure_ascii=False, indent=2))
+import json, os, sys, tempfile, time
+from pathlib import Path
+
+# Pi locks the settings path, even when it points to a symlink.
+path = Path(sys.argv[1])
+lock = Path(str(path) + ".lock")
+for attempt in range(10):
+    try:
+        lock.mkdir()
+        break
+    except FileExistsError:
+        if attempt == 9:
+            sys.exit("Pi settings are busy. Retry the installation later.")
+        time.sleep(0.02)
+
+try:
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    packages = settings.get("packages", [])
+    changed = False
+    for i, entry in enumerate(packages):
+        package = {"source": entry} if isinstance(entry, str) else entry
+        if package.get("source") != "npm:pi-subagents" or "skills" in package:
+            continue
+        packages[i] = {**package, "skills": ["!skills/council-mode/**"]}
+        changed = True
+
+    if changed:
+        # Keep symlinks and publish only a complete file in Pi's format.
+        target = path.resolve(strict=True)
+        content = json.dumps(settings, ensure_ascii=False, indent=2)
+        if not os.access(target, os.W_OK):
+            sys.exit("Pi settings are read-only.")
+        with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+            temp = Path(staging) / "settings.json"
+            with temp.open("w", encoding="utf-8", newline="") as file:
+                file.write(content)
+            if os.name != "nt":
+                temp.chmod(target.stat().st_mode)
+            os.replace(temp, target)
+finally:
+    lock.rmdir()
 PY
 fi
 echo "done: ${#pkgs[@]} package(s), $LOCKED from lockfile, $FAILED failed"
