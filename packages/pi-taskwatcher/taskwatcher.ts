@@ -15,9 +15,9 @@ import { STATUS_DIR, statusPath, type Task, withTaskLock, writeStatusAtomic } fr
 // In-flight commands keep their original watcher, even after a restart.
 export default function taskwatcher(pi: ExtensionAPI) {
 	let watcher = new TaskWatcher(pi);
-	// An SDK client can switch session IDs and call a tool before the first bind.
+	// An SDK client can switch IDs between bindings and invoke tools immediately.
 	function watcherFor(ctx: ExtensionContext, start = false) {
-		if (!start && (!ctx || watcher.context || watcher.stopped)) return watcher;
+		if (!start && (!ctx || watcher.stopped)) return watcher;
 		const id = sessionIdOf(ctx);
 		// Pi creates a new context on every bind, even for the same session.
 		if (!watcher.canBind(ctx, id)) {
@@ -25,7 +25,7 @@ export default function taskwatcher(pi: ExtensionAPI) {
 			watcher = new TaskWatcher(pi);
 		}
 		if (start) watcher.start(ctx, id);
-		else watcher.unbound ??= { ctx, id };
+		else if (!watcher.context) watcher.unbound ??= { ctx, id };
 		return watcher;
 	}
 
@@ -73,10 +73,14 @@ class TaskWatcher {
 
 	get closed() {
 		if (this.stopped) return true;
-		// Direct SDK disposal invalidates the context without sending session_shutdown.
+		// SDK disposal invalidates the context. A direct manager switch only
+		// changes its ID, possibly while an earlier write waits for the lock.
+		const ctx = this.context ?? this.unbound?.ctx;
+		if (!ctx) return false;
 		try {
-			void (this.context ?? this.unbound?.ctx)?.sessionManager;
-			return !!this.unbound && sessionIdOf(this.unbound.ctx) !== this.unbound.id;
+			void ctx.sessionManager;
+			const id = this.context ? this.sessionId : this.unbound?.id;
+			return sessionIdOf(ctx) !== id;
 		} catch {
 			return true;
 		}

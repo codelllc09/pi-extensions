@@ -40,9 +40,9 @@ sessions because the agent's `set` can replace another session's task.
 If sessions claim the same ownerless task at once, only one succeeds.
 Rebinding the same session preserves pending updates and reminder history.
 Switching sessions refreshes the footer, even when the new session has no tasks.
-Closing a session cancels pending task changes and reminders, even before the
-first SDK bind. Switching session IDs before binding cancels the previous
-session's pending work. Changes already published stay in place.
+Closing a session or changing its ID cancels pending task changes and
+reminders, even between SDK bindings. Published changes stay in place.
+Tasks created before the new session binds start without an owner.
 With isolation enabled, `PI_TASK_SHOW_OWNERLESS=1` lets the winning session send a reminder.
 
 ### Report progress from a script
