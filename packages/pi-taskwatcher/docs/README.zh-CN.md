@@ -27,7 +27,7 @@ agent 用 `task_progress` 创建任务（`set`）、增加计数（`bump`）、�
 
 | 命令 | 用途 |
 | --- | --- |
-| `/task-status` | 查看各会话的任务（含隐藏项）和问题文件 |
+| `/task-status` | 刷新底栏并列出各会话的任务（含隐藏项）和问题文件 |
 | `/task-status claim <id>` | 将无主任务认领到当前会话 |
 | `/task-status release <id>` | 移除任务归属 |
 | `/task-status clear` | **删除状态目录中所有会话的 JSON 文件** |

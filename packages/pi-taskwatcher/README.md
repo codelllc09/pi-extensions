@@ -30,7 +30,7 @@ After 30 minutes, tasks leave the footer. Hidden tasks can still trigger reminde
 
 | Command | Action |
 | --- | --- |
-| `/task-status` | List tasks across sessions, including hidden tasks and problem files |
+| `/task-status` | Refresh the footer and list tasks across sessions, including hidden tasks and problem files |
 | `/task-status claim <id>` | Assign an ownerless task to this session |
 | `/task-status release <id>` | Remove the owner |
 | `/task-status clear` | **Delete all JSON files in the status directory across sessions** |
