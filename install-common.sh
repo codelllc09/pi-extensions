@@ -10,17 +10,19 @@
 
 agent_dir() { realpath -m "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"; }
 
-# Git Bash normally finds the Windows interpreter as python.exe.
-INSTALL_PYTHON=python3
-case "$OSTYPE" in
-	msys*|cygwin*) INSTALL_PYTHON=python ;;
-esac
+# Use Bash's build target. OSTYPE and installer variables can be inherited.
+run_installer_python() {
+	case "${BASH_VERSINFO[5]}" in
+		*-msys*|*-cygwin*) python "$@" ;;
+		*) python3 "$@" ;;
+	esac
+}
 
 # locked <source>: exit 0 if settings.json declares it AND agent/npm/package.json
 # lists it (i.e. the lockfile can install it). Declared-but-unlocked sources
 # fall through to `pi install` so they get added to package.json + lock.
 locked() {
-	"$INSTALL_PYTHON" - "$(agent_dir)/settings.json" "$(agent_dir)/npm/package.json" "$1" <<'PY'
+	run_installer_python - "$(agent_dir)/settings.json" "$(agent_dir)/npm/package.json" "$1" <<'PY'
 import json, sys
 settings, pkgjson, src = sys.argv[1:4]
 try:

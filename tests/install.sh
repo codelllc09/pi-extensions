@@ -7,6 +7,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 checkout="$scratch/clone with spaces 中文"
 export HOME="$scratch/home" PI_CODING_AGENT_DIR="$scratch/test agent 中文"
 export PATH="$scratch/bin:$PATH" calls="$scratch/calls"
+export INSTALL_PYTHON="from parent"
 mkdir -p "$scratch/bin" "$PI_CODING_AGENT_DIR/npm" "$checkout/packages/"{a,b}
 cp install-*.sh "$checkout/"
 echo '{}' > "$checkout/packages/a/package.json"
@@ -14,17 +15,19 @@ echo '{"private": true}' > "$checkout/packages/b/package.json"
 cat > "$scratch/bin/pi" <<'STUB'
 #!/usr/bin/env bash
 echo "pi $*" >> "$calls"
+[[ ${INSTALL_PYTHON-} == "from parent" ]] || echo "changed INSTALL_PYTHON" >> "$calls"
 exit 0
 STUB
 cat > "$scratch/bin/npm" <<'STUB'
 #!/usr/bin/env bash
 echo "npm $*" >> "$calls"
+[[ ${INSTALL_PYTHON-} == "from parent" ]] || echo "changed INSTALL_PYTHON" >> "$calls"
 exit 0
 STUB
 # Fail if the script picks the wrong interpreter, including a Store alias.
-case "$OSTYPE" in
-	msys*|cygwin*) wrong=python3 ;;
-	*) wrong=python ;;
+case "$(uname -s)" in
+	MINGW*|MSYS*|CYGWIN*) wrong=python3; foreign_os=linux-gnu ;;
+	*) wrong=python; foreign_os=msys ;;
 esac
 cat > "$scratch/bin/$wrong" <<'STUB'
 #!/usr/bin/env bash
@@ -41,7 +44,7 @@ run() {
 	shift
 	: > "$calls"
 	output=$(bash "$checkout/install-$script-pkgs.sh" "$@")
-	[[ $(cat "$calls") != *"wrong interpreter"* ]]
+	if grep -E '^(changed INSTALL_PYTHON|wrong interpreter)$' "$calls" >&2; then return 1; fi
 }
 
 run these --checkout -n
@@ -59,6 +62,8 @@ run these
 
 echo '{"packages":["npm:pi-subagents","npm:@narumitw/pi-usage"]}' > "$settings"
 echo '{"dependencies":{"@narumitw/pi-usage":"1.0.0"}}' > "$PI_CODING_AGENT_DIR/npm/package.json"
+# An inherited OSTYPE must not change the interpreter for this Bash build.
+export OSTYPE="$foreign_os"
 run recommended
 [[ $(grep -c '^npm install --prefix ' "$calls") == 1 ]]
 [[ $(cat "$calls") != *'pi install npm:@narumitw/pi-usage'* ]]

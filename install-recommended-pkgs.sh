@@ -42,7 +42,7 @@ for pkg in "${pkgs[@]}"; do
 done
 install_locked
 if [[ $dry == 0 && $failed == 0 ]]; then
-	"$INSTALL_PYTHON" - "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json" <<'PY'
+	run_installer_python - "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json" <<'PY'
 import json, sys
 p = sys.argv[1]; s = json.load(open(p, encoding="utf-8")); pk = s.get("packages", [])
 changed = False
