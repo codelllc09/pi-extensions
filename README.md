@@ -51,7 +51,9 @@ Both exit with a nonzero status if an installation or lockfile check fails.
 
 Both take `-n` to print the commands without running them. `install-these-pkgs.sh --checkout` installs the same maintained packages from the clone. A single package can also be fetched on demand and dropped into `~/.pi/agent/extensions/<name>/`, or the designated location inside a project directory.
 
-npm sources already declared in `settings.json` (and present in `~/.pi/agent/npm/package.json`) are not passed to `pi install` again — that resolves `@latest` and rewrites the lockfile. They are installed once by a bare `npm install` inside `~/.pi/agent/npm`, so the versions pinned in its `package-lock.json` apply. New sources still go through `pi install`.
+Both scripts match npm packages by name, including scoped and versioned sources.
+Packages listed in both `settings.json` and `~/.pi/agent/npm/package.json` use the agent lockfile.
+For a missing dependency, `pi install` keeps the version or range from `settings.json`.
 
 The recommended installer excludes `council-mode` for `pi-subagents` only when no `skills` filter is set. Existing filters and other package options are preserved.
 

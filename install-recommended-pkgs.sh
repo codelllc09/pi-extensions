@@ -67,7 +67,8 @@ try:
     changed = False
     for i, entry in enumerate(packages):
         package = {"source": entry} if isinstance(entry, str) else entry
-        if package.get("source") != "npm:pi-subagents" or "skills" in package:
+        source = package["source"]
+        if "skills" in package or not (source == "npm:pi-subagents" or source.startswith("npm:pi-subagents@")):
             continue
         packages[i] = {**package, "skills": ["!skills/council-mode/**"]}
         changed = True

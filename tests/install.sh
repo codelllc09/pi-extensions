@@ -135,6 +135,35 @@ run recommended
 [[ $(cat "$settings") == "$bom{"* ]]
 grep -Fq '!skills/council-mode/**' "$settings"
 
+# Pi matches by npm name. Reinstalling the bare name would erase the version.
+cat > "$settings" <<'JSON'
+{"packages":["npm:pi-subagents@1.2.3",
+  {"source":"npm:@narumitw/pi-usage@^2.0.0","skills":[]},
+  "npm:a-longer@5.0.0"]}
+JSON
+echo '{"dependencies":{"a":"2.0.0","pi-subagents":"1.2.3","@narumitw/pi-usage":"^2.0.0"}}' > "$PI_CODING_AGENT_DIR/npm/package.json"
+run these
+grep -Fxq 'pi install npm:a' "$calls"
+run recommended
+[[ $output == *'2 from lockfile, 0 failed' ]]
+if grep -Eq '^pi install npm:(pi-subagents|@narumitw/pi-usage)' "$calls"; then exit 1; fi
+grep -Fq '"npm:pi-subagents@1.2.3"' "$settings"
+grep -Fq '!skills/council-mode/**' "$settings"
+grep -Fq '"npm:@narumitw/pi-usage@^2.0.0"' "$settings"
+
+# A missing dependency must be restored with its configured version.
+echo '{"dependencies":{}}' > "$PI_CODING_AGENT_DIR/npm/package.json"
+cp "$settings" "$scratch/pinned.json"
+run recommended
+grep -Fxq 'pi install npm:pi-subagents@1.2.3' "$calls"
+grep -Fxq 'pi install npm:@narumitw/pi-usage@^2.0.0' "$calls"
+cmp "$settings" "$scratch/pinned.json"
+
+# Do not pick an arbitrary version when the manifest cannot disambiguate.
+echo '{"packages":["npm:a@1.2.3","npm:a@2.0.0"]}' > "$settings"
+expect_failure these
+[[ $output == *'conflicting npm versions'* && $(cat "$calls") == 'pi install ./packages/b' ]]
+
 # Explicit filters (including an empty allowlist) belong to the user.
 cat > "$settings" <<'JSON'
 {"theme":"中文","packages":[
