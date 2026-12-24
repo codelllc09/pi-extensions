@@ -41,6 +41,7 @@
 
 在 Bash 中运行，确保 PATH 能找到 `pi` 和 `python3`。Windows 用 Git Bash 和 `python`（Python 3）。
 两个脚本都安装到用户级 pi 配置（`~/.pi/agent/settings.json`）。
+均支持带或不带字节顺序标记（BOM）的 UTF-8 JSON。
 任一安装或锁定检查失败，脚本以非零状态退出。
 
 ```bash
