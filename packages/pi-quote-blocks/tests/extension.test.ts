@@ -393,6 +393,43 @@ describe("extension factory", () => {
 		expect(await b.events.input({ text: b.draft })).toEqual({ action: "transform", text: "> bravo" });
 	});
 
+	it.each(["changed draft", "new message"])("forgets an abandoned reload after a %s", async change => {
+		const first = harness(), later = harness();
+		await first.events.session_start({ reason: "startup" }, first.ctx);
+		first.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "discarded" }] } }];
+		await first.commands.quote.handler("", first.ctx);
+		await first.events.session_shutdown({ reason: "reload" }, first.ctx);
+		// No copy was loaded while the user replaced the draft or sent a message.
+		later.ctx.sessionManager = first.ctx.sessionManager;
+		later.draft = change === "changed draft" ? "literal [Q1]" : "[Q1]";
+		if (change === "new message") first.branch = [{ type: "message", id: "next", message: { role: "user" } }];
+		await later.events.session_start({ reason: "reload" }, later.ctx);
+		expect(later.render()).toEqual([]);
+		expect(await later.events.input({ text: later.draft })).toEqual({ action: "continue" });
+	});
+
+	it("closes pending edits and widgets across copies at the first shutdown", async () => {
+		const a = harness(), b = harness(), restored = harness();
+		const start = { reason: "startup" };
+		await a.events.session_start(start, a.ctx);
+		await b.events.session_start(start, a.ctx);
+		a.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "initial" }] } }];
+		await b.commands.quote.handler("", a.ctx);
+		const widget = a.widget();
+		expect(widget.render(80).join(" ")).toContain("initial");
+		a.editorNext = "late";
+		const pending = b.commands.quotes.handler("edit Q1", a.ctx);
+		// Pi awaits each extension's shutdown in sequence.
+		await a.events.session_shutdown({ reason: "reload" }, a.ctx);
+		await pending;
+		expect(a.notes.some(([, note]) => note.includes("updated"))).toBe(false);
+		expect(widget.render(80)).toEqual([]);
+		expect(await b.events.input({ text: a.draft })).toEqual({ action: "continue" });
+		await b.events.session_shutdown({ reason: "reload" }, a.ctx);
+		await restored.events.session_start({ reason: "reload" }, a.ctx);
+		expect(await restored.events.input({ text: a.draft })).toMatchObject({ text: "> initial" });
+	});
+
 	it("reads the current renderer even when another session cached a selection", async () => {
 		for (const text of ["first screen", "second screen"]) {
 			const h = harness();
@@ -448,7 +485,7 @@ describe("extension factory", () => {
 		expect(await h.events.input({ text: h.draft })).toEqual({ action: "transform", text: "> new" });
 	});
 
-	it("drops clipboard text that arrives after a session switch", async () => {
+	it.each(["switch", "first copy"])("drops clipboard text after shutdown (%s)", async scenario => {
 		vi.stubEnv("PI_QUOTE_CLIPBOARD", "1");
 		vi.resetModules();
 		const { promisify } = await import("node:util");
@@ -461,12 +498,18 @@ describe("extension factory", () => {
 		}));
 		try {
 			const { default: register } = await vi.importActual<typeof import("../quote-blocks")>("../quote-blocks");
-			const h = harness(register);
-			await h.events.session_start({ reason: "startup" }, h.ctx);
+			const h = harness(register), first = harness(register);
+			const start = { reason: "startup" };
+			if (scenario === "first copy") await first.events.session_start(start, h.ctx);
+			await h.events.session_start(start, h.ctx);
 			const quoting = h.shortcuts[SHORTCUT].handler(h.ctx);
 			expect(read).toHaveBeenCalledOnce();
-			await h.events.session_shutdown({ reason: "new" }, h.ctx);
-			await h.events.session_start({ reason: "new" }, h.ctx);
+			if (scenario === "first copy") {
+				await first.events.session_shutdown({ reason: "reload" }, h.ctx);
+			} else {
+				await h.events.session_shutdown({ reason: "new" }, h.ctx);
+				await h.events.session_start({ reason: "new" }, h.ctx);
+			}
 			resolve({ stdout: "old clipboard" });
 			await quoting;
 			expect(h.draft).toBe("");

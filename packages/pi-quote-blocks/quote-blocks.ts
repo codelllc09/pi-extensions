@@ -28,8 +28,8 @@
  *
  * Design notes from debugging history (2026-10):
  *   - Only /reload hands blocks to another instance. Pi keeps the session
- *     manager across reloads. Include the source path so two installations
- *     sharing an editor cannot take each other's blocks.
+ *     manager across reloads. Copies in one editor share the same draft,
+ *     and the first shutdown closes it for all of them.
  *   - pruneQuotes() must NOT prune when the draft is empty: on submit the
  *     TUI clears the editor BEFORE the input event fires, so an empty draft
  *     at that moment means "submitting", not "user deleted the markers".
@@ -42,6 +42,7 @@
  */
 
 import { execFile as execFileCb } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -145,6 +146,7 @@ dbg("module evaluated");
 // ---- Per-session handoff across /reload in the same process ----
 
 interface QuoteStore {
+	closed?: boolean;
 	quotes: Map<number, string>;
 	nextId: number;
 	pendingSubmit?: Map<number, string>;
@@ -156,8 +158,26 @@ interface QuoteStore {
 // commands and input handlers can come from different copies of the plugin.
 // Only the next reload may consume a draft saved without a start event.
 const DRAFTS = Symbol.for("pi.quoteBlocks.drafts.v1");
-type Drafts = WeakMap<ExtensionContext["sessionManager"], { start?: object; store: QuoteStore }>;
+type Drafts = WeakMap<ExtensionContext["sessionManager"], { start?: object; key?: string; store: QuoteStore }>;
 const drafts: Drafts = (globalThis as Record<symbol, Drafts>)[DRAFTS] ??= new WeakMap();
+
+// A reload with no installed copy cannot consume the handoff. Match both
+// the editor and the last user turn before trusting markers on a later load.
+// Keep no extra copy of the prompt or its contents in the shared registry.
+function draftKey(ctx: ExtensionContext): string | undefined {
+	try {
+		if (ctx.mode !== "tui") return;
+		const manager = ctx.sessionManager;
+		const lastUser = manager.getBranch?.().findLast(entry =>
+			entry.type === "message" && entry.message.role === "user");
+		return createHash("sha256")
+			.update(JSON.stringify([manager.getSessionId?.(), lastUser?.id]))
+			.update(ctx.ui.getEditorText())
+			.digest("hex");
+	} catch {
+		return undefined;
+	}
+}
 
 type SelectionRenderer = {
 	mode: string;
@@ -376,6 +396,7 @@ function hintKey(keys: KeyId[], later: KeyId[]): KeyId | undefined {
 export default function (pi: ExtensionAPI): void {
 	dbg("factory invoked");
 	let store: QuoteStore = { quotes: new Map(), nextId: 1 };
+	const isCurrent = (session: QuoteStore) => session === store && !session.closed;
 	const quoteKeys = keysFor("quote");
 	const foldKeys = keysFor("fold");
 	const manageKeys = keysFor("manage");
@@ -519,13 +540,13 @@ export default function (pi: ExtensionAPI): void {
 		ctx.ui.setWidget(
 			WIDGET_KEY,
 			(tui) => {
-				if (session !== store) return { render: () => [], invalidate() {} };
+				if (!isCurrent(session)) return { render: () => [], invalidate() {} };
 				requestRender = () => tui.requestRender();
 				dbg("widget factory installed");
 				return {
-					render: (width: number) => session === store ? renderWidget(width) : [],
+					render: (width: number) => isCurrent(session) ? renderWidget(width) : [],
 					invalidate() {
-						if (session === store) store.preview = undefined;
+						if (isCurrent(session)) store.preview = undefined;
 					},
 				};
 			},
@@ -535,7 +556,7 @@ export default function (pi: ExtensionAPI): void {
 
 	// ---- Selection or clipboard → quote block ----
 	async function quoteSelection(ctx: ExtensionContext): Promise<void> {
-		if (!ctx.hasUI || ctx.mode !== "tui") return;
+		if (store.closed || !ctx.hasUI || ctx.mode !== "tui") return;
 		const tooOld = !versionAtLeast(VERSION, MIN_PI_VERSION);
 
 		let raw = "";
@@ -564,7 +585,7 @@ export default function (pi: ExtensionAPI): void {
 			// public-API path that needs no renderer internals.
 			const session = store;
 			const clip = (await readClipboard()).replace(/\r\n?/g, "\n").trim();
-			if (session !== store) return;
+			if (!isCurrent(session)) return;
 			if (clip) {
 				raw = clip;
 				source = "clipboard";
@@ -615,6 +636,7 @@ export default function (pi: ExtensionAPI): void {
 
 	// ---- Fold toggle ----
 	function toggleFold(ctx: ExtensionContext): void {
+		if (store.closed) return;
 		if (store.quotes.size === 0) {
 			ctx.ui.notify("No quote blocks", "info");
 			return;
@@ -653,7 +675,7 @@ export default function (pi: ExtensionAPI): void {
 	}
 
 	async function quoteHistory(ctx: ExtensionContext, arg: string): Promise<void> {
-		if (!ctx.hasUI) return;
+		if (store.closed || !ctx.hasUI) return;
 		try {
 			ctx.ui.getEditorText(); // the marker needs an editable prompt
 		} catch {
@@ -754,7 +776,7 @@ export default function (pi: ExtensionAPI): void {
 		}
 		const session = store;
 		const edited = await ctx.ui.editor(`Edit quote block Q${id}`, raw);
-		if (edited === undefined || session !== store || store.quotes.get(id) !== raw) return;
+		if (edited === undefined || !isCurrent(session) || store.quotes.get(id) !== raw) return;
 		const clean = edited.replace(/\r\n?/g, "\n").trim();
 		if (!clean) {
 			removeBlock(ctx, id);
@@ -786,6 +808,7 @@ export default function (pi: ExtensionAPI): void {
 	pi.registerCommand("quotes", {
 		description: "Manage quote blocks (opens the Alt+E manager; or clear/fold/unfold/edit/remove/preview)",
 		handler: async (args, ctx) => {
+			if (store.closed) return;
 			const parts = args.trim().toLowerCase().split(/\s+/).filter(Boolean);
 			const sub = parts[0] ?? "";
 			if (sub === "fold" || sub === "unfold") {
@@ -911,14 +934,14 @@ export default function (pi: ExtensionAPI): void {
 		if (!customFn) {
 			const labels = targets.map(labelOf);
 			const chosen = await ctx.ui.select(title, labels);
-			if (chosen === undefined || session !== store) return undefined;
+			if (chosen === undefined || !isCurrent(session)) return undefined;
 			const index = labels.indexOf(chosen);
 			if (index < 0) return undefined;
 			const target = targets[index];
 			if (target.kind === "clearAll") return { kind: "clear" };
 			const actions = ["edit text", "remove block", `insert ${markerOf(target.id)} at cursor`];
 			const action = await ctx.ui.select(`Block Q${target.id}`, actions);
-			if (action === undefined || session !== store) return undefined;
+			if (action === undefined || !isCurrent(session)) return undefined;
 			if (action === actions[0]) return { kind: "edit", id: target.id };
 			if (action === actions[1]) return { kind: "remove", id: target.id };
 			return { kind: "insert", id: target.id };
@@ -973,7 +996,7 @@ export default function (pi: ExtensionAPI): void {
 				const innerFor = (w: number): number => Math.max(10, w - 4);
 				return {
 					render(w: number): string[] {
-						if (session !== store) return [];
+						if (!isCurrent(session)) return [];
 						currentWidth = w;
 						if (cachedLines && cachedWidth === w) return cachedLines;
 						const inner = innerFor(w);
@@ -1057,7 +1080,7 @@ export default function (pi: ExtensionAPI): void {
 						return lines;
 					},
 					handleInput(data: string): void {
-						if (session !== store) return;
+						if (!isCurrent(session)) return;
 						const move = (delta: number) => {
 							if (view === "pick") pickIndex = (pickIndex + delta + targets.length) % targets.length;
 							else if (view === "action") actionIndex = (actionIndex + delta + 4) % 4;
@@ -1136,7 +1159,7 @@ export default function (pi: ExtensionAPI): void {
 	}
 
 	async function manageBlocks(ctx: ExtensionContext): Promise<void> {
-		if (!ctx.hasUI || ctx.mode !== "tui") return;
+		if (store.closed || !ctx.hasUI || ctx.mode !== "tui") return;
 		if (!store.quotes.size) {
 			ctx.ui.notify(emptyHint(), "info");
 			return;
@@ -1147,7 +1170,7 @@ export default function (pi: ExtensionAPI): void {
 		);
 		const session = store;
 		const decision = await pickBlock(ctx, "Quote blocks", ordered);
-		if (!decision || session !== store) return;
+		if (!decision || !isCurrent(session)) return;
 		if (decision.kind === "clear") {
 			clearAllBlocks(ctx);
 		} else if (decision.kind === "edit") {
@@ -1170,6 +1193,7 @@ export default function (pi: ExtensionAPI): void {
 
 	// ---- Expand markers on submit ----
 	pi.on("input", async (event) => {
+		if (store.closed) return { action: "continue" };
 		// Blocks held when the editor was cleared belong here too: this is the submit
 		// they were waiting for, whether it arrived right away or much later.
 		const blocks = new Map([...(store.pendingSubmit ?? []), ...store.quotes]);
@@ -1209,7 +1233,7 @@ export default function (pi: ExtensionAPI): void {
 		if (draftState?.start === event) {
 			store = draftState.store;
 		} else {
-			if (event.reason === "reload" && draftState && !draftState.start) {
+			if (event.reason === "reload" && draftState?.key && draftState.key === draftKey(ctx)) {
 				store = draftState.store;
 			} else if (event.reason !== "startup" || currentCtx?.sessionManager !== manager) {
 				store = { quotes: new Map(), nextId: 1 };
@@ -1245,14 +1269,17 @@ export default function (pi: ExtensionAPI): void {
 		// Save only live blocks. Late shutdowns and callbacks from other copies
 		// cannot replace the handoff or change the new editor's draft.
 		const previous = store;
-		store = { quotes: new Map(), nextId: 1 };
+		// Pi may await another plugin between two copies' shutdown callbacks.
+		previous.closed = true;
+		store = { quotes: new Map(), nextId: 1, closed: true };
 		currentCtx = undefined;
 		cachedRenderer = undefined;
 		requestRender = undefined;
 		if (!ctx || drafts.get(ctx.sessionManager)?.store !== previous) return;
-		if (event.reason === "reload") {
+		const key = event.reason === "reload" && previous.quotes.size ? draftKey(ctx) : undefined;
+		if (key) {
 			const { quotes, nextId } = previous;
-			drafts.set(ctx.sessionManager, { store: { quotes: new Map(quotes), nextId } });
+			drafts.set(ctx.sessionManager, { key, store: { quotes: new Map(quotes), nextId } });
 		} else {
 			drafts.delete(ctx.sessionManager);
 		}
