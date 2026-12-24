@@ -33,7 +33,7 @@ export default function taskwatcher(pi: ExtensionAPI) {
 	});
 	pi.registerTool({
 		...progressTool,
-		execute: (_callId, params) => watcher.handleTool(params),
+		execute: (_callId, params, _signal, _onUpdate, ctx) => watcher.handleTool(params, ctx),
 	});
 }
 
@@ -59,14 +59,23 @@ class TaskWatcher {
 		this.pi = pi;
 	}
 
-	// Commands can run before the first session_start.
 	private stopped = false;
+
+	// The SDK can run tools and commands before session_start. Track their
+	// lifetime without starting polling, assigning owners or painting a UI.
+	private unbound?: { ctx: ExtensionContext; id?: string };
+
+	private observe(ctx: ExtensionContext) {
+		if (ctx && !this.stopped && !this.context) {
+			this.unbound ??= { ctx, id: sessionIdOf(ctx) };
+		}
+	}
 
 	get closed() {
 		if (this.stopped) return true;
 		// Direct SDK disposal invalidates the context without sending session_shutdown.
 		try {
-			void this.context?.sessionManager;
+			void (this.context ?? this.unbound?.ctx)?.sessionManager;
 			return false;
 		} catch {
 			return true;
@@ -79,11 +88,14 @@ class TaskWatcher {
 
 	canBind(ctx: ExtensionContext, id?: string) {
 		if (this.closed) return false;
-		if (!this.context) return true;
-		return this.context.sessionManager === ctx.sessionManager && this.sessionId === id;
+		const previous = this.context ?? this.unbound?.ctx;
+		if (!previous) return true;
+		const previousId = this.context ? this.sessionId : this.unbound?.id;
+		return previous.sessionManager === ctx.sessionManager && previousId === id;
 	}
 
 	start(ctx: ExtensionContext, id?: string) {
+		this.unbound = undefined;
 		this.context = ctx;
 		this.sessionId = id;
 		this.lastFooter = undefined;
@@ -98,6 +110,7 @@ class TaskWatcher {
 		clearTimeout(this.timer);
 		this.timer = undefined;
 		this.context = undefined;
+		this.unbound = undefined;
 	}
 
 	scheduleRefresh(delay: number) {
@@ -339,6 +352,7 @@ class TaskWatcher {
 	// 6. Handle /task-status
 
 	async handleCommand(args: string, ctx: ExtensionContext) {
+		this.observe(ctx);
 		if (this.closed) return;
 		const input = (args ?? "").trim();
 		const [action, id] = input.split(/\s+/);
@@ -431,7 +445,8 @@ class TaskWatcher {
 
 	cliPath = resolveCli();
 
-	async handleTool(params: ProgressInput) {
+	async handleTool(params: ProgressInput, ctx: ExtensionContext) {
+		this.observe(ctx);
 		const id = String(params.id ?? "").trim();
 		if (!ID_RE.test(id)) {
 			return toolError(`invalid id "${id}" — use filename-safe [A-Za-z0-9][A-Za-z0-9._-]{0,63}`);
