@@ -178,14 +178,14 @@ elif [[ $wrong == python3 ]]; then
 	acl() {
 		powershell.exe -NoProfile -NonInteractive -Command '
 			$ErrorActionPreference = "Stop"
-			$acl = Get-Acl -LiteralPath $env:INSTALL_TEST_SETTINGS
+			$acl = [IO.File]::GetAccessControl($env:INSTALL_TEST_SETTINGS)
 			$acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)'
 	}
 	powershell.exe -NoProfile -NonInteractive -Command '
 		$ErrorActionPreference = "Stop"
-		$acl = Get-Acl -LiteralPath $env:INSTALL_TEST_SETTINGS
+		$acl = [IO.File]::GetAccessControl($env:INSTALL_TEST_SETTINGS)
 		$acl.SetAccessRuleProtection($true, $true)
-		Set-Acl -LiteralPath $env:INSTALL_TEST_SETTINGS -AclObject $acl'
+		[IO.File]::SetAccessControl($env:INSTALL_TEST_SETTINGS, $acl)'
 	acl > "$scratch/before.acl"
 	run recommended
 	acl > "$scratch/after.acl"
