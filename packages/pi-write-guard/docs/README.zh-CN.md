@@ -17,7 +17,7 @@ session. Read it first, then overwrite — or use edit for targeted changes.
 
 对已有非空文件的 `write`，只有两种情况放行：本会话读过它、且 mtime 没变；或本会话自己写过/改过它（自己的写入会刷新记录，连续写不会自锁）。新文件、空文件永远放行。被拦时返回可操作的 reason；`edit` 从不拦。
 
-会话之间不共享读取记录。保护同样适用于 `@路径`、`file://`，以及 Windows 下 Git Bash、WSL 和 Cygwin 的盘符路径。
+Windows 下按文件系统实际名称匹配大小写，支持 `@路径`、`file://` 及 Git Bash、WSL 和 Cygwin 盘符路径。
 
 ## 安装
 

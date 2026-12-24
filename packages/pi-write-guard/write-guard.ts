@@ -28,19 +28,39 @@ import * as os from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-// Match pi's write tool. Its path resolver is internal to the host.
+/** mtime the model last saw for this path (its own successful write counts). */
+const known = new Map<string, number>();
+
 export function resolvePath(p: string, ctx: ExtensionContext): string {
+	if (process.platform === "win32") return resolveWindowsPath(p, ctx);
+	let s = p.trim();
+	if (s.startsWith("~/")) s = path.join(os.homedir(), s.slice(2));
+	return path.isAbsolute(s) ? s : path.resolve(ctx.cwd, s);
+}
+
+// Match the Windows drive forms and file URLs accepted by Pi's write tool.
+function resolveWindowsPath(p: string, ctx: ExtensionContext): string {
 	let s = p.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
-	const windows = process.platform === "win32";
-	if (windows && !s.includes("\\")) {
+	if (!s.includes("\\")) {
 		// Git Bash, WSL and Cygwin spell the drive as /d, /mnt/d or /cygdrive/d.
 		const drive = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(s);
 		if (drive) s = drive[1].toUpperCase() + ":/" + (drive[2] ?? "");
 	}
 	if (s === "~") return os.homedir();
-	if (s.startsWith("~/") || (windows && s.startsWith("~\\"))) s = path.join(os.homedir(), s.slice(2));
+	if (s.startsWith("~/") || s.startsWith("~\\")) s = path.join(os.homedir(), s.slice(2));
 	if (s.startsWith("file://")) s = fileURLToPath(s);
 	return path.isAbsolute(s) ? path.resolve(s) : path.resolve(ctx.cwd, s);
+}
+
+// Windows drive and file names may differ in case between read and write.
+// Use the actual entry's spelling without merging distinct case-sensitive files.
+function historyKey(abs: string): string {
+	if (process.platform !== "win32") return abs;
+	try {
+		return fs.realpathSync.native(abs);
+	} catch {
+		return abs;
+	}
 }
 
 /** Freshness lookup that never throws; unknown/failed stats return null. */
@@ -85,8 +105,6 @@ export function decide(size: number, seenAt: number | undefined, cur: number | n
 export default function (pi: ExtensionAPI) {
 	if (process.env.PI_WRITE_GUARD === "off") return;
 
-	// Each extension instance tracks only its own successful reads and writes.
-	const known = new Map<string, number>();
 	pi.on("session_start", async () => {
 		known.clear();
 	});
@@ -105,7 +123,7 @@ export default function (pi: ExtensionAPI) {
 				return -1;
 			}
 		})();
-		const verdict = decide(size, known.get(abs), mtimeOf(abs), input.path);
+		const verdict = decide(size, known.get(historyKey(abs)), mtimeOf(abs), input.path);
 		if (verdict) return verdict;
 	});
 
@@ -118,7 +136,7 @@ export default function (pi: ExtensionAPI) {
 			const abs = resolvePath(input.path, ctx);
 			const m = mtimeOf(abs);
 			// read success on a not-yet-existing path is harmless: skip.
-			if (m !== null) known.set(abs, m);
+			if (m !== null) known.set(historyKey(abs), m);
 		}
 	});
 }

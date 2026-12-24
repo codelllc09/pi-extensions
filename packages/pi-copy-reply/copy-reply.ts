@@ -30,7 +30,7 @@
  * Copy raw Markdown with Pi's native clipboard helper first. Fall back
  * to Windows PowerShell on Windows or wl-copy / xsel elsewhere.
  */
-import { spawn, type SpawnOptions } from "node:child_process";
+import { spawn } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import {
 	getNativeClipboard,
@@ -110,40 +110,54 @@ export function firstLine(text: string, cap = 60): string {
 		.slice(0, cap);
 }
 
-export async function copyText(text: string, platform = process.platform): Promise<boolean> {
+async function copyViaCommand(cmd: string[], text: string, windows = false): Promise<boolean> {
 	try {
-		const clipboard = getNativeClipboard();
-		if (clipboard?.setText) {
+		await new Promise<void>((resolve, reject) => {
+			const options = windows ? { cwd: process.env.SystemRoot, windowsHide: true, timeout: 5000 } : {};
+			const child = spawn(cmd[0], cmd.slice(1), { ...options, stdio: ["pipe", "ignore", "ignore"] });
+			child.on("error", reject);
+			if (windows) {
+				// PowerShell may exit before it has consumed a long Markdown reply.
+				child.stdin.on("error", reject);
+				child.on("close", code => code === 0 && child.stdin.writableFinished ? resolve() : reject());
+				child.stdin.end(text, "utf8");
+			} else {
+				child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
+				child.stdin.end(text);
+			}
+		});
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+export async function copyText(text: string, platform = process.platform): Promise<boolean> {
+	let clipboard;
+	try {
+		clipboard = getNativeClipboard();
+	} catch (error) {
+		if (platform !== "win32") throw error;
+	}
+	if (clipboard?.setText) {
+		try {
 			await clipboard.setText(text);
 			return true;
+		} catch {
+			// fall through to command-line tools
 		}
-	} catch {
-		// The native helper may fail to load or lose access to the clipboard.
 	}
-
 	if (platform === "win32") {
 		// Read raw UTF-8 from stdin, independent of the console code page.
 		const script =
 			"$ErrorActionPreference = 'Stop'; " +
 			"$reader = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8); " +
 			"Set-Clipboard -Value ($reader.ReadToEnd())";
-		return copyViaCommand(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", script], text, {
-			cwd: process.env.SystemRoot, windowsHide: true, timeout: 5000,
-		});
+		return copyViaCommand(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", script], text, true);
 	}
 	if (await copyViaCommand(["wl-copy"], text)) return true;
-	return copyViaCommand(["xsel", "--clipboard", "--input"], text);
-}
-
-function copyViaCommand([cmd, ...args]: string[], text: string, options: SpawnOptions = {}): Promise<boolean> {
-	return new Promise<boolean>((resolve) => {
-		const child = spawn(cmd, args, { ...options, stdio: ["pipe", "ignore", "ignore"] });
-		const failed = () => resolve(false);
-		child.on("error", failed);
-		child.stdin.on("error", failed);
-		child.on("close", code => resolve(code === 0 && child.stdin.writableFinished));
-		child.stdin.end(text, "utf8");
-	}).catch(() => false);
+	if (await copyViaCommand(["xsel", "--clipboard", "--input"], text)) return true;
+	return false;
 }
 
 /** Row label shared by the overlay list and the plain-select fallback:
@@ -429,7 +443,7 @@ export default function (pi: ExtensionAPI) {
 			if (!chosen) return; // picker cancelled
 			const ok = await copyText(chosen.text);
 			ctx.ui.notify(
-				ok ? `Copied reply #${chosen.n} (${chosen.text.length} chars)` : "Copy failed: clipboard unavailable",
+				ok ? `Copied reply #${chosen.n} (${chosen.text.length} chars)` : "Copy failed: no clipboard tool found",
 				ok ? "info" : "error",
 			);
 		},

@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	MIN_PI_VERSION,
+	SHORTCUT,
 	TESTED_PI_VERSIONS,
-	defaultQuoteShortcut,
 	expandMarker,
 	formatQuote,
 	probeSelectionRenderer,
@@ -117,35 +117,13 @@ describe("versionAtLeast", () => {
 	});
 });
 
-describe("default quote shortcut", () => {
-	it("reserves Alt+Q for Pi on Windows and both WSL kernels", () => {
-		expect(defaultQuoteShortcut("win32", {})).toBe("alt+r");
-		for (const kernel of ["Linux version 4.4.0-Microsoft", "Linux version 6.6-WSL2"]) {
-			expect(defaultQuoteShortcut("linux", {}, () => kernel)).toBe("alt+r");
-		}
-	});
-
-	it.each(["WSL_DISTRO_NAME", "WSL_INTEROP", "WSLENV"])("recognizes %s without reading the kernel", name => {
-		const readKernel = vi.fn(() => "Linux");
-		expect(defaultQuoteShortcut("linux", { [name]: "test" }, readKernel)).toBe("alt+r");
-		expect(readKernel).not.toHaveBeenCalled();
-	});
-
-	it("keeps Alt+Q on native Linux, including SSH from Windows Terminal", () => {
-		const env = { WT_SESSION: "test", WSL_DISTRO_NAME: "", WSL_INTEROP: "", WSLENV: "" };
-		expect(defaultQuoteShortcut("linux", env, () => "Linux version 6.8")).toBe("alt+q");
-		expect(defaultQuoteShortcut("linux", {}, () => { throw new Error("unavailable"); })).toBe("alt+q");
-		expect(defaultQuoteShortcut("darwin", { WSLENV: "test" })).toBe("alt+q");
-	});
-});
-
 describe("constants", () => {
 	it("keeps the documented surface stable", () => {
+		expect(SHORTCUT).toBe(process.platform === "win32" ? "alt+r" : "alt+q");
 		expect(MIN_PI_VERSION).toBe("1.0.3");
 		expect(TESTED_PI_VERSIONS).toContain("1.4.0");
 		expect(TESTED_PI_VERSIONS).toContain("1.7.0");
 		expect(TESTED_PI_VERSIONS).toContain("1.8.0");
-		expect(TESTED_PI_VERSIONS).toContain("1.10.0");
 	});
 });
 

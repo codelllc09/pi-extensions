@@ -19,8 +19,7 @@ pi install npm:pi-taskwatcher
 
 The agent uses `task_progress` to create a task (`set`), advance it (`bump`),
 finish it (`done`) or delete its status file (`remove`). The `set` result shows
-how to report progress from a running script. If a poll is already in progress,
-the tool waits for a fresh scan before returning.
+how to report progress from a running script.
 With isolation enabled, `done` assigns a newly created task to the current session.
 Both the tool and the CLI accept a new label when marking a task complete.
 
@@ -40,7 +39,6 @@ Session isolation filters the footer and reminders. Use unique IDs across
 sessions because the agent's `set` can replace another session's task.
 If sessions claim the same ownerless task at once, only one succeeds.
 With isolation enabled, `PI_TASK_SHOW_OWNERLESS=1` lets the winning session send a reminder.
-Closing a session cancels updates still waiting for a task lock and stops further reminders.
 
 ### Report progress from a script
 
@@ -83,6 +81,8 @@ trigger reminders.
 
 ## Autobg
 
+On Windows, run the process commands in silence reminders in Git Bash.
+
 By default, bash commands move to the background after 2 minutes or when a
 shorter explicit timeout expires. Press Esc to stop a foreground command.
 For background tasks, use `/autobg` or read `~/.pi/agent/bg/<id>.log`.
@@ -91,9 +91,21 @@ completion notification and does not recreate the file.
 If the task lock times out at exit, autobg retries the final status write
 once after 1 second. The completion notification does not wait for the retry.
 
-- If the log size stays unchanged for 30 minutes, the agent gets a reminder.
-  On completion the original session receives the exit code, duration and log
-  tail if still open.
+- Each log is limited to 64 MiB by default. On overflow, autobg warns once
+  and marks the cut. The command keeps running. When both pipes close, autobg
+  writes the latest output (up to 32 KiB) after the marker, within the limit.
+- After 30 minutes without stdout or stderr, the agent gets a reminder.
+  On shell exit the original session receives the exit code, duration and
+  recent output if still open.
+- In pi 1.10.0 and 1.11.0, autobg pauses delivery when extension shutdown
+  starts, even if other extensions take time to close. Quitting pi, switching
+  sessions or forking cancels unsent notices for the original session,
+  even during `/reload`.
+- Background commands keep running during `/reload`. Autobg holds notices
+  queued before and during reload until all extensions finish loading.
+  If reloads overlap, the last active instance sends them using its batch
+  window. After 60 seconds without a handoff, autobg drops held notices
+  and stops tracking the old commands.
 - Run `PI_AUTOBG_BASH=off pi` to let pi or another extension handle bash.
   Autobg still watches for stalled commands but won't move them to the background.
 - For watched tools, autobg warns after 3 minutes without progress and asks pi
@@ -102,8 +114,8 @@ once after 1 second. The completion notification does not wait for the retry.
   servers without an explicit timeout.
 
 **Use a dedicated log directory.** By default, cleanup deletes **all** `.log`
-files there after 24 hours without changes. It also removes completed background
-task statuses after 1 hour without updates.
+files there after 24 hours without changes. It skips logs still being written
+and removes completed background task statuses after 1 hour without updates.
 
 ## Wake
 
@@ -138,11 +150,12 @@ Closing the session cancels all pending reminders.
 | `PI_AUTOBG_BASH` | unset | Set to `off` to let pi or another extension handle bash |
 | `PI_AUTOBG_DEMOTE_MS` | `120000` | Time before background handoff |
 | `PI_AUTOBG_DIR` | `~/.pi/agent/bg` | Dedicated log directory |
-| `PI_AUTOBG_TOUCH_S` | `30` | Background status and log check interval |
-| `PI_AUTOBG_BG_STUCK_S` | `1800` | Unchanged log size threshold |
+| `PI_AUTOBG_TOUCH_S` | `30` | Background status and silence check interval |
+| `PI_AUTOBG_BG_STUCK_S` | `1800` | Seconds without background output before a reminder |
 | `PI_AUTOBG_CLEANUP` | `1` | Set to 0 to disable cleanup |
 | `PI_AUTOBG_KEEP_DONE_MIN` | `60` | Completed status retention |
 | `PI_AUTOBG_KEEP_LOG_H` | `24` | Log retention |
+| `PI_AUTOBG_MAX_LOG_KB` | `65536` | Log size limit in KiB |
 | `PI_AUTOBG_TICK_MS` | `5000` | Tool silence check interval |
 | `PI_AUTOBG_STALL_S` | `180` | Silence before warning |
 | `PI_AUTOBG_ABORT_S` | `600` | Silence before abort request |

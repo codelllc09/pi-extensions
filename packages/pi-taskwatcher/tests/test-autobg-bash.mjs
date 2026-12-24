@@ -1,12 +1,13 @@
 // Fast checks for the handoff between the tool result and the shell's real exit.
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir, constants } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 const root = await mkdtemp(join(tmpdir(), "autobg-bash-"));
 after(() => rm(root, { recursive: true, force: true }));
@@ -16,25 +17,29 @@ Object.assign(process.env, {
 	PI_AUTOBG_WAKE_BATCH_MS: "100",
 	PI_AUTOBG_TOUCH_S: "10",
 	PI_AUTOBG_CLEANUP: "0",
+	PI_AUTOBG_MAX_LOG_KB: "1",
 });
-const { default: autobg, AutoBgState, runBash, listBackgroundTasks, shellExitCode, scanBgArtifacts, shellInvocation, silenceHint } = await import("../autobg.ts");
+const {
+	default: autobg, AutoBgState, OutputTail, runBash, listBackgroundTasks,
+	shellExitCode, scanBgArtifacts, shellInvocation, silenceHint,
+} = await import("../autobg.ts");
 
-function openSession(id) {
+function openSession(id, { load = autobg, reloadedFrom } = {}) {
 	const handlers = {};
 	const messages = [];
 	const notices = [];
 	let tool, list;
 	const ctx = {
-		sessionManager: { getSessionId: () => id },
+		sessionManager: reloadedFrom?.sessionManager ?? { getSessionId: () => id },
 		ui: { notify: message => notices.push(message) },
 	};
-	autobg({
+	load({
 		on(name, handler) { handlers[name] = handler; },
 		registerTool(definition) { tool = definition; },
 		registerCommand(_name, command) { list = command.handler; },
 		sendUserMessage(text) { messages.push(text); },
 	});
-	handlers.session_start({}, ctx);
+	handlers.session_start({ type: "session_start", reason: reloadedFrom ? "reload" : "startup" }, ctx);
 	return {
 		messages,
 		notices,
@@ -48,7 +53,9 @@ function openSession(id) {
 			await list("", ctx);
 			return notices.at(-1);
 		},
-		close: handlers.session_shutdown,
+		sessionManager: ctx.sessionManager,
+		endTurnWithPendingMessages: () => handlers.turn_end({ type: "turn_end" }, { hasPendingMessages: () => true }),
+		close: (reason = "quit") => handlers.session_shutdown({ type: "session_shutdown", reason }, ctx),
 	};
 }
 
@@ -71,17 +78,37 @@ test("shell transport keeps commands out of argv where pi expects env or stdin",
 	assert.deepEqual(base, { PATH: "/bin" });
 });
 
-test("silence hints use platform-specific inspect and kill commands", () => {
+test("silence hints keep POSIX commands and protect native switches from Git Bash", () => {
+	const log = join(root, "task.log");
 	assert.equal(
-		silenceHint(4321, "/tmp/task.log", "linux"),
-		"inspect the process (ps; the log at /tmp/task.log), " +
+		silenceHint(4321, log, "linux"),
+		"inspect the process (ps; the log at " + log + "), " +
 			"and if it is stuck, kill 4321 and proceed differently.",
 	);
 	assert.equal(
-		silenceHint(4321, "C:\\tmp\\task.log", "win32"),
-		"inspect the process (tasklist /FI \"PID eq 4321\"; the log at C:\\tmp\\task.log), " +
-			"and if it is stuck, kill it with taskkill /PID 4321 /T /F and proceed differently.",
+		silenceHint(4321, log, "win32"),
+		"inspect the process (MSYS2_ARG_CONV_EXCL='*' tasklist /FI \"PID eq 4321\"; the log at " + log + "), " +
+			"and if it is stuck, kill it with MSYS2_ARG_CONV_EXCL='*' taskkill /PID 4321 /T /F and proceed differently.",
 	);
+});
+
+test("Git Bash can run the suggested inspection and passes native kill switches intact", {
+	skip: process.platform !== "win32",
+}, async () => {
+	const hint = silenceHint(process.pid, join(root, "task.log"));
+	const inspect = hint.match(/process \(([^;]+)/)[1];
+	const stop = hint.match(/kill it with (.+) and proceed/)[1];
+	// Capture the exact native arguments without ever invoking taskkill.
+	assert.match(stop, / taskkill /);
+	const capture = stop.replace(" taskkill ", " node -p 'JSON.stringify(process.argv.slice(1))' ");
+	const output = [];
+	const result = await runBash(new AutoBgState({}), inspect + " && " + capture, root, {
+		onData: chunk => output.push(chunk),
+	});
+	assert.equal(result.exitCode, 0);
+	const text = Buffer.concat(output).toString();
+	assert.match(text, /node\.exe/i);
+	assert.ok(text.includes(JSON.stringify(["/PID", String(process.pid), "/T", "/F"])));
 });
 
 test("exit codes preserve failures and identify signals", () => {
@@ -177,7 +204,13 @@ test("an exited shell keeps its status during the output grace period", { timeou
 async function detach(command) {
 	const notices = [];
 	const { promise: finished, resolve } = Promise.withResolvers();
-	const state = new AutoBgState({ sendUserMessage: resolve });
+	const messages = [];
+	const state = new AutoBgState({
+		sendUserMessage(text) {
+			messages.push(text);
+			if (text.includes("Background command finished")) resolve(text);
+		},
+	});
 	state.uiContext = { ui: { notify: (text, kind) => notices.push([text, kind]) } };
 	const controller = new AbortController();
 	let result = "";
@@ -196,7 +229,7 @@ async function detach(command) {
 	const status = JSON.parse(await readFile(join(root, id + ".json"), "utf8"));
 	assert.equal(status.owner, "owner");
 	assert.equal(status.done, 1);
-	return { id, message, notices, result };
+	return { id, message, messages, notices, result };
 }
 
 test("a short explicit timeout hands off both output streams and the real exit code", { timeout: 5000 }, async () => {
@@ -209,6 +242,101 @@ test("a short explicit timeout hands off both output streams and the real exit c
 	assert.match(log, /warning/);
 	assert.doesNotMatch(log, /before/);
 });
+
+test("the output tail wraps across chunks and keeps the end of oversized writes", () => {
+	const tail = new OutputTail(4);
+	let all = "";
+	for (const text of ["ab", "cd", "ef", "g", "hijklmn", "op", "qrst", "u"]) {
+		all += text;
+		tail.append(Buffer.from(text));
+		assert.equal(tail.total, all.length);
+		assert.equal(tail.bytes().toString(), all.slice(-4));
+	}
+});
+
+test("a capped log keeps the first and last output within one budget", { timeout: 10000 }, async () => {
+	// 4 MiB overflows the pipe buffer: a command that stopped being read would never exit.
+	const { id, message, messages, notices, result } = await detach(
+		"sleep 0.3; echo START; yes autobg-cap | head -c 4194304; echo FINAL-ERROR; exit 5",
+	);
+	assert.match(message, /exit 5/);
+	const log = await readFile(join(root, "logs", id + ".log"), "utf8");
+	assert.equal(Buffer.byteLength(log), 1024);
+	assert.match(log, /^START\n/);
+	assert.equal(log.match(/\[autobg\] log truncated/g)?.length, 1);
+	assert.match(log, /FINAL-ERROR\n$/);
+	assert.match(message, /output tail:\n.*FINAL-ERROR/s);
+	assert.match(message, /log truncated at 1 KiB/);
+	assert.doesNotMatch(result + message, /full log/);
+	assert.equal(notices.filter(([text]) => text.includes("log truncated")).length, 1);
+	assert.equal(messages.join("").match(/Capturing recent output/g)?.length, 1);
+});
+
+test("an exact fit stays intact and unmarked", { timeout: 5000 }, async () => {
+	const { id, message, notices } = await detach("sleep 0.3; printf '%01024d' 0");
+	assert.equal(await readFile(join(root, "logs", id + ".log"), "utf8"), "0".repeat(1024));
+	assert.doesNotMatch(message + notices.join(""), /log truncated/);
+});
+
+test("a late overflow preserves UTF-8 on both sides of the marker", { timeout: 6000 }, async () => {
+	// Force a split in both the first and last 484 bytes at a 1 KiB limit.
+	const text = "汉".repeat(341);
+	const { id, message } = await detach(`sleep 0.3; printf '%s' '${text}a'; sleep 0.2; printf '%s' '${text}'`);
+	const log = await readFile(join(root, "logs", id + ".log"), "utf8");
+	assert.ok(Buffer.byteLength(log) <= 1024);
+	assert.match(log, /^汉+\n\[autobg\] log truncated[^\n]+\n汉+$/);
+	assert.doesNotMatch(message, /\uFFFD/);
+});
+
+test("cleanup respects an active writer after status removal and session shutdown", { timeout: 8000 }, async () => {
+	const first = openSession("writer");
+	const id = await first.run("sleep 0.5; printf '%02048d' 0; sleep 2; echo LAST");
+	const log = join(root, "logs", id + ".log");
+	first.close();
+	await rm(join(root, id + ".json"));
+	await waitForFile(log, /log truncated/);
+	await utimes(log, 1, 1);
+	const other = new AutoBgState({});
+	await scanBgArtifacts(Date.now(), other);
+	assert.ok((await stat(log)).size > 0);
+	await waitForFile(log, /LAST\n$/);
+	assert.deepEqual(first.messages, []);
+	assert.deepEqual(first.notices, []);
+	await utimes(log, 1, 1);
+	await scanBgArtifacts(Date.now(), other);
+	await assert.rejects(readFile(log), { code: "ENOENT" });
+});
+
+test("a descendant can finish the capped log after the shell exits", { timeout: 9000 }, async () => {
+	// Hold the pipe past the exit grace period, with a bounded fallback if the test fails.
+	const { id, message, messages } = await detach(
+		"sleep 0.3; printf '%02048d' 0; echo SHELL; " +
+		"(for i in {1..50}; do test -f release && break; sleep 0.1; done; echo CHILD) & exit 5",
+	);
+	const log = join(root, "logs", id + ".log");
+	assert.match(message, /exit 5/);
+	assert.match(message, /output tail:.*SHELL/s);
+	assert.doesNotMatch(message, /output tail:.*CHILD/s);
+	await utimes(log, 1, 1);
+	await scanBgArtifacts();
+	assert.ok((await stat(log)).size <= 1024);
+	await writeFile(join(root, "release"), "");
+	await waitForFile(log, /CHILD\n$/);
+	assert.ok((await stat(log)).size <= 1024);
+	assert.equal(messages.join("").match(/Background command finished/g)?.length, 1);
+});
+
+async function waitForFile(file, pattern) {
+	for (let i = 0; i < 100; i++) {
+		try {
+			if (pattern.test(await readFile(file, "utf8"))) return;
+		} catch (error) {
+			if (error.code !== "ENOENT") throw error;
+		}
+		await sleep(40);
+	}
+	assert.fail(`${file} never matched ${pattern}`);
+}
 
 test("switching sessions hides old tasks and their output but preserves their results", { timeout: 6000 }, async () => {
 	const first = openSession("first");
@@ -353,10 +481,28 @@ test("a busy final write warns and stops if the retry also times out", { timeout
 test("a failed log directory is announced and the shell still completes", { timeout: 5000 }, async () => {
 	await rm(join(root, "logs"), { recursive: true, force: true });
 	await writeFile(join(root, "logs"), "not a directory");
-	const { notices, message } = await detach("sleep 0.3; echo done");
+	const { notices, message } = await detach("sleep 0.3; yes flood | head -c 262144; echo done");
 	assert.ok(notices.some(([text, kind]) => kind === "error" && text.includes("cannot create")));
 	assert.match(message, /exit 0/);
 	assert.match(message, /log unreadable/);
+	assert.match(message, /output tail:.*done/s);
+});
+
+test("cleanup recovers the log lock of a crashed writer", async () => {
+	const logs = join(root, "logs");
+	await rm(logs, { recursive: true, force: true });
+	await mkdir(logs);
+	const file = join(logs, "abandoned.log");
+	await writeFile(file, "old");
+	await utimes(file, 1, 1);
+	const script = `
+		import { withLogLock } from ${JSON.stringify(new URL("../task-files.ts", import.meta.url).href)};
+		await withLogLock(process.argv[1], async () => process.exit(42));
+	`;
+	const child = childProcess.spawnSync(process.execPath, ["--input-type=module", "-e", script, file], { encoding: "utf8" });
+	assert.equal(child.status, 42, child.stderr);
+	assert.equal((await scanBgArtifacts()).logs, 1);
+	assert.deepEqual(await readdir(logs), []);
 });
 
 test("cleanup warns once for repeated failures and preserves unrelated files", async () => {
@@ -384,4 +530,631 @@ test("cleanup warns once for repeated failures and preserves unrelated files", a
 	for (const name of ["bg-running.json", "bg-foreign.json", "bg-partial.json"]) {
 		assert.ok((await readFile(join(root, name))).length);
 	}
+});
+
+// pi imports a fresh copy of the module on /reload, so the copies share no module variables.
+const reloaded = async (copy) => (await import(`../autobg.ts?copy=${copy}`)).default;
+const finished = (session, id) => session.messages.filter((text) => text.includes(`[${id}] Background command finished`));
+
+async function waitForCompletion(id) {
+	await waitForFile(join(root, id + ".json"), /"done":1/);
+	// The final write becomes visible before the writer releases its lock and queues the notice.
+	await sleep(150);
+}
+
+// Hold a batch long enough to inspect it, even on slow Git Bash startups.
+function extendBatchWindow(t) {
+	const previous = process.env.PI_AUTOBG_WAKE_BATCH_MS;
+	process.env.PI_AUTOBG_WAKE_BATCH_MS = "30000";
+	const restore = () => { process.env.PI_AUTOBG_WAKE_BATCH_MS = previous; };
+	t.after(restore);
+	return restore;
+}
+
+async function startOfflineSession(t, extensions, { firstCommand, bind = true, sessionManager, sessionStartEvent } = {}) {
+	// Keep pi's sendUserMessage and tool dispatch intact. Only the model runs offline.
+	const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } =
+		await import("@earendil-works/pi-coding-agent");
+	const { fauxProvider, fauxAssistantMessage, fauxToolCall } = await import("@earendil-works/pi-ai/providers/faux");
+	const modelRuntime = await ModelRuntime.create({
+		authPath: join(root, "auth.json"), modelsPath: null, modelsStorePath: join(root, "models"),
+		allowModelNetwork: false, refreshOnCreate: false,
+	});
+	const faux = fauxProvider();
+	const commands = [firstCommand, { command: "echo reloaded" }].filter(Boolean);
+	faux.setResponses(commands.flatMap(args => [
+		fauxAssistantMessage(fauxToolCall("bash", args), { stopReason: "toolUse" }), fauxAssistantMessage("done"),
+	]));
+	modelRuntime.registerNativeProvider(faux.provider);
+	const options = { cwd: root, agentDir: root, settingsManager: SettingsManager.inMemory() };
+	const resourceLoader = new DefaultResourceLoader({
+		...options, ...extensions,
+		noExtensions: true, noThemes: true, noSkills: true, noPromptTemplates: true, noContextFiles: true,
+	});
+	await resourceLoader.reload();
+	assert.deepEqual(resourceLoader.getExtensions().errors, []);
+	const { session } = await createAgentSession({
+		...options, resourceLoader, modelRuntime, model: faux.getModel(),
+		sessionManager: sessionManager ?? SessionManager.inMemory(root), sessionStartEvent, tools: ["bash"],
+	});
+	t.after(() => session.dispose());
+	const errors = [];
+	if (bind) await session.bindExtensions({ onError: event => errors.push(event.error) });
+	return { session, faux, errors, services: { ...options, modelRuntime, resourceLoader } };
+}
+
+async function startOfflineCommand(t, extensions) {
+	const run = await startOfflineSession(t, extensions);
+	return { ...run, id: await launchCommand(run.session) };
+}
+
+async function launchCommand(session) {
+	const bash = session.extensionRunner.getToolDefinition("bash");
+	const result = await bash.execute("probe", { command: "sleep 0.5; echo ready; exit 8", timeout: 0.1 });
+	const id = /task id: (\S+)/.exec(result.content[0].text)?.[1];
+	assert.ok(id);
+	return id;
+}
+
+async function offlineRuntime(t, { session, faux, services }) {
+	const { AgentSessionRuntime, createAgentSession, DefaultResourceLoader } =
+		await import("@earendil-works/pi-coding-agent");
+	return new AgentSessionRuntime(session, services, async ({ sessionManager }) => {
+		const resourceLoader = new DefaultResourceLoader({
+			...services, noExtensions: true, noThemes: true, noSkills: true, noPromptTemplates: true, noContextFiles: true,
+		});
+		await resourceLoader.reload();
+		const next = await createAgentSession({ ...services, resourceLoader, sessionManager, model: faux.getModel() });
+		t.after(() => next.session.dispose());
+		return { ...next, services: { ...services, resourceLoader }, diagnostics: [] };
+	});
+}
+
+async function assertReloadedTool({ session, faux, errors, id }) {
+	for (let i = 0; i < 100 && !faux.state.callCount; i++) await sleep(40);
+	await session.waitForIdle();
+	const tool = session.messages.find(m => m.role === "toolResult");
+	assert.equal(tool?.isError, false, tool?.content[0]?.text);
+	assert.equal(tool.content[0].text.trim(), "reloaded");
+	const prompts = session.messages.filter(m => m.role === "user");
+	assert.equal(prompts.length, 1);
+	assert.ok(prompts[0].content[0].text.includes(`[${id}] Background command finished: exit 8`));
+	assert.deepEqual(errors, []);
+}
+
+function pauseOnce() {
+	const entered = Promise.withResolvers();
+	const release = Promise.withResolvers();
+	let paused = false;
+	return {
+		entered: entered.promise, release: release.resolve,
+		pause() {
+			if (paused) return;
+			paused = true;
+			entered.resolve();
+			return release.promise;
+		},
+	};
+}
+
+test("/reload lets the new runner handle the first tool call from a pending notice", { timeout: 15000 }, async t => {
+	const restoreWindow = extendBatchWindow(t);
+	const run = await startOfflineCommand(t, {
+		additionalExtensionPaths: [fileURLToPath(new URL("../autobg.ts", import.meta.url))],
+	});
+	await waitForCompletion(run.id);
+	assert.equal(run.faux.state.callCount, 0);
+	restoreWindow();
+	await run.session.reload();
+	await assertReloadedTool(run);
+});
+
+for (const scenario of ["running command", "new command", "concurrent reloads", "command name conflict"]) {
+	test(`unbound SDK sessions report commands after reload (${scenario})`, { timeout: 15000 }, async t => {
+		const duplicate = pi => { pi.registerCommand("autobg", { handler: async () => {} }); };
+		const run = await startOfflineSession(t, {
+			additionalExtensionPaths: [fileURLToPath(new URL("../autobg.ts", import.meta.url))],
+			extensionFactories: scenario === "command name conflict" ? [duplicate] : [],
+		}, { bind: false });
+		if (scenario === "new command") {
+			await run.session.extensionRunner.getToolDefinition("bash").execute("first", { command: "echo ready" });
+			await run.session.reload();
+		}
+		const id = await launchCommand(run.session);
+		if (scenario === "concurrent reloads") await Promise.all([run.session.reload(), run.session.reload()]);
+		else if (scenario !== "new command") await run.session.reload();
+		await waitForCompletion(id);
+		await assertReloadedTool({ ...run, id });
+	});
+}
+
+test("a late startup callback cannot close the reloaded runner's session", { timeout: 15000 }, async t => {
+	let run;
+	const early = pi => {
+		pi.on("session_start", async event => {
+			if (event.reason !== "startup") return;
+			await run.session.extensionRunner.getToolDefinition("bash").execute("first", { command: "echo ready" });
+			await run.session.reload();
+		});
+	};
+	run = await startOfflineSession(t, { extensionFactories: [early, autobg] }, { bind: false });
+	await run.session.bindExtensions({ onError: event => run.errors.push(event.error) });
+	const id = await launchCommand(run.session);
+	await waitForCompletion(id);
+	await assertReloadedTool({ ...run, id });
+});
+
+test("startup ending during shutdown cannot release a reload's held notices", { timeout: 15000 }, async t => {
+	const start = pauseOnce(), close = pauseOnce(), finish = pauseOnce();
+	let run, id;
+	const early = pi => {
+		pi.on("session_start", async event => {
+			if (event.reason !== "startup") return;
+			id = await launchCommand(run.session);
+			await start.pause();
+		});
+		pi.on("session_shutdown", () => close.pause());
+	};
+	const late = pi => { pi.on("session_start", event => event.reason === "reload" ? finish.pause() : undefined); };
+	run = await startOfflineSession(t, { extensionFactories: [early, autobg, late] }, { bind: false });
+	const binding = run.session.bindExtensions({ onError: event => run.errors.push(event.error) });
+	await start.entered;
+	const reloading = run.session.reload();
+	try {
+		await close.entered;
+		start.release();
+		await binding;
+		close.release();
+		await finish.entered;
+		await waitForCompletion(id);
+		await sleep(200);
+		assert.equal(run.faux.state.callCount, 0);
+	} finally {
+		start.release();
+		close.release();
+		finish.release();
+		await reloading;
+	}
+	await assertReloadedTool({ ...run, id });
+});
+
+test("a failed startup hook leaves a usable runner for subsequent SDK commands", { timeout: 15000 }, async t => {
+	const run = await startOfflineSession(t, { extensionFactories: [autobg] });
+	await assert.rejects(run.session.reload({ beforeSessionStart() { throw new Error("setup failed"); } }), /setup failed/);
+	const id = await launchCommand(run.session);
+	await waitForCompletion(id);
+	await assertReloadedTool({ ...run, id });
+});
+
+test("SDK observers preserve other wrappers and restore the prototypes", async t => {
+	const { AgentSession, ExtensionRunner } = await import("@earendil-works/pi-coding-agent");
+	const { getActiveToolNames } = AgentSession.prototype;
+	const { hasUI } = ExtensionRunner.prototype;
+	const { session } = await startOfflineSession(t, { extensionFactories: [autobg] }, { bind: false });
+	const reload = session.reload.bind(session);
+	const previous = options => reload(options);
+	session.reload = previous;
+	await session.bindExtensions({});
+	const first = session.extensionRunner;
+	await session.reload();
+	assert.equal(Object.hasOwn(first, "emit"), false);
+	assert.equal(AgentSession.prototype.getActiveToolNames, getActiveToolNames);
+	assert.equal(ExtensionRunner.prototype.hasUI, hasUI);
+	const dispose = session.dispose;
+	const later = () => dispose();
+	session.dispose = later;
+	session.dispose();
+	assert.equal(session.dispose, later);
+	assert.equal(session.reload, previous);
+	assert.equal(Object.hasOwn(session.extensionRunner, "emit"), false);
+});
+
+test("a late reload cannot claim a fork's command through its reused session manager", { timeout: 15000 }, async t => {
+	const { AgentSessionRuntime } = await import("@earendil-works/pi-coding-agent");
+	const loading = pauseOnce(), starting = pauseOnce();
+	let loaded = false, fork;
+	const slowLoad = async () => {
+		if (loaded) await loading.pause();
+		loaded = true;
+	};
+	const slowStart = pi => { pi.on("session_start", event => event.reason === "reload" ? starting.pause() : undefined); };
+	const old = await startOfflineSession(t, { extensionFactories: [slowLoad, autobg] });
+	const runtime = new AgentSessionRuntime(old.session, old.services, async options => {
+		fork = await startOfflineSession(t, { extensionFactories: [autobg, slowStart] }, options);
+		return { ...fork, diagnostics: [] };
+	});
+	const manager = old.session.sessionManager;
+	const entryId = manager.appendMessage({ role: "user", content: "fork here", timestamp: Date.now() });
+	const firstReload = old.session.reload();
+	let id, forkReload;
+	try {
+		await loading.entered;
+		assert.equal((await runtime.fork(entryId)).cancelled, false);
+		assert.equal(fork.session.sessionManager, manager); // In-memory forks reuse the manager.
+		id = await launchCommand(fork.session);
+		forkReload = fork.session.reload();
+		await starting.entered;
+		await waitForCompletion(id);
+	} finally {
+		loading.release();
+		await firstReload;
+		starting.release();
+		await forkReload;
+	}
+	await sleep(300);
+	assert.equal(old.faux.state.callCount, 0);
+	assert.deepEqual(old.errors, []);
+	await assertReloadedTool({ ...fork, id });
+});
+
+test("/reload holds a completion while another extension is still shutting down", { timeout: 15000 }, async t => {
+	const gate = Promise.withResolvers();
+	const slow = pi => { pi.on("session_shutdown", () => gate.promise); };
+	const run = await startOfflineCommand(t, { extensionFactories: [slow, autobg] });
+	const reloading = run.session.reload();
+	try {
+		await waitForCompletion(run.id);
+		await sleep(200); // Even the batch timer would have fired by now.
+		assert.equal(run.faux.state.callCount, 0);
+	} finally {
+		gate.resolve();
+		await reloading;
+	}
+	await assertReloadedTool(run);
+});
+
+for (const [reason, phase] of [["new", "shutdown"], ["quit", "loading"], ["new", "startup"], ["dispose", "shutdown"]]) {
+	test(`${reason} during /reload (${phase}) prevents late delivery`, { timeout: 15000 }, async t => {
+		const { pause, entered, release } = pauseOnce();
+		// pi invalidates the old context before loading, then installs a runner before session_start.
+		let loaded = false;
+		const slow = async pi => {
+			if (loaded && phase === "loading") await pause();
+			loaded = true;
+			pi.on("session_shutdown", event => {
+				if (phase === "shutdown" && event.reason === "reload") return pause();
+			});
+		};
+		const run = await startOfflineCommand(t, { extensionFactories: [slow, autobg] });
+		const { session, faux, errors, id } = run;
+		const runtime = await offlineRuntime(t, run);
+		const reloading = session.reload({ beforeSessionStart: phase === "startup" ? pause : undefined });
+		try {
+			await entered;
+			await waitForCompletion(id);
+			if (reason === "new") {
+				assert.equal((await runtime.newSession()).cancelled, false);
+				assert.notEqual(runtime.session, session);
+			} else if (reason === "quit") {
+				await runtime.dispose();
+			} else {
+				session.dispose(); // Direct SDK disposal emits no shutdown event.
+			}
+			assert.equal(faux.state.callCount, 0);
+		} finally {
+			release();
+			await reloading;
+		}
+		await sleep(300);
+		assert.equal(faux.state.callCount, 0);
+		assert.deepEqual(session.messages, []);
+		assert.deepEqual(runtime.session.messages, []);
+		assert.deepEqual(errors, []);
+	});
+}
+
+for (const phase of ["no rebind", "rebind before startup", "rebind during startup"]) {
+	test(`a reload waits for later extensions (${phase})`, { timeout: 15000 }, async t => {
+		const start = pauseOnce();
+		const slow = pi => { pi.on("session_start", event => event.reason === "reload" ? start.pause() : undefined); };
+		const run = await startOfflineCommand(t, { extensionFactories: [autobg, slow] });
+		const rebind = () => run.session.bindExtensions({});
+		const reloading = run.session.reload({ beforeSessionStart: phase === "rebind before startup" ? rebind : undefined });
+		try {
+			await start.entered;
+			await waitForCompletion(run.id);
+			// bindExtensions emits another session_start with the original startup reason.
+			if (phase === "rebind during startup") await rebind();
+			await sleep(200);
+			assert.equal(run.faux.state.callCount, 0);
+		} finally {
+			start.release();
+			await reloading;
+		}
+		await assertReloadedTool(run);
+	});
+}
+
+for (const action of ["reload", "switch"]) {
+	test(`bash started by an earlier startup handler stays tracked across another ${action}`, { timeout: 15000 }, async t => {
+		const start = pauseOnce(), close = pauseOnce();
+		let prompted = false;
+		const early = pi => {
+			pi.on("session_start", event => {
+				if (event.reason !== "reload" || prompted) return;
+				prompted = true;
+				pi.sendUserMessage("begin");
+				return start.pause();
+			});
+			pi.on("session_shutdown", event => event.reason === "new" ? close.pause() : undefined);
+		};
+		const run = await startOfflineSession(t, { extensionFactories: [early, autobg] }, {
+			firstCommand: { command: "sleep 1.5; echo early; exit 8", timeout: 0.1 },
+		});
+		const { session, faux, errors } = run;
+		const reloading = session.reload();
+		try {
+			await start.entered;
+			for (let i = 0; i < 100 && !faux.state.callCount; i++) await sleep(40);
+			await session.waitForIdle();
+			assert.equal(faux.state.callCount, 2);
+		} finally {
+			start.release();
+			await reloading;
+		}
+		const tool = session.messages.find(m => m.role === "toolResult");
+		const id = /task id: (\S+)/.exec(tool?.content[0]?.text)?.[1];
+		assert.ok(id);
+		let list;
+		await session.extensionRunner.getCommand("autobg").handler("", { ui: { notify: text => { list = text; } } });
+		if (action === "reload") {
+			await session.reload();
+			await waitForCompletion(id);
+			await sleep(200);
+			await session.waitForIdle();
+			const prompts = session.messages.filter(m => m.role === "user");
+			assert.equal(prompts.length, 2);
+			assert.ok(prompts[1].content[0].text.includes(`[${id}] Background command finished`));
+		} else {
+			const runtime = await offlineRuntime(t, run);
+			const replacing = runtime.newSession();
+			try {
+				await close.entered;
+				await waitForCompletion(id);
+				await sleep(200);
+				assert.equal(faux.state.callCount, 2);
+			} finally {
+				close.release();
+				assert.equal((await replacing).cancelled, false);
+			}
+		}
+		assert.ok(list.includes(id), list);
+		assert.deepEqual(errors, []);
+	});
+}
+
+test("a switch that starts before autobg's reload handler cancels the handoff immediately", { timeout: 15000 }, async t => {
+	const start = pauseOnce(), close = pauseOnce();
+	const slow = pi => {
+		pi.on("session_start", event => event.reason === "reload" ? start.pause() : undefined);
+		pi.on("session_shutdown", event => event.reason === "new" ? close.pause() : undefined);
+	};
+	const run = await startOfflineCommand(t, { extensionFactories: [slow, autobg] });
+	const runtime = await offlineRuntime(t, run);
+	const reloading = run.session.reload();
+	await start.entered;
+	await waitForCompletion(run.id);
+	const replacing = runtime.newSession();
+	try {
+		await close.entered;
+		start.release();
+		await reloading;
+		await sleep(300);
+		assert.equal(run.faux.state.callCount, 0);
+	} finally {
+		start.release();
+		close.release();
+		await reloading;
+		assert.equal((await replacing).cancelled, false);
+	}
+	assert.deepEqual(run.session.messages, []);
+	assert.deepEqual(runtime.session.messages, []);
+	assert.deepEqual(run.errors, []);
+});
+
+for (const outcome of ["deliver", "switch", "load failure", "late shutdown", "failed startup"]) {
+	test(`overlapping reloads leave one owner of the batch (${outcome})`, { timeout: 15000 }, async t => {
+		const first = pauseOnce();
+		const slow = pi => {
+			pi.on("session_shutdown", event => event.reason === "reload" ? first.pause() : undefined);
+		};
+		const run = await startOfflineCommand(t, { extensionFactories: [slow, autobg] });
+		const { session, faux, services } = run;
+		const reloading = session.reload();
+		let intermediate;
+		try {
+			await first.entered;
+			await waitForCompletion(run.id);
+			// Both calls started on the same runner.
+			if (outcome === "failed startup") {
+				const fail = () => { throw new Error("setup failed"); };
+				await assert.rejects(session.reload({ beforeSessionStart: fail }), /setup failed/);
+			} else {
+				await session.reload();
+			}
+			intermediate = session.extensionRunner;
+			await sleep(200);
+			assert.equal(faux.state.callCount, 0);
+		} finally {
+			if (outcome === "load failure") {
+				t.mock.method(services.resourceLoader, "reload", async () => { throw new Error("load failed"); });
+			}
+			first.release();
+			if (outcome === "load failure") await assert.rejects(reloading, /load failed/);
+			else await reloading;
+		}
+		if (outcome === "late shutdown" || outcome === "failed startup") {
+			// Neither a deferred nor a failed startup owns the next handoff.
+			assert.notEqual(intermediate, session.extensionRunner);
+			await session.reload({
+				beforeSessionStart: () => intermediate.emit({ type: "session_shutdown", reason: "quit" }),
+			});
+		}
+		if (outcome !== "switch") return assertReloadedTool(run);
+		const runtime = await offlineRuntime(t, run);
+		assert.equal((await runtime.newSession()).cancelled, false);
+		await sleep(300);
+		assert.equal(faux.state.callCount, 0);
+		assert.deepEqual(session.messages, []);
+		assert.deepEqual(runtime.session.messages, []);
+		assert.deepEqual(run.errors, []);
+	});
+}
+
+test("a second reload during startup keeps the original command and sends exactly once", { timeout: 15000 }, async t => {
+	const start = pauseOnce();
+	const slow = pi => {
+		pi.on("session_start", event => event.reason === "reload" ? start.pause() : undefined);
+	};
+	const run = await startOfflineCommand(t, { extensionFactories: [slow, autobg] });
+	const reloading = run.session.reload();
+	try {
+		await start.entered;
+		await waitForCompletion(run.id);
+		await run.session.reload();
+	} finally {
+		start.release();
+		await reloading;
+	}
+	await assertReloadedTool(run);
+});
+
+for (const reason of ["quit", "new", "resume", "fork"]) {
+	test(`${reason} cancels pending notices inherited from /reload`, async () => {
+		const before = openSession(reason);
+		const id = await before.run("sleep 0.5; echo ready");
+		before.close("reload");
+		await waitForCompletion(id);
+		const after = openSession(reason, { reloadedFrom: before });
+		after.close(reason);
+		await sleep(200); // Past the receiving session's 100 ms batch window.
+		assert.deepEqual([...before.messages, ...after.messages], []);
+	});
+}
+
+test("/reload applies the new batch window to new background commands", async t => {
+	const before = openSession("reload-window");
+	before.close("reload");
+	extendBatchWindow(t);
+	const after = openSession("reload-window", { load: await reloaded("window"), reloadedFrom: before });
+	const id = await after.run("sleep 0.5; printf '%02100d' 1; echo ready");
+	await waitForCompletion(id);
+	assert.equal(after.messages.length, 0);
+	after.endTurnWithPendingMessages();
+	after.close();
+	assert.equal(after.messages.length, 1);
+	assert.match(after.messages[0], /2 notices/);
+	assert.equal(finished(after, id).length, 1);
+});
+
+test("/reload keeps pending notices ahead of completions during the handoff", async t => {
+	extendBatchWindow(t);
+	const before = openSession("reload-order", { load: await reloaded("order") });
+	const first = await before.run("sleep 0.5; echo first");
+	await waitForCompletion(first);
+	const second = await before.run("sleep 0.5; echo second");
+	before.close("reload");
+	await waitForCompletion(second);
+	assert.deepEqual(before.messages, []);
+	const after = openSession("reload-order", { reloadedFrom: before });
+	after.endTurnWithPendingMessages();
+	after.close();
+	assert.equal(after.messages.length, 1);
+	const [text] = after.messages;
+	assert.match(text, /2 notices/);
+	assert.deepEqual([...text.matchAll(/\[([^\]]+)\] Background command finished/g)].map(m => m[1]), [first, second]);
+	assert.equal(text.match(/\(sent /g)?.length, 2);
+});
+
+test("/reload holds truncation warnings for the new UI and agent", async () => {
+	const before = openSession("reload-ui");
+	const id = await before.run("sleep 0.6; printf '%02100d' 1; echo LAST");
+	before.close("reload");
+	await waitForCompletion(id);
+	const after = openSession("reload-ui", { load: await reloaded("ui"), reloadedFrom: before });
+	after.endTurnWithPendingMessages();
+	after.close();
+	assert.deepEqual([...before.notices, ...before.messages], []);
+	assert.equal(after.notices.filter(text => text.includes("log truncated")).length, 1);
+	assert.equal(after.messages.join("").match(/Capturing recent output/g)?.length, 1);
+	assert.equal(finished(after, id).length, 1);
+	assert.match(after.messages.join(""), /output tail:.*LAST/s);
+});
+
+test("/reload splits held notices without losing or duplicating completions", async () => {
+	const before = openSession("reload-size");
+	const ids = await Promise.all(Array.from({ length: 6 }, (_, i) =>
+		before.run(`sleep 1; printf '%02100d' ${i}`)));
+	before.close("reload");
+	await Promise.all(ids.map(waitForCompletion));
+	const after = openSession("reload-size", { load: await reloaded("size"), reloadedFrom: before });
+	after.endTurnWithPendingMessages();
+	after.close();
+	assert.deepEqual(before.messages, []);
+	assert.ok(after.messages.every(text => text.length <= 12_000), after.messages.map(text => text.length).join());
+	const completions = after.messages.join("").match(/Background command finished/g);
+	assert.equal(completions?.length, ids.length);
+	for (const id of ids) assert.equal(finished(after, id).length, 1);
+});
+
+test("a late /reload cannot deliver expired notices", async t => {
+	const before = openSession("reload-timeout");
+	const id = await before.run("sleep 0.5; echo expired");
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	before.close("reload");
+	t.mock.timers.tick(60_001);
+	t.mock.timers.reset();
+	const after = openSession("reload-timeout", { load: await reloaded("late"), reloadedFrom: before });
+	assert.equal(await after.list(), "No backgrounded commands running.");
+	await waitForCompletion(id);
+	after.close();
+	assert.deepEqual([...before.messages, ...after.messages], []);
+});
+
+test("a command still running after /reload reports to the reloaded session", async () => {
+	const before = openSession("reload-running");
+	const id = await before.run("sleep 1.5; echo survived");
+	before.close("reload");
+	const between = openSession("reload-running", { load: await reloaded("running-1"), reloadedFrom: before });
+	assert.match(await between.list(), new RegExp(id));
+	between.close("reload");
+	before.close("new"); // The previous owner's late shutdown must not cancel this handoff.
+	const after = openSession("reload-running", { load: await reloaded("running-2"), reloadedFrom: between });
+	before.close(); // A stale shutdown must not close the new owner's session.
+	await sleep(2800);
+
+	assert.equal(finished(after, id).length, 1);
+	assert.match(after.messages.join(), /survived/);
+	assert.deepEqual([...before.messages, ...between.messages], []);
+	assert.equal(await after.list(), "No backgrounded commands running.");
+	after.close();
+});
+
+test("a command that finishes during /reload reports once the session is back", async () => {
+	const before = openSession("reload-gap");
+	const id = await before.run("sleep 0.5; echo gap");
+	before.close("reload");
+	await sleep(1800);
+	assert.deepEqual(before.messages, []);
+	// Another live session on the same session file must not take over this one's commands.
+	const twin = openSession("reload-gap");
+	twin.close("reload");
+	const other = openSession("reload-gap", { load: await reloaded("gap-other"), reloadedFrom: twin });
+	const after = openSession("reload-gap", { load: await reloaded("gap"), reloadedFrom: before });
+	await sleep(300);
+
+	assert.equal(finished(after, id).length, 1);
+	assert.deepEqual(other.messages, []);
+	other.close();
+	after.close();
+});
+
+test("quitting after /reload still silences the commands it took over", async () => {
+	const before = openSession("reload-quit");
+	await before.run("sleep 1; echo late");
+	before.close("reload");
+	const after = openSession("reload-quit", { load: await reloaded("quit"), reloadedFrom: before });
+	after.close();
+	await sleep(2000);
+	assert.deepEqual([...before.messages, ...after.messages], []);
 });

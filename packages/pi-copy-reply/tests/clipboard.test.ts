@@ -15,7 +15,7 @@ function writer(exitCode: number) {
 	const child = new EventEmitter();
 	const stdin = Object.assign(new EventEmitter(), {
 		writableFinished: true,
-		end: vi.fn(() => child.emit("close", exitCode)),
+		end: vi.fn(() => { child.emit("exit", exitCode); child.emit("close", exitCode); }),
 	});
 	return Object.assign(child, { stdin });
 }
@@ -77,8 +77,14 @@ it("reports a missing PowerShell executable without starting Linux tools", async
 	expect(spawn).toHaveBeenCalledOnce();
 });
 
-it("reports a failed copy even when loading the native helper throws", async () => {
+it("falls back on Windows even when loading the native helper throws", async () => {
 	native.mockImplementation(() => { throw new Error("native helper unavailable"); });
+	spawn.mockReturnValue(writer(0));
+	expect(await copyText(sample, "win32")).toBe(true);
+	expect(spawn.mock.calls[0][0]).toBe("powershell.exe");
+});
+
+it("reports a failed copy after all platform writers fail", async () => {
 	const registerCommand = vi.fn();
 	register({ registerCommand } as unknown as ExtensionAPI);
 	const notify = vi.fn();
@@ -88,7 +94,7 @@ it("reports a failed copy even when loading the native helper throws", async () 
 		ui: { notify },
 	});
 	expect(spawn).toHaveBeenCalled();
-	expect(notify).toHaveBeenCalledWith(expect.stringContaining("Copy failed"), "error");
+	expect(notify).toHaveBeenCalledWith("Copy failed: no clipboard tool found", "error");
 });
 
 it.runIf(process.platform === "win32")("round-trips long Unicode Markdown through Windows PowerShell", async () => {

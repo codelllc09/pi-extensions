@@ -79,18 +79,18 @@ const isDone = (r) => {
 	ok((f[0][0].match(/\(sent \d{4}-/g) ?? []).length === 2, "A: each notice keeps its own stamp");
 }
 
-// ── B. lone notice: held, then sent at once by session_shutdown ──────────
+// ── B. quitting cancels the batch even if the extension starts again ────
 {
 	sent.length = 0;
 	const rC = await run({ command: "sleep 11; echo C-done" });
 	await sleep(2100); // t≈12.1 s: finished (+grace) at 11.5 s, window open until 13 s
 	ok(delivered().length === 0, "B: a lone notice waits for the window");
 	ok(isDone(rC), "B: …although the task had already finished");
-	await handlers.session_shutdown?.();
-	const f = delivered();
-	ok(f.length === 1 && f[0]?.[0].includes("C-done"), "B: shutdown flushes the held notice");
-	ok(!f[0][0].startsWith("[autobg] "), "B: a lone notice goes out unchanged (no batch header)");
+	await handlers.session_shutdown({ type: "session_shutdown", reason: "quit" }, uiCtx);
+	ok(delivered().length === 0, "B: shutdown does not wake the closing session");
 	await handlers.session_start({}, uiCtx); // re-entry: wakes live again
+	await sleep(1700);
+	ok(delivered().length === 0, "B: the old batch cannot wake the restarted session");
 }
 
 // ── B2. a turn ending with user messages queued hands the held notice over ──
@@ -105,6 +105,7 @@ const isDone = (r) => {
 	await handlers.turn_end?.({}, { hasPendingMessages: () => true });
 	const f = delivered();
 	ok(f.length === 1 && f[0]?.[0].includes("G-done"), "B2: a queued user message makes the turn end flush the notice");
+	ok(!f[0][0].startsWith("[autobg] "), "B2: a lone notice goes out unchanged (no batch header)");
 	ok(f[0]?.[1]?.deliverAs === "followUp", "B2: flushed as a followUp");
 	await sleep(1700); // past the original window
 	ok(delivered().length === 1, "B2: the cancelled timer sends nothing more");

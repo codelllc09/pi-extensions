@@ -37,7 +37,8 @@
 
 ## 安装
 
-在 Bash（Windows 用 Git Bash）中运行，确保 `PATH` 能找到 pi 和 Node.js。两个脚本都安装到用户级 pi 配置（`~/.pi/agent/settings.json`），失败时返回非零退出码。
+在 Bash 中运行，确保 PATH 能找到 `pi` 和 `python3`。Windows 用 Git Bash 和 `python`（Python 3）。
+两个脚本都安装到用户级 pi 配置（`~/.pi/agent/settings.json`）。
 
 ```bash
 ./install-these-pkgs.sh          # 只装维护中的包，已发布的走 npm，私有包用本克隆目录

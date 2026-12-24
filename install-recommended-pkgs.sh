@@ -36,32 +36,23 @@ pkgs=(
 	cc-safety-net
 )
 
+failed=0
 for pkg in "${pkgs[@]}"; do
 	install_pkg "npm:$pkg" "$pkg"
 done
 install_locked
-if [[ $DRY == 0 && $FAILED == 0 ]]; then
-	# Use pi's settings lock and preserve any filters already chosen by the user.
-	node --input-type=commonjs - "$(agent_dir)/settings.json" <<'JS' || FAILED=$((FAILED + 1))
-const { mkdirSync, readFileSync, rmdirSync, writeFileSync } = require("node:fs");
-const file = process.argv[2];
-const lock = file + ".lock";
-const exclude = "!skills/council-mode/**";
-mkdirSync(lock);
-try {
-	const settings = JSON.parse(readFileSync(file, "utf8"));
-	let changed = false;
-	for (const [i, entry] of (settings.packages ?? []).entries()) {
-		const pkg = typeof entry === "string" ? { source: entry } : entry;
-		if (pkg.source !== "npm:pi-subagents" || pkg.skills?.includes(exclude)) continue;
-		settings.packages[i] = { ...pkg, skills: [...(pkg.skills ?? []), exclude] };
-		changed = true;
-	}
-	if (changed) writeFileSync(file, JSON.stringify(settings, null, 2));
-} finally {
-	rmdirSync(lock);
-}
-JS
+if [[ $dry == 0 && $failed == 0 ]]; then
+	"$INSTALL_PYTHON" - "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p, encoding="utf-8")); pk = s.get("packages", [])
+changed = False
+for i, e in enumerate(pk):
+    src = e["source"] if isinstance(e, dict) else e
+    if src == "npm:pi-subagents" and not (isinstance(e, dict) and e.get("skills") == ["!skills/council-mode/**"]):
+        pk[i] = {"source": src, "skills": ["!skills/council-mode/**"]}; changed = True
+if changed:  # pi 自己写 settings.json 不带末尾换行，这里保持一致，避免无意义的 diff
+    open(p, "w", encoding="utf-8").write(json.dumps(s, ensure_ascii=False, indent=2))
+PY
 fi
-echo "done: ${#pkgs[@]} package(s), $LOCKED from lockfile, $FAILED failed"
-exit $((FAILED > 0))
+echo "done: ${#pkgs[@]} package(s), $LOCKED from lockfile, $failed failed"
+exit $((failed > 0))

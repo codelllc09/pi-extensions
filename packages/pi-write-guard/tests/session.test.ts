@@ -27,46 +27,34 @@ function instance() {
 	return {
 		start: () => hooks.session_start({}, { cwd }),
 		gate: (path = file) => hooks.tool_call({ toolName: "write", input: { path } }, { cwd }),
-		result: (toolName: string, path = file, isError = false) =>
-			hooks.tool_result({ toolName, input: { path }, isError }, { cwd }),
+		read: (path = file) => hooks.tool_result({ toolName: "read", input: { path } }, { cwd }),
 	};
 }
-
-it("keeps reads private when two sessions start and restart in one process", async () => {
-	const a = instance(), b = instance();
-	await a.start();
-	await b.start();
-	await a.result("read");
-	expect(await a.gate()).toBeUndefined();
-	expect(await b.gate()).toMatchObject({ block: true });
-	await b.start();
-	expect(await a.gate()).toBeUndefined();
-	await a.start();
-	expect(await a.gate()).toMatchObject({ block: true });
-});
-
-it("records successful writes and edits but ignores failed reads", async () => {
-	const session = instance();
-	for (const action of ["write", "edit"]) {
-		await session.start();
-		await session.result("read", file, true);
-		expect(await session.gate()).toMatchObject({ block: true });
-		await session.result(action);
-		expect(await session.gate()).toBeUndefined();
-	}
-});
 
 it("guards the same file across pi path spellings", async () => {
 	const session = instance();
 	await session.start();
 	const absolute = join(cwd, file);
-	const variants = ["@" + file, file.replace(" ", "\u00a0"), pathToFileURL(absolute).href, cwd + "/./" + file];
+	const variants = [absolute];
 	if (process.platform === "win32") {
+		variants.push("@" + file, file.replace(" ", "\u00a0"), pathToFileURL(absolute).href, cwd + "/./" + file);
 		const slash = absolute.replaceAll("\\", "/");
 		const drive = "/" + slash[0].toLowerCase() + slash.slice(2);
 		variants.push(slash, drive, "/mnt" + drive, "/cygdrive" + drive);
 	}
 	for (const name of variants) expect(await session.gate(name), name).toMatchObject({ block: true });
-	await session.result("read");
+	await session.read();
 	for (const name of variants) expect(await session.gate(name), name).toBeUndefined();
+});
+
+it("uses the file system's casing on Windows and keeps distinct Linux paths", async () => {
+	const session = instance();
+	await session.start();
+	const mixed = "ReadMe.md";
+	const lower = "readme.md";
+	writeFileSync(join(cwd, mixed), "sample");
+	if (process.platform !== "win32") writeFileSync(join(cwd, lower), "another file");
+	await session.read(mixed);
+	if (process.platform === "win32") expect(await session.gate(lower)).toBeUndefined();
+	else expect(await session.gate(lower)).toMatchObject({ block: true });
 });

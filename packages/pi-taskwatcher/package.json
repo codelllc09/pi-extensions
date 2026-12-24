@@ -1,6 +1,6 @@
 {
   "name": "pi-taskwatcher",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "Progress chips for background tasks + auto-detached bash + hung-tool watchdog + one-shot wake-ups",
   "license": "MIT",
   "keywords": [
@@ -29,6 +29,7 @@
     "@earendil-works/pi-coding-agent": "*"
   },
   "devDependencies": {
+    "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-coding-agent": "1.10.0",
     "dependency-cruiser": "^18.8.0",
     "typebox": "*"

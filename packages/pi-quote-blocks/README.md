@@ -25,7 +25,8 @@ Or from source, from the root of a clone of this repo: `pi install ./packages/pi
 
 ## Usage
 
-The default quote key is `Alt+R` on Windows and WSL, or `Alt+Q` on native Linux, macOS and other platforms.
+The quote key is `Alt+R` on Windows and `Alt+Q` elsewhere. In WSL, set
+`PI_QUOTE_KEY_QUOTE=alt+r` if Pi reserves `Alt+Q` for queued messages.
 
 | Action | Effect |
 |---|---|
@@ -39,19 +40,18 @@ The default quote key is `Alt+R` on Windows and WSL, or `Alt+Q` on native Linux,
 `/quotes` opens the same manager (subcommands: `clear` `fold` `unfold`
 `edit Qn` `remove Qn` `preview`). Cards render above the editor while you
 compose; delete a `[Qn]` marker and its card disappears. Numbering
-restarts at Q1 per batch. Blocks belong to the current session. `/reload`
-keeps blocks whose markers remain in the draft.
+restarts at Q1 per batch.
 
 ## Configuration
 
 | Env | Default | Meaning |
 |---|---|---|
-| `PI_QUOTE_KEY_QUOTE` | `alt+r` (Windows and WSL) or `alt+q` (elsewhere) | Quote |
+| `PI_QUOTE_KEY_QUOTE` | `alt+r` (Windows) or `alt+q` (elsewhere) | Quote |
 | `PI_QUOTE_KEY_FOLD` | `alt+h` | Fold or expand cards |
 | `PI_QUOTE_KEY_MANAGE` | `alt+e` | Open the block manager |
 | `PI_QUOTE_FOLD_LINES` | `8` | Auto-fold beyond this many card lines |
 | `PI_QUOTE_CLIPBOARD` | on | `=0` disables the clipboard fallback |
-| `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | off / `quote-blocks-debug.log` in the system temp directory | Debug log |
+| `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | off / `quote-blocks-debug.log` in the Windows temp directory or `/tmp` elsewhere | Debug log |
 
 Nonempty key settings override the defaults. Use Pi key IDs separated by
 commas to bind multiple keys. `alt+shift+<letter>` matches no
@@ -75,7 +75,7 @@ checks them before use. Outside fullscreen mode, with a dialog open or if
 the renderer call fails, the plugin falls back to the clipboard
 (`pbpaste` / `xclip` / `xsel` / `wl-paste` /
 `termux-clipboard-get` / `Get-Clipboard`). `TESTED_PI_VERSIONS` (**1.0.3**,
-**1.4.0**, **1.7.0**, **1.8.0**, **1.10.0**) records versions tested in Pi.
+**1.4.0**, **1.7.0**, **1.8.0**) records versions tested in Pi.
 Newer versions use the same probe.
 
 ## Development

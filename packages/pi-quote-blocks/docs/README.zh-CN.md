@@ -24,7 +24,7 @@ pi install npm:pi-quote-blocks
 
 ## 用法
 
-Windows 和 WSL 默认用 `Alt+R` 引用，原生 Linux、macOS 等平台默认用 `Alt+Q`。
+Windows 默认用 `Alt+R` 引用，其他平台用 `Alt+Q`。若 WSL 中 Pi 占用 `Alt+Q` 取回排队消息，可设 `PI_QUOTE_KEY_QUOTE=alt+r`。
 
 | 操作 | 效果 |
 |---|---|
@@ -37,18 +37,18 @@ Windows 和 WSL 默认用 `Alt+R` 引用，原生 Linux、macOS 等平台默认�
 
 `/quotes` 打开同一管理器（子命令：`clear` `fold` `unfold` `edit Qn`
 `remove Qn` `preview`）。编写时卡片显示在输入框上方；删掉草稿里的
-`[Qn]` 标记，对应卡片即消失。编号每批从 Q1 重新开始。引用块按会话隔离，`/reload` 保留草稿中仍有标记的块。
+`[Qn]` 标记，对应卡片即消失。编号每批从 Q1 重新开始。
 
 ## 配置
 
 | 环境变量 | 默认 | 说明 |
 |---|---|---|
-| `PI_QUOTE_KEY_QUOTE` | Windows 和 WSL 用 `alt+r`，其他平台用 `alt+q` | 引用 |
+| `PI_QUOTE_KEY_QUOTE` | Windows 用 `alt+r`，其他平台用 `alt+q` | 引用 |
 | `PI_QUOTE_KEY_FOLD` | `alt+h` | 折叠或展开卡片 |
 | `PI_QUOTE_KEY_MANAGE` | `alt+e` | 打开引用块管理器 |
 | `PI_QUOTE_FOLD_LINES` | `8` | 卡片总行数超过即自动折叠 |
 | `PI_QUOTE_CLIPBOARD` | 开 | `=0` 关闭剪贴板回退 |
-| `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | 关 / 系统临时目录中的 `quote-blocks-debug.log` | 调试日志 |
+| `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | 关 / `quote-blocks-debug.log`（Windows 临时目录，其他平台为 `/tmp`） | 调试日志 |
 
 非空的键位设置优先于默认值。使用 Pi 的按键名称，多个键用逗号分隔。
 `alt+shift+<字母>` 在 pi-tui 1.4.0–1.8.0 中都无法匹配任何编码，配置后启动时会警告。
@@ -68,7 +68,7 @@ Windows 和 WSL 默认用 `Alt+R` 引用，原生 Linux、macOS 等平台默认�
 `clearTextSelection`、`requestRender`、`hasOverlay`）。每次按引用键时先探测再调用。
 非全屏、对话框打开或调用失败时回退到剪贴板（`pbpaste` / `xclip` / `xsel` / `wl-paste` /
 `termux-clipboard-get` / `Get-Clipboard`）。`TESTED_PI_VERSIONS`（**1.0.3**、
-**1.4.0**、**1.7.0**、**1.8.0**、**1.10.0**）只记录实测版本。更新的 Pi 使用同一套探测。
+**1.4.0**、**1.7.0**、**1.8.0**）只记录实测版本。更新的 Pi 使用同一套探测。
 
 ## 开发
 

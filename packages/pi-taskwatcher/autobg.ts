@@ -5,89 +5,278 @@
 /// <reference lib="es2024.promise" />
 
 import {
-	createBashTool, getShellConfig, SHELL_COMMAND_ENV_VAR,
-	type ExtensionAPI, type ExtensionContext, type ShellConfig,
+	AgentSession, createBashTool, ExtensionRunner, getShellConfig, SHELL_COMMAND_ENV_VAR,
+	type ExtensionAPI, type ExtensionContext, type SessionShutdownEvent, type ShellConfig,
 } from "@earendil-works/pi-coding-agent";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createWriteStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
-import { STATUS_DIR, statusPath, type Task, TaskLockBusyError, withTaskLock, writeStatusAtomic } from "./task-files.ts";
-
-// pi can reuse this module across sessions. Each command keeps its original session.
-interface BashSession {
-	id?: string;
-	closed: boolean;
-}
+import {
+	STATUS_DIR, statusPath, type Task, TaskLockBusyError, withLogLock, withTaskLock, writeStatusAtomic,
+} from "./task-files.ts";
 
 // 1. Connect the plugin to pi
 
-// pi calls this default export when it loads the plugin.
-// pi.on saves a handler for pi to call later when the event occurs.
 export default function autobg(pi: ExtensionAPI) {
 	const state = new AutoBgState(pi);
+	let sessionKey: object | undefined;
+	let stopObserving: (() => void) | undefined;
+	let handoffTimer: NodeJS.Timeout | undefined;
 
-	// In defer mode, pi or another extension runs bash. We watch for silence.
-	if (!BASH_TAKEOVER_OFF) registerBash(state);
+	// In defer mode, pi or another extension runs bash. We still watch for silence.
+	if (!BASH_TAKEOVER_OFF) registerBash(state, prepareBash);
 	registerWatchdog(state);
 
-	pi.registerCommand("autobg", {
-		description: "List backgrounded bash tasks (autobg)",
-		async handler(_args, ctx) {
-			ctx.ui.notify(listBackgroundTasks(state), "info");
-		},
-	});
+	async function list(_args: string, ctx: ExtensionContext) {
+		ctx.ui.notify(listBackgroundTasks(state), "info");
+	}
+	pi.registerCommand("autobg", { description: "List backgrounded bash tasks (autobg)", handler: list });
+	sdkBindings.set(list, prepareBash);
 
-	pi.on("session_start", (_event, ctx) => {
-		state.uiContext = ctx;
-		let sessionId: string | undefined;
-		try {
-			sessionId = ctx.sessionManager.getSessionId();
-		} catch {
-			sessionId = undefined; // Bash can still supply PI_SESSION_ID.
-		}
-		if (state.bashSession.closed || state.bashSession.id !== sessionId) {
-			closeBashSession(state);
-			state.bashSession = { id: sessionId, closed: false };
-		}
-		clearTimeout(state.cleanupTimer);
-		state.statusFailAnnounced = false;
-		if (CLEANUP_ENABLED) scheduleSweep(state, 30_000);
-		adviseMcp(state);
-		reportConfiguration(state);
+	pi.on("session_start", (event, ctx) => {
+		open(ctx, event.reason === "reload" ? "reload" : "startup", agentSession(pi));
 	});
-
+	pi.on("session_shutdown", shutdown);
 	pi.on("mcp_servers_change", (_event, ctx) => {
 		state.uiContext = ctx;
 		adviseMcp(state);
 	});
-
 	pi.on("turn_end", (_event, ctx) => {
-		// Flush held follow-ups when pi already has messages pending.
-		if (ctx?.hasPendingMessages?.()) flushWakes(state);
+		if (state.pending.length && ctx?.hasPendingMessages?.()) flushWakes(state);
 	});
 
-	pi.on("session_shutdown", () => {
-		flushWakes(state);
-		closeBashSession(state);
+	// The SDK and earlier startup handlers can both run bash before session_start.
+	function prepareBash(host?: AgentSession) {
+		if (sessionKey || state.bashSession.current !== state) return;
+		host ??= agentSession(pi);
+		if (host) open(host.extensionRunner.createContext(), "sdk", host);
+	}
+
+	function open(ctx: ExtensionContext, reason: "startup" | "reload" | "sdk", host?: AgentSession) {
+		// An earlier startup callback may finish after shutdown or handoff.
+		const previous = state.bashSession;
+		if (sessionKey && !previous.closed && previous.current !== state) return;
+		const target = liveSession(ctx, host);
+		if (!target || (reason !== "startup" && !target.manager)) return;
+		const { key, manager, runner, host: observedHost } = target;
+		const pending = key && reloading.get(key);
+		// bindExtensions can emit another startup while the same host is reloading.
+		if (pending && (pending.loading || reason !== "startup")) {
+			state.bashSession = pending;
+			if (pending.closed) return;
+			if (pending.loading) {
+				// Early commands can join now. Only the final runner may send notices.
+				pending.loading.resume = () => {
+					if (liveSession(ctx, host)) activate();
+				};
+				return;
+			}
+		} else if (pending?.closed) {
+			reloading.delete(key);
+		}
+		activate();
+
+		function activate() {
+			stopObserving?.();
+			sessionKey = key;
+			state.uiContext = ctx;
+			let id: string | undefined;
+			try {
+				id = manager?.getSessionId();
+			} catch {
+				// Bash can still supply PI_SESSION_ID.
+			}
+			const session = state.bashSession;
+			if (session.reloadTimer && key) {
+				endHandoff(key, session, "resume");
+				session.current = state;
+			}
+			if (session.closed || session.id !== id) {
+				session.close();
+				state.bashSession = new BashSession(state, id);
+			}
+			// Replay in order through the new instance's batch window.
+			for (const notice of state.bashSession.held) deliver(state, notice);
+			state.bashSession.held.length = 0;
+			stopObserving = observeSession(observedHost, runner, state.bashSession, shutdown);
+			if (reason === "sdk") return;
+
+			clearTimeout(state.cleanupTimer);
+			state.bashSession.statusFailAnnounced = false;
+			if (CLEANUP_ENABLED) scheduleSweep(state, 30_000);
+			adviseMcp(state);
+			reportConfiguration(state);
+		}
+	}
+
+	function shutdown(event: SessionShutdownEvent, ctx?: ExtensionContext) {
 		stopWatching(state);
 		state.promptBalance = 0;
 		clearTimeout(state.cleanupTimer);
 		state.cleanupTimer = undefined;
-	});
+		const session = state.bashSession;
+		const notices = state.takeWakes();
+		if (event?.reason === "reload") {
+			if (sessionKey && stopObserving && session.current === state) {
+				handoffTimer = beginHandoff(sessionKey, session, notices, stopObserving);
+			}
+			return;
+		}
+
+		// Only the outgoing instance or its unstarted replacement can cancel this handoff.
+		const key = sessionKey ?? (ctx && liveSession(ctx, agentSession(pi))?.key);
+		const pending = key && reloading.get(key);
+		const canCancel = sessionKey ? pending?.reloadTimer === handoffTimer : session.current === state;
+		if (key && pending?.reloadTimer && canCancel) endHandoff(key, pending, "shutdown");
+		if (session.current !== state) return;
+		stopObserving?.();
+		stopObserving = undefined;
+		session.close();
+	}
+}
+
+// An overlapping reload can supersede a runner without invalidating its context.
+function liveSession(ctx: ExtensionContext, host?: AgentSession) {
+	try {
+		const manager = ctx?.sessionManager;
+		const runner = captureReceiver(ExtensionRunner?.prototype, "hasUI", () => ctx.hasUI);
+		if (host && runner && host.extensionRunner !== runner) return;
+		return {
+			key: host ?? manager, manager,
+			host: host?.sessionManager === manager ? host : undefined,
+			runner: runner?.createContext().sessionManager === manager ? runner : undefined,
+		};
+	} catch {
+		return; // pi invalidated this context during a replacement.
+	}
+}
+
+// pi awaits shutdown handlers in order. Intercept dispatch on this runner
+// so a slow earlier handler cannot let a pending batch start a new turn.
+function observeSession(
+	host: AgentSession | undefined, initial: ExtensionRunner | undefined,
+	session: BashSession, shutdown: (event: SessionShutdownEvent) => void,
+) {
+	let active = true;
+	let runner: ExtensionRunner | undefined;
+	let restoreEmit: (() => void) | undefined;
+	let restoreReload: (() => void) | undefined;
+	let restoreDispose: (() => void) | undefined;
+	if (initial) watchRunner(initial);
+	if (host) {
+		const reload = host.reload.bind(host);
+		const dispose = host.dispose.bind(host);
+		restoreReload = replaceMethod(host, "reload", async options => {
+			if (!active) return reload(options);
+			const loading = session.loading ??= { count: 0 };
+			loading.count++;
+			try {
+				await reload({
+					...options,
+					beforeSessionStart() {
+						watchRunner(host.extensionRunner);
+						return options?.beforeSessionStart?.();
+					},
+				});
+				// An unbound SDK session skips both startup callbacks.
+				if (watchRunner(host.extensionRunner)) {
+					const command = host.extensionRunner.getRegisteredCommands().find(c => sdkBindings.has(c.handler));
+					if (command) sdkBindings.get(command.handler)?.(host);
+				}
+			} finally {
+				// Overlapping reloads can finish in either order, including on failure.
+				if (--loading.count === 0 && active) {
+					session.loading = undefined;
+					loading.resume?.();
+				}
+			}
+		});
+		// Direct SDK disposal skips session_shutdown. Install both host hooks together.
+		restoreDispose = restoreReload && replaceMethod(host, "dispose", () => {
+			try {
+				if (active) shutdown({ type: "session_shutdown", reason: "quit" });
+			} finally {
+				dispose();
+			}
+		});
+	}
+	return () => {
+		if (!active) return;
+		active = false;
+		session.loading = undefined;
+		restoreEmit?.();
+		restoreReload?.();
+		restoreDispose?.();
+	};
+
+	function watchRunner(next: ExtensionRunner) {
+		if (!active || next === runner) return false;
+		restoreEmit?.();
+		runner = next;
+		if (session.loading) session.loading.resume = undefined;
+		const emit = next.emit.bind(next);
+		restoreEmit = replaceMethod(next, "emit", event => {
+			if (active && runner === next && event.type === "session_shutdown") {
+				try {
+					shutdown(event);
+				} catch {
+					// pi still runs our registered handler with a fresh context.
+				}
+			}
+			return emit(event);
+		});
+		return true;
+	}
+}
+
+function agentSession(pi: ExtensionAPI) {
+	if (pi.getActiveTools) return captureReceiver(AgentSession?.prototype, "getActiveToolNames", () => pi.getActiveTools());
+}
+
+// pi exposes neither object on the extension API. Its hasUI and getActiveTools
+// reads call the corresponding instance methods synchronously. Restore each
+// prototype before yielding and observe only the captured instances.
+function captureReceiver<T extends object, K extends keyof T>(proto: T, key: K, read: () => unknown) {
+	if (!proto || !Object.getOwnPropertyDescriptor(proto, key)?.writable) return;
+	const original = proto[key];
+	if (typeof original !== "function") return;
+	let receiver: T | undefined;
+	const capture = function(this: T, ...args: unknown[]) {
+		receiver ??= this;
+		return Reflect.apply(original, this, args);
+	};
+	const restore = replaceMethod(proto, key, capture as T[K]);
+	if (!restore) return;
+	try {
+		read();
+		return receiver;
+	} catch {
+		return;
+	} finally {
+		restore();
+	}
+}
+
+function replaceMethod<T extends object, K extends keyof T>(target: T, key: K, value: T[K]) {
+	const original = Object.getOwnPropertyDescriptor(target, key);
+	if (!Reflect.defineProperty(target, key, { value, writable: true, configurable: true })) return;
+	return () => {
+		// Leave a later extension's wrapper intact.
+		if (target[key] !== value) return;
+		if (original) Reflect.defineProperty(target, key, original);
+		else Reflect.deleteProperty(target, key);
+	};
 }
 
 // pi can load one module for several live sessions. Never share their tasks or messages.
 export class AutoBgState {
 	pi: ExtensionAPI;
-	bashSession: BashSession = { closed: false };
+	bashSession = new BashSession(this);
 	uiContext: ExtensionContext | undefined;
 	deferAnnounced = false;
 	advisedServers = new Set<string>();
-
-	tasks = new Map<string, BackgroundTask>();
 
 	watched = new Map<string, Watch>();
 	abortCount = new Map<string, number>();
@@ -98,11 +287,8 @@ export class AutoBgState {
 
 	wakeFailAnnounced = new Set<string>();
 	wakeTimer: NodeJS.Timeout | undefined;
-	pendingText = "";
-	pendingCount = 0;
-
-	statusWriteFails = 0;
-	statusFailAnnounced = false;
+	pending: string[] = [];
+	pendingChars = 0;
 
 	cleanupTimer: NodeJS.Timeout | undefined;
 	failedSweeps = 0;
@@ -110,21 +296,127 @@ export class AutoBgState {
 	constructor(pi: ExtensionAPI) {
 		this.pi = pi;
 	}
+
+	// Commands can outlive a reload. Use the receiving instance's batch window.
+	queueFollowUp(text: string) {
+		const count = this.pending.length;
+		const length = batchHeader(count + 1).length + this.pendingChars + 2 * count + text.length;
+		if (count && length > WAKE_BATCH_MAX_CHARS) flushWakes(this);
+		this.pending.push(text);
+		this.pendingChars += text.length;
+		// Keep the timer referenced until delivery or session shutdown.
+		if (!this.wakeTimer) this.wakeTimer = setTimeout(flushWakes, WAKE_BATCH_MS, this);
+	}
+
+	takeWakes() {
+		clearTimeout(this.wakeTimer);
+		this.wakeTimer = undefined;
+		this.pendingChars = 0;
+		const notices = this.pending;
+		this.pending = [];
+		return notices;
+	}
 }
 
-function closeBashSession(state: AutoBgState) {
-	// Stop listing and polling old tasks. Log and status writes can still finish.
-	state.bashSession.closed = true;
-	for (const task of state.tasks.values()) clearTimeout(task.refreshTimer);
-	state.tasks.clear();
+type NoticeKind = "info" | "warning" | "error";
+type Notice = { text: string; kind: NoticeKind | "followUp" };
+
+// A running command keeps its original BashSession across module reloads.
+// A new module must be able to take over using the original fields and methods.
+class BashSession {
+	id?: string;
+	current?: AutoBgState;
+	tasks = new Map<string, BackgroundTask>();
+	statusWriteFails = 0;
+	statusFailAnnounced = false;
+	loading?: { count: number; resume?: () => void };
+	reloadTimer?: NodeJS.Timeout;
+	reloadObserver?: WeakRef<() => void>;
+	held: Notice[] = [];
+
+	constructor(state: AutoBgState, id?: string) {
+		this.current = state;
+		this.id = id;
+	}
+
+	get closed() {
+		return !this.current && !this.reloadTimer;
+	}
+
+	notify(text: string, kind: Notice["kind"]) {
+		if (this.current) deliver(this.current, { text, kind });
+		else if (this.reloadTimer) this.held.push({ text, kind });
+	}
+
+	followUp(message: string) {
+		this.notify(stamped(message), "followUp");
+	}
+
+	close() {
+		clearTimeout(this.reloadTimer);
+		this.reloadTimer = undefined;
+		this.current = undefined;
+		this.held.length = 0;
+		for (const task of this.tasks.values()) clearTimeout(task.refreshTimer);
+		this.tasks.clear();
+	}
 }
+
+function deliver(state: AutoBgState, { text, kind }: Notice) {
+	if (kind === "followUp") state.queueFollowUp(text);
+	else safeNotify(state, text, kind);
+}
+
+function beginHandoff(key: object, session: BashSession, pending: string[], stopObserving: () => void) {
+	for (const text of pending) session.held.push({ text, kind: "followUp" });
+	session.current = undefined;
+	// Keep observing a second shutdown without keeping the old runner alive.
+	session.reloadObserver = new WeakRef(stopObserving);
+	reloading.set(key, session);
+	const timer = setTimeout(() => {
+		if (session.reloadTimer === timer) endHandoff(key, session, "timeout");
+	}, RELOAD_WAIT_MS);
+	session.reloadTimer = timer;
+	timer.unref();
+	return timer;
+}
+
+function endHandoff(key: object, session: BashSession, reason: "resume" | "shutdown" | "timeout") {
+	const loading = session.loading;
+	// Direct SDK disposal can leave a reload in flight. Its late startup must see a closed session.
+	const cancelled = reason === "shutdown" && loading !== undefined;
+	if (!cancelled && reloading.get(key) === session) reloading.delete(key);
+	session.reloadObserver?.deref()?.();
+	session.reloadObserver = undefined;
+	if (reason === "resume") {
+		clearTimeout(session.reloadTimer);
+		session.reloadTimer = undefined;
+		return;
+	}
+	session.close();
+	// Expiry drops old tasks, but the replacement can still accept new commands.
+	if (reason === "timeout") loading?.resume?.();
+}
+
+// /reload imports a fresh module. AgentSession survives it, while an in-memory
+// fork can reuse the manager. Bare extension runners fall back to the manager.
+const RELOADING = Symbol.for("pi-taskwatcher.autobg.reloading");
+const SDK_BINDINGS = Symbol.for("pi-taskwatcher.autobg.sdkBindings");
+const shared = globalThis as unknown as {
+	[RELOADING]?: WeakMap<object, BashSession>;
+	[SDK_BINDINGS]?: WeakMap<object, (host: AgentSession) => void>;
+};
+const reloading = (shared[RELOADING] ??= new WeakMap());
+// The registered command identifies the exact plugin instance on unbound SDK runners.
+const sdkBindings = (shared[SDK_BINDINGS] ??= new WeakMap());
 
 // Keep pi's bash tool and replace only the code that runs the command.
-function registerBash(state: AutoBgState) {
+function registerBash(state: AutoBgState, prepare: () => void) {
 	const tool = createBashTool(process.cwd(), {
 		operations: {
 			// pi calls exec for each bash command we handle.
 			exec(command, cwd, options) {
+				prepare();
 				return runBash(state, command, cwd, options);
 			},
 		},
@@ -140,8 +432,9 @@ function registerBash(state: AutoBgState) {
 				"are automatically detached to the background: " +
 				"the result you receive says so and the command keeps running " +
 				"(NOT killed, NOT failed). Do not re-run it. " +
-				"You will be notified with its exit code and output tail when it finishes; " +
-				"meanwhile proceed with other work or read the log file given in the result.",
+				"If this session stays open, you will receive the exit code and output tail. " +
+				"Meanwhile proceed with other work or read the log file given in the result. " +
+				"Large logs stop updating at the limit. The completion notice includes recent output.",
 		],
 	});
 }
@@ -172,7 +465,7 @@ export async function runBash(state: AutoBgState, command: string, cwd: string, 
 		foregroundMs = Math.min(foregroundMs, options.timeout * 1000);
 	}
 
-	const child = startShell(state, command, cwd, options.env);
+	const child = startShell(session, command, cwd, options.env);
 	const startedAt = Date.now();
 	const outcome = await waitInForeground(child, options, foregroundMs);
 	if (outcome === "exited") {
@@ -181,7 +474,7 @@ export async function runBash(state: AutoBgState, command: string, cwd: string, 
 
 	// Keep the same shell running. Return now and report its exit code later.
 	const owner = options.env?.PI_SESSION_ID ?? session.id;
-	const task = trackBackgroundTask(state, session, child, command, startedAt, owner);
+	const task = trackBackgroundTask(session, child, command, startedAt, owner);
 	// Finish creating the status before the caller can remove it by ID.
 	await task.pendingUpdate;
 	const notice = detachNotice(task, foregroundMs);
@@ -190,7 +483,7 @@ export async function runBash(state: AutoBgState, command: string, cwd: string, 
 }
 
 // pi chooses the shell. Node's spawn starts the process and opens its output pipes.
-function startShell(state: AutoBgState, command: string, cwd: string, env?: NodeJS.ProcessEnv) {
+function startShell(session: BashSession, command: string, cwd: string, env?: NodeJS.ProcessEnv) {
 	const shell = getShellConfig();
 	const { args, env: shellEnv, fromStdin } = shellInvocation(shell, command, env);
 	const child = spawn(shell.shell, args, {
@@ -203,7 +496,7 @@ function startShell(state: AutoBgState, command: string, cwd: string, env?: Node
 	});
 	if (fromStdin) {
 		child.stdin?.on("error", (error) => {
-			safeNotify(state, `[autobg] cannot send command to shell: ${error.message}`, "error");
+			session.notify(`[autobg] cannot send command to shell: ${error.message}`, "error");
 		});
 		child.stdin?.end(command);
 	}
@@ -325,7 +618,8 @@ interface BackgroundTask {
 	command: string;
 	startedAt: number;
 	logPath: string;
-	logSize: number;
+	output: OutputTail;
+	logFailed?: boolean;
 	silentSince: number | undefined; // Cleared after a warning, reset by new output.
 	refreshTimer?: NodeJS.Timeout;
 	pendingUpdate?: Promise<void>;
@@ -336,7 +630,7 @@ interface BackgroundTask {
 let taskNumber = 0;
 
 function trackBackgroundTask(
-	state: AutoBgState, session: BashSession, child: ChildProcess,
+	session: BashSession, child: ChildProcess,
 	command: string, startedAt: number, owner?: string,
 ) {
 	const prefix = (session.id ?? "x").slice(0, 4);
@@ -347,22 +641,22 @@ function trackBackgroundTask(
 		id, session, child, command, startedAt,
 		initialStatus: { id, label: `bg·${label}`, done: 0, total: 1, kind: "bg", owner: owner || undefined },
 		logPath: path.join(BG_DIR, `${id}.log`),
-		logSize: 0,
+		output: new OutputTail(TAIL_BYTES),
 		silentSince: Date.now(),
 	};
-	if (!session.closed) state.tasks.set(id, task);
+	if (!session.closed) session.tasks.set(id, task);
 
 	child.once("exit", () => {
 		// Give the log time to receive the last output.
-		setTimeout(finishBackground, BG_EXIT_GRACE_MS, state, task);
+		setTimeout(finishBackground, BG_EXIT_GRACE_MS, task);
 	});
 	child.on("error", (error) => {
-		if (!session.closed) safeNotify(state, `[autobg] ${id}: ${error.message}`, "error");
+		session.notify(`[autobg] ${id}: ${error.message}`, "error");
 	});
-	void redirectOutput(state, task);
+	void redirectOutput(task);
 
-	task.pendingUpdate = writeStatus(state, task, { note: "running" });
-	scheduleUpdate(state, task);
+	task.pendingUpdate = writeStatus(task, { note: "running" });
+	scheduleUpdate(task);
 	return task;
 }
 
@@ -372,97 +666,154 @@ function detachNotice(task: BackgroundTask, foregroundMs: number): string {
 		`[autobg] Command still running after ${formatDuration(foregroundMs)} — ` +
 			`detached to background (pid ${task.child.pid}, NOT killed):`,
 		`- task id: ${task.id} (footer chip; /autobg, /task-status)`,
-		`- full log: ${task.logPath}`,
-		"- you will be notified on exit (exit code + output tail); pick up from there",
+		`- log: ${task.logPath} (capped at ${MAX_LOG_BYTES / 1024} KiB)`,
+		"- if this session stays open, expect the exit code and output tail when the command finishes",
 		"- sanity-check now if you expected this to finish much sooner: " +
 			"tail the log once — it may be stuck (waiting on input/network) " +
 			"rather than slow; slow-but-alive is fine to leave running",
 		"- proceed with other work meanwhile; " +
-			"tail the log to check on it; do NOT re-run this command",
+			"after truncation the log stops updating until the pipes close; do NOT re-run this command",
 		"",
 	].join("\n");
 }
 
-// Merge stdout and stderr. The buffer slows the child if the log cannot keep up.
-async function redirectOutput(state: AutoBgState, { child, id, session, logPath }: BackgroundTask) {
+// The shell can exit while descendants still hold the pipes. Drain them
+// until close, independently of the session and the shell's exit notice.
+async function redirectOutput(task: BackgroundTask) {
+	const { child, id, session, logPath } = task;
 	const output = new PassThrough();
 	child.stdout?.pipe(output, { end: false });
 	child.stderr?.pipe(output, { end: false });
 	child.once("close", () => output.end());
+
 	try {
 		await fs.mkdir(BG_DIR, { recursive: true });
-	} catch {
-		if (!session.closed) {
-			safeNotify(
-				state,
-				`[autobg] cannot create ${BG_DIR} — bg log for ${id} will be lost`,
-				"error",
-			);
-		}
+		await withLogLock(logPath, async () => {
+			const file = await fs.open(logPath, "wx+");
+			try {
+				await writeLog(task, file, output);
+			} finally {
+				await file.close();
+			}
+		});
+	} catch (error) {
+		// Continue draining both pipes even when opening or writing the log fails.
+		task.logFailed = true;
+		output.on("data", chunk => recordOutput(task, chunk));
 		output.resume();
-		return;
+		session.notify(`[autobg] cannot create or write log for ${id}: ${String(error).slice(0, 160)}`, "error");
 	}
-	const log = createWriteStream(logPath, { flags: "a" });
-	log.on("error", () => {
-		if (!session.closed) {
-			safeNotify(
-				state,
-				`[autobg] log write failed for ${id} — ` +
-					"output of the bg command is being lost",
-				"error",
-			);
+}
+
+async function writeLog(task: BackgroundTask, file: fs.FileHandle, output: PassThrough) {
+	let tailStart = 0;
+	// Keep the stream usable by the error handler if a write fails.
+	for await (const chunk of output.iterator({ destroyOnReturn: false })) {
+		const room = MAX_LOG_BYTES - task.output.total;
+		recordOutput(task, chunk);
+		if (tailStart) continue;
+		if (room > 0) await file.writeFile(chunk.subarray(0, room));
+		if (chunk.length <= room) continue;
+
+		// A command reading its own log must eventually reach EOF.
+		tailStart = await markTruncation(file);
+		if (!task.session.closed) {
+			const text = `[autobg] ${task.id}: ${TRUNCATION}. Capturing recent output in memory until the pipes close.`;
+			task.session.notify(text, "warning");
+			task.session.followUp(text);
 		}
-		output.resume();
-	});
-	output.pipe(log);
+	}
+
+	if (tailStart) {
+		const tail = task.output.bytes().subarray(-LOG_TAIL_BYTES);
+		await writeAt(file, skipPartialCharacter(tail), tailStart);
+	} else {
+		// Start retention at close, even for a long, quiet command.
+		const now = new Date();
+		await file.utimes(now, now);
+	}
+}
+
+function recordOutput(task: BackgroundTask, chunk: Buffer) {
+	task.silentSince = Date.now();
+	task.output.append(chunk);
+}
+
+// Keep a bounded tail for the exit notice even when disk writes have stopped.
+export class OutputTail {
+	total = 0;
+	private readonly buffer: Buffer;
+
+	constructor(capacity: number) {
+		this.buffer = Buffer.alloc(capacity);
+	}
+
+	append(chunk: Buffer) {
+		const size = this.buffer.length;
+		this.total += chunk.length;
+		const data = chunk.subarray(-size);
+		const start = (this.total - data.length) % size;
+		const copied = data.copy(this.buffer, start);
+		if (copied < data.length) data.copy(this.buffer, 0, copied);
+	}
+
+	bytes(): Buffer {
+		if (this.total <= this.buffer.length) return this.buffer.subarray(0, this.total);
+		const start = this.total % this.buffer.length;
+		return Buffer.concat([this.buffer.subarray(start), this.buffer.subarray(0, start)]);
+	}
+}
+
+// Keep the first bytes visible during capture. Only on overflow, reclaim
+// space inside the limit for one marker and a final tail.
+async function markTruncation(file: fs.FileHandle) {
+	let head = MAX_LOG_BYTES - LOG_MARKER.length - LOG_TAIL_BYTES;
+	// Back up at most three bytes if the cut splits a UTF-8 character.
+	const boundary = Buffer.alloc(4);
+	await file.read(boundary, 0, 4, head - 3);
+	for (let i = 3; i > 0 && (boundary[i] & 0xc0) === 0x80; i--) head--;
+	await writeAt(file, LOG_MARKER, head);
+	const start = head + LOG_MARKER.length;
+	await file.truncate(start);
+	return start;
+}
+
+function skipPartialCharacter(bytes: Buffer) {
+	let start = 0;
+	while (start < 3 && (bytes[start] & 0xc0) === 0x80) start++;
+	return bytes.subarray(start);
+}
+
+async function writeAt(file: fs.FileHandle, bytes: Buffer, position: number) {
+	for (let offset = 0; offset < bytes.length;) {
+		const { bytesWritten } = await file.write(bytes, offset, bytes.length - offset, position + offset);
+		if (!bytesWritten) throw new Error("short log write");
+		offset += bytesWritten;
+	}
 }
 
 // Wait for each update before scheduling the next one.
-function scheduleUpdate(state: AutoBgState, task: BackgroundTask) {
-	if (!state.tasks.has(task.id)) return;
+function scheduleUpdate(task: BackgroundTask) {
+	if (!task.session.tasks.has(task.id)) return;
 	task.refreshTimer = setTimeout(async () => {
 		await task.pendingUpdate;
-		if (!state.tasks.has(task.id)) return;
-		task.pendingUpdate = updateBackground(state, task);
+		if (!task.session.tasks.has(task.id)) return;
+		task.pendingUpdate = updateBackground(task);
 		await task.pendingUpdate;
-		scheduleUpdate(state, task);
+		scheduleUpdate(task);
 	}, TOUCH_S * 1000);
 	task.refreshTimer.unref(); // A refresh alone must not keep pi open.
 }
 
-async function updateBackground(state: AutoBgState, task: BackgroundTask) {
-	await writeStatus(state, task, {
+async function updateBackground(task: BackgroundTask) {
+	await writeStatus(task, {
 		note: `running ${formatDuration(Date.now() - task.startedAt)}`,
 	});
-	if (BG_STUCK_S <= 0 || !state.tasks.has(task.id)) return;
-
-	let size = 0;
-	try {
-		size = (await fs.stat(task.logPath)).size;
-	} catch (error) {
-		// A missing log counts as silence even if log creation failed.
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-			if (!task.session.closed) {
-				safeNotify(
-					state,
-					`[autobg] cannot check log for ${task.id}: ${String(error).slice(0, 120)}`,
-					"warning",
-				);
-			}
-			return;
-		}
-	}
-	if (!state.tasks.has(task.id)) return;
-	if (size !== task.logSize) {
-		task.logSize = size;
-		task.silentSince = Date.now();
-		return;
-	}
-	if (task.silentSince === undefined) return;
+	if (!task.session.tasks.has(task.id) || task.silentSince === undefined) return;
 	const silent = Date.now() - task.silentSince;
 	if (silent < BG_STUCK_S * 1000) return;
 	task.silentSince = undefined;
-	reportSilence(state, task, silent);
+	reportSilence(task, silent);
 }
 
 // Name the platform-specific commands for inspecting and stopping a silent task.
@@ -472,25 +823,25 @@ export function silenceHint(
 	platform: NodeJS.Platform = process.platform,
 ): string {
 	if (platform === "win32") {
-		return `inspect the process (tasklist /FI "PID eq ${pid}"; the log at ${logPath}), ` +
-			`and if it is stuck, kill it with taskkill /PID ${pid} /T /F and proceed differently.`;
+		// Git Bash otherwise expands /FI, /T and /F as filesystem paths.
+		const native = "MSYS2_ARG_CONV_EXCL='*'";
+		return `inspect the process (${native} tasklist /FI "PID eq ${pid}"; the log at ${logPath}), ` +
+			`and if it is stuck, kill it with ${native} taskkill /PID ${pid} /T /F and proceed differently.`;
 	}
 	return `inspect the process (ps; the log at ${logPath}), ` +
 		`and if it is stuck, kill ${pid} and proceed differently.`;
 }
 
-function reportSilence(state: AutoBgState, task: BackgroundTask, silent: number) {
+function reportSilence(task: BackgroundTask, silent: number) {
 	const duration = formatDuration(Date.now() - task.startedAt);
 	const { id, command, logPath, child } = task;
-	safeNotify(
-		state,
+	task.session.notify(
 		`⏱ [autobg] ${id} still running after ${duration} ` +
 			`with no log output for ${formatDuration(silent)} — check it ` +
 			`(/autobg, log ${logPath}).`,
 		"warning",
 	);
-	wake(
-		state, id,
+	task.session.followUp(
 		`[autobg] Background task ${id} (pid ${child.pid}) ` +
 			`has run ${duration} with no log output for ${formatDuration(silent)}. ` +
 			`command: ${command.trim().split("\n")[0]?.slice(0, 72)}\n` +
@@ -500,29 +851,33 @@ function reportSilence(state: AutoBgState, task: BackgroundTask, silent: number)
 }
 
 // Save the result even if pi has already closed the session.
-async function finishBackground(state: AutoBgState, task: BackgroundTask) {
+async function finishBackground(task: BackgroundTask) {
 	const { child, command, id, logPath } = task;
 	clearTimeout(task.refreshTimer);
-	state.tasks.delete(id);
+	task.session.tasks.delete(id);
 	const duration = formatDuration(Date.now() - task.startedAt);
 	const exitCode = shellExitCode(child);
 	// The final status must be the last write, even if a refresh is still in flight.
 	await task.pendingUpdate;
-	await writeStatus(state, task, { done: 1, total: 1, note: `exit ${exitCode} · ${duration}` });
+	await writeStatus(task, { done: 1, total: 1, note: `exit ${exitCode} · ${duration}` });
 	if (task.session.closed) return;
 
 	const mark = exitCode === 0 ? "✅" : "⚠️";
 	const head = command.trim().split("\n")[0]?.slice(0, 72) ?? "";
-	const tail = (await readTail(logPath)).trimEnd().slice(-2048);
-	if (task.session.closed) return;
-	wake(
-		state, id,
+	const tail = skipPartialCharacter(task.output.bytes()).toString("utf8").trimEnd().slice(-2048);
+	const note = logNote(task);
+	task.session.followUp(
 		`${mark} [${id}] Background command ` +
 			`finished: ${exitLabel(child, exitCode)}, total ${duration}\n` +
 			`command: ${head}\noutput tail:\n${tail || "(no output)"}\n` +
-			`(full log ${logPath}; if it served an earlier task, ` +
+			`(log ${logPath}${note}; if it served an earlier task, ` +
 			"wrap that up with this result)",
 	);
+}
+
+function logNote(task: BackgroundTask) {
+	if (task.logFailed) return " (log unreadable)";
+	return task.output.total > MAX_LOG_BYTES ? ` (${TRUNCATION})` : "";
 }
 
 function exitLabel(child: ChildProcess, code: number): string {
@@ -534,12 +889,12 @@ function exitLabel(child: ChildProcess, code: number): string {
 }
 
 export function listBackgroundTasks(state: AutoBgState): string {
-	if (state.tasks.size === 0) return "No backgrounded commands running.";
+	if (state.bashSession.tasks.size === 0) return "No backgrounded commands running.";
 	const lines: string[] = [];
-	for (const task of state.tasks.values()) {
+	for (const task of state.bashSession.tasks.values()) {
 		const duration = formatDuration(Date.now() - task.startedAt);
 		lines.push(`${task.id} · pid ${task.child.pid} · ${duration}`);
-		lines.push(`  log: ${task.logPath}`);
+		lines.push(`  log: ${task.logPath}${logNote(task)}`);
 	}
 	return lines.join("\n");
 }
@@ -730,7 +1085,7 @@ function handleAbortThreshold(state: AutoBgState, call: Watch, silent: number) {
 
 // 5. Notify the user or send a message to the model
 
-function safeNotify(state: AutoBgState, msg: string, kind: "info" | "warning" | "error" = "info") {
+function safeNotify(state: AutoBgState, msg: string, kind: NoticeKind = "info") {
 	try {
 		state.uiContext?.ui?.notify?.(msg, kind);
 	} catch {
@@ -740,22 +1095,12 @@ function safeNotify(state: AutoBgState, msg: string, kind: "info" | "warning" | 
 
 // Send steering messages now. Collect follow-ups until the batch is flushed.
 export function wake(state: AutoBgState, key: string, msg: string, mode: "followUp" | "steer" = "followUp") {
-	const text = `${msg}\n(sent ${stampNow()})`;
-	if (mode === "steer") {
-		sendWake(state, key, text, mode);
-		return;
-	}
+	if (mode === "steer") sendWake(state, key, stamped(msg), mode);
+	else state.queueFollowUp(stamped(msg));
+}
 
-	// Count the header and the blank line between messages too.
-	const header = batchHeader(state.pendingCount + 1);
-	const length = header.length + state.pendingText.length + 2 + text.length;
-	if (state.pendingCount > 0 && length > WAKE_BATCH_MAX_CHARS) flushWakes(state);
-	if (state.pendingCount > 0) state.pendingText += "\n\n";
-	state.pendingText += text;
-	state.pendingCount++;
-
-	// Keep the timer referenced so pi can try to send the batch before exiting.
-	if (!state.wakeTimer) state.wakeTimer = setTimeout(flushWakes, WAKE_BATCH_MS, state);
+function stamped(msg: string) {
+	return `${msg}\n(sent ${stampNow()})`;
 }
 
 function batchHeader(count: number) {
@@ -764,13 +1109,9 @@ function batchHeader(count: number) {
 }
 
 export function flushWakes(state: AutoBgState) {
-	clearTimeout(state.wakeTimer);
-	state.wakeTimer = undefined;
-	if (!state.pendingCount) return;
-
-	const body = batchHeader(state.pendingCount) + state.pendingText;
-	state.pendingText = "";
-	state.pendingCount = 0;
+	const notices = state.takeWakes();
+	if (!notices.length) return;
+	const body = batchHeader(notices.length) + notices.join("\n\n");
 	sendWake(state, "batch", body, "followUp");
 }
 
@@ -819,11 +1160,10 @@ function stampNow(): string {
 	);
 }
 
-// 6. Save task progress and read the end of a log
+// 6. Save task progress
 
 // Only the first successful write creates a file. Respect later removals and replacements.
 async function writeStatus(
-	state: AutoBgState,
 	task: BackgroundTask,
 	fields: Partial<Task>,
 	retryOnBusy = fields.done === 1,
@@ -843,42 +1183,23 @@ async function writeStatus(
 			await writeStatusAtomic({ ...status, ...fields, updated: Math.floor(Date.now() / 1000) });
 			task.initialStatus = undefined;
 		});
-		if (!task.session.closed) state.statusWriteFails = 0;
+		if (!task.session.closed) task.session.statusWriteFails = 0;
 	} catch (e) {
 		// No more refreshes follow exit. Retry once without delaying the notification.
 		if (retryOnBusy && e instanceof TaskLockBusyError) {
-			setTimeout(writeStatus, FINAL_WRITE_RETRY_MS, state, task, fields, false);
+			setTimeout(writeStatus, FINAL_WRITE_RETRY_MS, task, fields, false);
 			return;
 		}
 		if (task.session.closed) return;
-		state.statusWriteFails++;
-		if ((fields.done === 1 || state.statusWriteFails >= 3) && !state.statusFailAnnounced) {
-			state.statusFailAnnounced = true;
-			safeNotify(
-				state,
+		task.session.statusWriteFails++;
+		if ((fields.done === 1 || task.session.statusWriteFails >= 3) && !task.session.statusFailAnnounced) {
+			task.session.statusFailAnnounced = true;
+			task.session.notify(
 				`[autobg] cannot update ${task.id} (${String(e).slice(0, 120)}) ` +
 					"— footer chip may be stale; see /task-status",
 				"error",
 			);
 		}
-	}
-}
-
-// Seek near the end so even a large log needs only a small buffer.
-async function readTail(logPath: string): Promise<string> {
-	try {
-		const fh = await fs.open(logPath, "r");
-		try {
-			const { size } = await fh.stat();
-			const len = Math.min(size, TAIL_BYTES);
-			const buf = Buffer.alloc(len);
-			await fh.read(buf, 0, len, size - len);
-			return buf.toString("utf-8");
-		} finally {
-			await fh.close();
-		}
-	} catch {
-		return "(log unreadable)";
 	}
 }
 
@@ -939,10 +1260,15 @@ async function sweepDirectory(directory: string, kind: "status" | "log", nowMs: 
 				if (!name.endsWith(".log")) continue;
 				const { mtimeMs } = await fs.stat(file);
 				if (nowMs - mtimeMs <= KEEP_LOG_S * 1000) continue;
-				await fs.rm(file, { force: true });
-				removed++;
+				await withLogLock(file, async () => {
+					if (nowMs - (await fs.stat(file)).mtimeMs <= KEEP_LOG_S * 1000) return;
+					await fs.rm(file, { force: true });
+					removed++;
+				});
 			}
 		} catch (error) {
+			// A writer still owns this log, even if it has stopped growing.
+			if (kind === "log" && error instanceof TaskLockBusyError) continue;
 			// Files can disappear or be partially written while a sweep is running.
 			if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") continue;
 			failure ??= String(error).slice(0, 120);
@@ -1022,6 +1348,7 @@ function envNum(name: string, def: number, min: number, max: number): number {
 const DEMOTE_MS = envNum("PI_AUTOBG_DEMOTE_MS", 120_000, 10_000, 36_000_000);
 const EXIT_GRACE_MS = 100; // Wait for quiet output after foreground exit.
 const BG_EXIT_GRACE_MS = 500; // bg finish: let the log flush
+const RELOAD_WAIT_MS = 60_000; // Give up on a reload that never brings the plugin back.
 
 const bashSetting = process.env.PI_AUTOBG_BASH;
 const gondolin = process.argv.includes("--gondolin");
@@ -1043,9 +1370,13 @@ if (bashSetting !== undefined && bashSetting !== "off") {
 // Background task progress and logs
 const FINAL_WRITE_RETRY_MS = 1000;
 const TOUCH_S = envNum("PI_AUTOBG_TOUCH_S", 30, 10, 600);
-// Warn once per silent period. A log size change starts a new period.
+// Warn once per silent period. Each chunk starts a new period, even past the cap.
 const BG_STUCK_S = envNum("PI_AUTOBG_BG_STUCK_S", 1800, 60, 86400);
 const TAIL_BYTES = 32_768;
+const MAX_LOG_BYTES = Math.floor(envNum("PI_AUTOBG_MAX_LOG_KB", 65_536, 1, 16_777_216) * 1024);
+const TRUNCATION = `log truncated at ${MAX_LOG_BYTES / 1024} KiB`;
+const LOG_MARKER = Buffer.from(`\n[autobg] ${TRUNCATION} (PI_AUTOBG_MAX_LOG_KB)\n`);
+const LOG_TAIL_BYTES = Math.min(TAIL_BYTES, Math.floor((MAX_LOG_BYTES - LOG_MARKER.length) / 2));
 const BG_DIR = process.env.PI_AUTOBG_DIR
 	? process.env.PI_AUTOBG_DIR.replace(/^~/, os.homedir())
 	: path.join(os.homedir(), ".pi", "agent", "bg");

@@ -10,42 +10,42 @@
 
 agent_dir() { realpath -m "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"; }
 
-# Only a missing declaration or dependency (exit 3) falls through to pi install.
-# Treat unreadable settings as an error to avoid resolving @latest by mistake.
+# Git Bash normally finds the Windows interpreter as python.exe.
+INSTALL_PYTHON=python3
+case "$OSTYPE" in
+	msys*|cygwin*) INSTALL_PYTHON=python ;;
+esac
+
+# locked <source>: exit 0 if settings.json declares it AND agent/npm/package.json
+# lists it (i.e. the lockfile can install it). Declared-but-unlocked sources
+# fall through to `pi install` so they get added to package.json + lock.
 locked() {
-	node --input-type=commonjs - "$(agent_dir)" "$1" <<'JS'
-const { readFileSync } = require("node:fs");
-const { join } = require("node:path");
-const [dir, source] = process.argv.slice(2);
-function read(file) {
-	try {
-		return JSON.parse(readFileSync(join(dir, file), "utf8"));
-	} catch (err) {
-		if (err.code === "ENOENT") return {};
-		throw new Error("Cannot read " + file + ": " + (err.code ?? "invalid JSON"));
-	}
-}
-const packages = read("settings.json").packages ?? [];
-const declared = packages.some(entry => (entry.source ?? entry) === source);
-const name = source.slice(4).replace(/(.+)@[^@]*$/, "$1");
-const locked = declared && Object.hasOwn(read("npm/package.json").dependencies ?? {}, name);
-process.exitCode = locked ? 0 : 3;
-JS
+	"$INSTALL_PYTHON" - "$(agent_dir)/settings.json" "$(agent_dir)/npm/package.json" "$1" <<'PY'
+import json, sys
+settings, pkgjson, src = sys.argv[1:4]
+try:
+    pk = json.load(open(settings, encoding="utf-8")).get("packages", [])
+    deps = json.load(open(pkgjson, encoding="utf-8")).get("dependencies", {})
+except Exception:
+    sys.exit(1)
+if not any((e["source"] if isinstance(e, dict) else e) == src for e in pk):
+    sys.exit(1)
+name = src[4:]  # strip npm:
+if name.startswith("@"):
+    name = "@" + name[1:].split("@")[0]
+else:
+    name = name.split("@")[0]
+sys.exit(0 if name in deps else 1)
+PY
 }
 
 # install_pkg <source> <label>
 install_pkg() {
 	local src="$1" label="${2:-$1}"
-	if [[ $src == npm:* ]]; then
-		if locked "$src"; then
-			echo "locked: $src (installed from package-lock.json)"
-			LOCKED=$((LOCKED + 1))
-			return 0
-		elif [[ $? != 3 ]]; then
-			echo "FAILED: cannot check lock for $label" >&2
-			FAILED=$((FAILED + 1))
-			return 0
-		fi
+	if [[ $src == npm:* ]] && locked "$src"; then
+		echo "locked: $src (installed from package-lock.json)"
+		LOCKED=$((LOCKED + 1))
+		return 0
 	fi
 	echo "pi install $src"
 	[[ $DRY == 1 ]] && return 0
@@ -61,7 +61,6 @@ install_locked() {
 	[[ $DRY == 1 ]] && return 0
 	if [[ ! -f "$root/package.json" ]]; then
 		echo "no $root/package.json; start pi once to install the declared packages" >&2
-		FAILED=$((FAILED + 1))
 		return 0
 	fi
 	command -v npm >/dev/null || { echo "npm not found in PATH" >&2; FAILED=$((FAILED + 1)); return 0; }

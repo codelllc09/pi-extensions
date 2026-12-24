@@ -18,17 +18,19 @@
  *   ────────────────────────────────
  *   ❯ [Q1] is this right? [Q2] and this?   ← draft: short markers only
  *
- * Shortcuts: Alt+R on Windows and WSL, Alt+Q elsewhere · Alt+H fold · Alt+E manage
- *            Remap via PI_QUOTE_KEY_{QUOTE,FOLD,MANAGE} (comma lists ok)
- * Fallback:  The quote key with no readable selection quotes the clipboard
+ * Shortcuts: Alt+R on Windows, Alt+Q elsewhere · Alt+H fold · Alt+E manage — all remappable per
+ *            terminal via PI_QUOTE_KEY_{QUOTE,FOLD,MANAGE} (comma lists ok)
+ * Fallback:  The quote key with no readable selection quotes the system clipboard
  *            (Pi copy-on-select keeps it in sync); PI_QUOTE_CLIPBOARD=0 off
  * Commands:  /quote [n] (nth-last assistant reply) · /quotes (opens the Alt+E
  *            manager; subcommands clear|fold|unfold|edit|remove|preview)
  * Folding:   auto-collapse to one line beyond PI_QUOTE_FOLD_LINES (default 8)
  *
  * Design notes from debugging history (2026-10):
- *   - Only /reload hands blocks to another instance. Pi keeps the session
- *     manager across reloads, so it identifies the matching editor draft.
+ *   - Block state (quotes/nextId) lives in globalThis[Symbol.for(...)] so it
+ *     survives /reload and module re-instantiation. Without this, the widget
+ *     and the input handler can end up in different module instances, each
+ *     with its own empty state — quotes visibly stack but never expand.
  *   - pruneQuotes() must NOT prune when the draft is empty: on submit the
  *     TUI clears the editor BEFORE the input event fires, so an empty draft
  *     at that moment means "submitting", not "user deleted the markers".
@@ -54,11 +56,13 @@ import {
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type KeyId } from "@earendil-works/pi-tui";
 
 export const MIN_PI_VERSION = "1.0.3";
-/** Pi versions whose private renderer/editor APIs were checked in the TUI. Documentation
+/** Pi versions whose private renderer/editor APIs were checked by hand. Documentation
  * only: every version at or above MIN_PI_VERSION runs the capability probe in getRenderer
  * and falls back to the clipboard if it fails. */
-export const TESTED_PI_VERSIONS = ["1.0.3", "1.4.0", "1.7.0", "1.8.0", "1.10.0"];
-export const SHORTCUT = defaultQuoteShortcut();
+export const TESTED_PI_VERSIONS = ["1.0.3", "1.4.0", "1.7.0", "1.8.0"];
+const WINDOWS = process.platform === "win32";
+// Pi uses Alt+Q for the queue on Windows. Keep the existing key on Linux.
+export const SHORTCUT = WINDOWS ? "alt+r" : "alt+q"; // remap via PI_QUOTE_KEY_QUOTE
 const WIDGET_KEY = "quote-blocks";
 const MAX_PREVIEW_LINES = 2;
 const foldThresholdEnv = Number.parseInt(process.env.PI_QUOTE_FOLD_LINES ?? "", 10);
@@ -68,23 +72,6 @@ const FOLD_THRESHOLD = Number.isFinite(foldThresholdEnv) ? foldThresholdEnv : 8;
 /** Clipboard fallback for the quote key when live selection is unavailable
  * (regular mode, renderer API change). */
 const CLIPBOARD_FALLBACK = process.env.PI_QUOTE_CLIPBOARD !== "0";
-
-// Match Pi's Windows/WSL defaults, where Alt+Q restores queued messages.
-// WSL services may lack the usual environment variables. Check once at load.
-export function defaultQuoteShortcut(
-	platform = process.platform,
-	env = process.env,
-	readKernel = () => fs.readFileSync("/proc/version", "utf8"),
-): "alt+q" | "alt+r" {
-	if (platform === "win32") return "alt+r";
-	if (platform !== "linux") return "alt+q";
-	if (env.WSL_DISTRO_NAME || env.WSL_INTEROP || env.WSLENV) return "alt+r";
-	try {
-		return /microsoft|wsl/i.test(readKernel()) ? "alt+r" : "alt+q";
-	} catch {
-		return "alt+q";
-	}
-}
 
 /** Default shortcut keys, remappable per terminal (e.g. a WezTerm pane env)
  * via PI_QUOTE_KEY_QUOTE / PI_QUOTE_KEY_FOLD / PI_QUOTE_KEY_MANAGE — a
@@ -129,7 +116,8 @@ function warnDeadKeys(ctx: ExtensionContext): void {
 	}
 }
 
-const DEBUG_LOG = process.env.PI_QUOTE_DEBUG_LOG ?? join(tmpdir(), "quote-blocks-debug.log");
+const DEBUG_LOG = process.env.PI_QUOTE_DEBUG_LOG ??
+	(WINDOWS ? join(tmpdir(), "quote-blocks-debug.log") : "/tmp/quote-blocks-debug.log");
 /** Debug log: only written when PI_QUOTE_DEBUG=1; zero I/O otherwise. */
 const DEBUG = process.env.PI_QUOTE_DEBUG === "1";
 
@@ -146,15 +134,22 @@ const dbg = (message: string): void => {
 };
 dbg("module evaluated");
 
-// ---- Per-session handoff across /reload in the same process ----
+// ---- Shared state (globalThis: survives /reload within one process) ----
 
 interface QuoteStore {
 	quotes: Map<number, string>;
 	nextId: number;
 }
-const RELOAD = Symbol.for("pi.quoteBlocks.reload");
-type Reloads = WeakMap<ExtensionContext["sessionManager"], QuoteStore>;
-const reloads: Reloads = (globalThis as Record<symbol, Reloads>)[RELOAD] ??= new WeakMap();
+const STORE = Symbol.for("pi.quoteBlocks.store");
+
+function sharedStore(): QuoteStore {
+	const g = globalThis as Record<symbol, QuoteStore | undefined>;
+	if (!g[STORE]) {
+		g[STORE] = { quotes: new Map(), nextId: 1 };
+		dbg("store created (fresh)");
+	}
+	return g[STORE];
+}
 
 type SelectionRenderer = {
 	mode: string;
@@ -165,14 +160,21 @@ type SelectionRenderer = {
 };
 
 /**
- * The upstream trick (install/remove a zero-row
+ * Cached renderer reference. The upstream trick (install/remove a zero-row
  * bridge widget to capture the renderer) touches the widget lifecycle on
  * every press, which makes Pi reconfigure terminal modes (keyboard protocol
  * push/pop). On WezTerm that churn can intermittently wedge the window-level
  * IME state until the next focus event. Acquiring once and caching removes
  * the churn entirely.
  */
-function acquireRenderer(ctx: ExtensionContext): SelectionRenderer {
+let cachedRenderer: SelectionRenderer | undefined;
+
+function getRenderer(ctx: ExtensionContext): SelectionRenderer {
+	if (cachedRenderer) {
+		const cached = probeSelectionRenderer(cachedRenderer);
+		if ("renderer" in cached) return cached.renderer;
+		cachedRenderer = undefined; // stale: re-acquire below
+	}
 	let renderer: unknown;
 	// A synchronous, zero-row widget factory receives Pi's live renderer
 	// reference. Install and remove immediately — once per session.
@@ -190,8 +192,9 @@ function acquireRenderer(ctx: ExtensionContext): SelectionRenderer {
 	}
 	const probe = probeSelectionRenderer(renderer);
 	if ("error" in probe) throw new Error(probe.error);
+	cachedRenderer = probe.renderer;
 	dbg("renderer acquired and cached (one-time bridge)");
-	return probe.renderer;
+	return cachedRenderer;
 }
 
 /** The only compatibility check for the private renderer API: a fullscreen renderer that
@@ -354,26 +357,18 @@ function insertMarker(ctx: ExtensionContext, marker: string): void {
 
 export default function (pi: ExtensionAPI): void {
 	dbg("factory invoked");
-	let store: QuoteStore = { quotes: new Map(), nextId: 1 };
+	const store = sharedStore();
 	const quoteKeys = keysFor("quote");
-	const quoteKey = quoteKeys[0].replace(/\b[a-z]/g, letter => letter.toUpperCase());
+	const quoteKey = WINDOWS ? quoteKeys[0].replace(/\b[a-z]/g, letter => letter.toUpperCase()) : "Alt+Q";
 
 	// ---- Per-instance UI state ----
 	let currentCtx: ExtensionContext | undefined;
-	let cachedRenderer: SelectionRenderer | undefined;
 	let requestRender: (() => void) | undefined;
 	let cachedLines: string[] | undefined;
 	let cachedWidth: number | undefined;
 	let cachedOrderKey: string | undefined;
 	/** Fold state: undefined = auto (fold beyond threshold); "expanded"/"folded" = manual. */
 	let foldOverride: "expanded" | "folded" | undefined;
-
-	function getRenderer(ctx: ExtensionContext): SelectionRenderer {
-		if (!cachedRenderer || "error" in probeSelectionRenderer(cachedRenderer)) {
-			cachedRenderer = acquireRenderer(ctx);
-		}
-		return cachedRenderer;
-	}
 
 	/** Allocate a block id: restart at Q1 whenever the store is empty. */
 	function allocateId(): number {
@@ -512,7 +507,7 @@ export default function (pi: ExtensionAPI): void {
 		);
 	}
 
-	// ---- Quote the selection or clipboard ----
+	// ---- Selection or clipboard → quote block ----
 	async function quoteSelection(ctx: ExtensionContext): Promise<void> {
 		if (!ctx.hasUI || ctx.mode !== "tui") return;
 		const tooOld = !versionAtLeast(VERSION, MIN_PI_VERSION);
@@ -541,9 +536,7 @@ export default function (pi: ExtensionAPI): void {
 			// Pi's fullscreen copy-on-select (default on) mirrors the latest
 			// transcript selection into the system clipboard, so reading it is a
 			// public-API path that needs no renderer internals.
-			const session = currentCtx;
 			const clip = (await readClipboard()).replace(/\r\n?/g, "\n").trim();
-			if (session !== currentCtx) return;
 			if (clip) {
 				raw = clip;
 				source = "clipboard";
@@ -551,8 +544,9 @@ export default function (pi: ExtensionAPI): void {
 		}
 
 		if (!raw) {
-			const fallback = CLIPBOARD_FALLBACK ? " (or copy text to clipboard)" : "";
-			const hint = `Select transcript text with mouse${fallback}, then press ${quoteKey}.`;
+			const hint = CLIPBOARD_FALLBACK
+				? `Select transcript text with mouse (or copy text to clipboard), then press ${quoteKey}.`
+				: `Select transcript text with mouse, then press ${quoteKey}.`;
 			ctx.ui.notify(failure ? `${failure} ${hint}` : hint, "warning");
 			dbg(`${quoteKey}: no text (${failure || "no selection, empty clipboard"})`);
 			return;
@@ -591,7 +585,7 @@ export default function (pi: ExtensionAPI): void {
 		});
 	}
 
-	// ---- Fold toggle: Alt+H ----
+	// ---- Fold toggle: Alt+F ----
 	function toggleFold(ctx: ExtensionContext): void {
 		if (store.quotes.size === 0) {
 			ctx.ui.notify("No quote blocks", "info");
@@ -608,6 +602,13 @@ export default function (pi: ExtensionAPI): void {
 			handler: async (ctx) => toggleFold(ctx),
 		});
 	}
+	// Alt+Shift+Q is NOT registered, verified against pi-tui 1.4.0–1.8.0's matcher:
+	// - legacy encoding (ESC + uppercase Q) has no key id — matchesKey false
+	// - kitty CSI-u forms ("\x1b[113:81;3u", "\x1b[113;3u") normalize the
+	//   shifted letter back to lowercase and match alt+q instead — pressing
+	//   Alt+Shift+Q there fires quote-selection, and ("\x1b[81;3u") matches
+	//   nothing at all. A fold binding on this combo is dead or harmful
+	//   everywhere; Alt+F is the only fold binding.
 
 	// ---- /quote [n]: assistant reply from history → quote block ----
 	/** Concatenated text blocks of an assistant message ("" when not one). */
@@ -723,9 +724,8 @@ export default function (pi: ExtensionAPI): void {
 			ctx.ui.notify("Editing needs a pi version with ctx.ui.editor", "warning");
 			return;
 		}
-		const session = currentCtx;
 		const edited = await ctx.ui.editor(`Edit quote block Q${id}`, raw);
-		if (edited === undefined || session !== currentCtx) return;
+		if (edited === undefined) return; // cancelled
 		const clean = edited.replace(/\r\n?/g, "\n").trim();
 		if (!clean) {
 			removeBlock(ctx, id);
@@ -1113,9 +1113,8 @@ export default function (pi: ExtensionAPI): void {
 		const ordered = [...store.quotes.entries()].sort(
 			(a, b) => draft.indexOf(markerOf(a[0])) - draft.indexOf(markerOf(b[0])),
 		);
-		const session = currentCtx;
 		const decision = await pickBlock(ctx, "Quote blocks", ordered);
-		if (!decision || session !== currentCtx) return;
+		if (!decision) return; // Esc cancels
 		if (decision.kind === "clear") {
 			clearAllBlocks(ctx);
 		} else if (decision.kind === "edit") {
@@ -1171,13 +1170,7 @@ export default function (pi: ExtensionAPI): void {
 	});
 
 	// ---- Lifecycle ----
-	pi.on("session_start", async (event, ctx) => {
-		const restored = event.reason === "reload" ? reloads.get(ctx.sessionManager) : undefined;
-		reloads.delete(ctx.sessionManager);
-		if (ctx !== currentCtx || event.reason !== "startup") {
-			store = restored ?? { quotes: new Map(), nextId: 1 };
-		}
-		cachedRenderer = undefined;
+	pi.on("session_start", async (_event, ctx) => {
 		// New sessions (/new, /resume) start with an empty editor, so stale
 		// blocks are meaningless; /reload keeps the draft, so blocks whose
 		// markers survive stay. Empty-draft check is allowed here (unlike
@@ -1200,13 +1193,11 @@ export default function (pi: ExtensionAPI): void {
 		warnDeadKeys(ctx);
 	});
 
-	pi.on("session_shutdown", async (event) => {
-		if (event.reason === "reload" && currentCtx) reloads.set(currentCtx.sessionManager, store);
-		dbg(`session_shutdown: ${event.reason}`);
+	pi.on("session_shutdown", async () => {
+		dbg("session_shutdown: widget removed (block state kept in shared store)");
 		pendingSubmit = undefined;
 		cachedRenderer = undefined; // renderer belongs to the old TUI session
 		currentCtx?.ui.setWidget(WIDGET_KEY, undefined);
-		currentCtx = undefined;
 		requestRender = undefined;
 	});
 }

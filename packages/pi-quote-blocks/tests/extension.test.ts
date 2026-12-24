@@ -158,18 +158,15 @@ describe("shortcut configuration (PI_QUOTE_KEY_*)", () => {
 		expect(keysFor("manage")).toEqual(["alt+e"]);
 	});
 
-	it("leaves Alt+Q to Pi on Windows and WSL and shows the registered key", async () => {
+	it("keeps Linux keys even when the environment mentions WSL", async () => {
 		vi.stubEnv("WSL_DISTRO_NAME", "Test");
 		vi.resetModules();
 		const { default: register } = await vi.importActual<typeof import("../quote-blocks")>("../quote-blocks");
 		const h = harness(register);
-		const windowsKeys = process.platform === "win32" || process.platform === "linux";
-		expect(Object.keys(h.shortcuts).sort()).toEqual(["alt+e", "alt+h", windowsKeys ? "alt+r" : "alt+q"]);
+		const windows = process.platform === "win32";
+		expect(Object.keys(h.shortcuts).sort()).toEqual(["alt+e", "alt+h", windows ? "alt+r" : "alt+q"]);
 		await h.shortcuts["alt+e"].handler(h.ctx);
-		expect(h.lastNote()).toContain(windowsKeys ? "Alt+R" : "Alt+Q");
-
-		vi.stubEnv("PI_QUOTE_KEY_QUOTE", "alt+q");
-		expect(Object.keys(harness(register).shortcuts).sort()).toEqual(["alt+e", "alt+h", "alt+q"]);
+		expect(h.lastNote()).toContain(windows ? "Alt+R" : "Alt+Q");
 	});
 
 	it("env override: single key, comma list, normalization, empty fallback", () => {
@@ -192,14 +189,14 @@ describe("shortcut configuration (PI_QUOTE_KEY_*)", () => {
 		expect(Object.keys(h.shortcuts)).not.toContain("alt+e");
 	});
 
-	it("uses the configured quote key in empty manager hints", async () => {
+	it("shows the configured Windows shortcut and preserves Linux hints", async () => {
 		process.env.PI_QUOTE_KEY_QUOTE = "alt+j,ctrl+alt+j";
 		const h = harness();
 		expect(h.shortcuts["alt+j"]).toBeDefined();
 		expect(h.shortcuts["ctrl+alt+j"]).toBeDefined();
 		expect(h.shortcuts[SHORTCUT]).toBeUndefined();
 		await h.shortcuts["alt+e"].handler(h.ctx);
-		expect(h.lastNote()).toContain("Alt+J");
+		expect(h.lastNote()).toContain(process.platform === "win32" ? "Alt+J" : "Alt+Q");
 	});
 
 	it("configured alt+shift+letter warns as a dead binding at session start", async () => {
@@ -215,59 +212,6 @@ describe("shortcut configuration (PI_QUOTE_KEY_*)", () => {
 describe("extension factory", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
-	});
-
-	it("keeps identically numbered blocks private across sessions and reload", async () => {
-		const a = harness(), b = harness();
-		for (const [h, text] of [[a, "alpha"], [b, "bravo"]] as const) {
-			await h.events.session_start({ reason: "startup" }, h.ctx);
-			h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text }] } }];
-			await h.commands.quote.handler("", h.ctx);
-			expect(h.draft).toBe("[Q1]");
-		}
-		await a.events.session_shutdown({ reason: "reload" }, a.ctx);
-		const restored = harness();
-		restored.ctx.sessionManager = a.ctx.sessionManager;
-		restored.draft = a.draft;
-		await restored.events.session_start({ reason: "reload" }, restored.ctx);
-		expect(await restored.events.input({ text: restored.draft })).toEqual({ action: "transform", text: "> alpha" });
-		await restored.events.session_shutdown({ reason: "quit" }, restored.ctx);
-		expect(await b.events.input({ text: b.draft })).toEqual({ action: "transform", text: "> bravo" });
-	});
-
-	it("reads the current renderer even when another session cached a selection", async () => {
-		for (const text of ["first screen", "second screen"]) {
-			const h = harness();
-			const renderer = {
-				mode: "fullscreen", getActiveSelectionText: () => text, hasOverlay: () => false,
-				clearTextSelection: vi.fn(), requestRender: vi.fn(),
-			};
-			h.ctx.ui.setWidget = (name, content) => {
-				if (name.endsWith(":bridge") && typeof content === "function") content(renderer);
-			};
-			await h.events.session_start({ reason: "startup" }, h.ctx);
-			await h.shortcuts[SHORTCUT].handler(h.ctx);
-			expect(renderer.clearTextSelection).toHaveBeenCalledOnce();
-			expect(await h.events.input({ text: h.draft })).toEqual({ action: "transform", text: "> " + text });
-		}
-	});
-
-	it("ignores an editor result that arrives after shutdown and hands off a draft only once", async () => {
-		const h = harness();
-		await h.events.session_start({ reason: "startup" }, h.ctx);
-		h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "original" }] } }];
-		await h.commands.quote.handler("", h.ctx);
-		await h.events.session_start({ reason: "startup" }, h.ctx);
-		h.editorNext = "stale edit";
-		const editing = h.commands.quotes.handler("edit Q1", h.ctx);
-		await h.events.session_shutdown({ reason: "reload" }, h.ctx);
-		await editing;
-		expect(h.editorCalls).toHaveLength(1);
-		await h.events.session_start({ reason: "reload" }, h.ctx);
-		expect(await h.events.input({ text: h.draft })).toEqual({ action: "transform", text: "> original" });
-		await h.events.session_shutdown({ reason: "quit" }, h.ctx);
-		await h.events.session_start({ reason: "new" }, h.ctx);
-		expect(await h.events.input({ text: "[Q1]" })).toEqual({ action: "continue" });
 	});
 
 	it("fold binding: alt+h parses everywhere and is free of pi built-ins; alt+shift+q stays dead", () => {

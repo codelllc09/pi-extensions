@@ -4,7 +4,7 @@
 
 ### Changed
 
-- The quote shortcut defaults to `Alt+R` on Windows and WSL, leaving `Alt+Q`
+- The quote shortcut defaults to `Alt+R` on Windows, leaving `Alt+Q`
   available to restore queued messages in Pi. Other platforms keep `Alt+Q`.
   Explicit `PI_QUOTE_KEY_QUOTE` bindings still take precedence.
 
