@@ -5,7 +5,7 @@
 /// <reference lib="es2024.promise" />
 
 import {
-	createBashTool, ExtensionRunner, getShellConfig, SHELL_COMMAND_ENV_VAR,
+	AgentSession, createBashTool, ExtensionRunner, getShellConfig, SHELL_COMMAND_ENV_VAR,
 	type ExtensionAPI, type ExtensionContext, type SessionShutdownEvent, type ShellConfig,
 } from "@earendil-works/pi-coding-agent";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -23,40 +23,82 @@ import {
 // pi.on saves a handler for pi to call later when the event occurs.
 export default function autobg(pi: ExtensionAPI) {
 	const state = new AutoBgState(pi);
-	let detachShutdownObserver: (() => void) | undefined;
+	let detach: (() => void) | undefined;
+	let cancelReload: (() => void) | undefined;
+	let owner: object | undefined;
 
 	// In defer mode, pi or another extension runs bash. We watch for silence.
-	if (!BASH_TAKEOVER_OFF) registerBash(state);
+	if (!BASH_TAKEOVER_OFF) registerBash(state, prepareBash);
 	registerWatchdog(state);
 
-	pi.registerCommand("autobg", {
-		description: "List backgrounded bash tasks (autobg)",
-		async handler(_args, ctx) {
-			ctx.ui.notify(listBackgroundTasks(state), "info");
-		},
-	});
+	async function list(_args: string, ctx: ExtensionContext) {
+		ctx.ui.notify(listBackgroundTasks(state), "info");
+	}
+	pi.registerCommand("autobg", { description: "List backgrounded bash tasks (autobg)", handler: list });
+	sdkBindings.set(list, prepareBash);
 
 	pi.on("session_start", (event, ctx) => {
-		detachShutdownObserver?.();
-		detachShutdownObserver = observeShutdownStart(ctx, shutdown);
-		state.uiContext = ctx;
-		let sessionId: string | undefined;
-		try {
-			sessionId = ctx.sessionManager.getSessionId();
-		} catch {
-			sessionId = undefined; // Bash can still supply PI_SESSION_ID.
-		}
-		if (event.reason === "reload") takeOver(state, ctx.sessionManager, sessionId);
-		if (state.bashSession.closed || state.bashSession.id !== sessionId) {
-			state.bashSession.close();
-			state.bashSession = new BashSession(state, sessionId);
-		}
-		clearTimeout(state.cleanupTimer);
-		state.bashSession.statusFailAnnounced = false;
-		if (CLEANUP_ENABLED) scheduleSweep(state, 30_000);
-		adviseMcp(state);
-		reportConfiguration(state);
+		open(ctx, event.reason === "reload" ? "reload" : "startup", agentSession(pi));
 	});
+
+	// SDK hosts can run tools without calling bindExtensions. Earlier startup
+	// handlers can also invoke bash before pi reaches our session_start.
+	function prepareBash(host?: AgentSession) {
+		if (owner || state.bashSession.current !== state) return;
+		host ??= agentSession(pi);
+		if (host) open(host.extensionRunner.createContext(), "sdk", host);
+	}
+
+	function open(ctx: ExtensionContext, reason: "startup" | "reload" | "sdk", host?: AgentSession) {
+		const manager = liveManager(ctx);
+		// A first startup handler can resume during shutdown or after handoff.
+		if (manager === null || (owner && state.bashSession.current !== state && !state.bashSession.closed)) return;
+		const runner = captureReceiver(ExtensionRunner?.prototype, "hasUI", () => ctx.hasUI);
+		if (runner && host && runner !== host.extensionRunner) return;
+		const key = host ?? manager;
+		if (reason !== "startup") {
+			if (!key || !manager) return;
+			const pending = reloading.get(key);
+			if (pending?.closed || pending?.loading) {
+				state.bashSession = pending;
+				if (pending.loading) pending.loading.resume = start;
+				return;
+			}
+		} else if (key && reloading.get(key)?.closed) {
+			reloading.delete(key);
+		}
+		start();
+
+		function start() {
+			if (reason !== "startup" && !liveManager(ctx)) return;
+			detach?.();
+			cancelReload = undefined;
+			owner = key;
+			state.uiContext = ctx;
+			let sessionId: string | undefined;
+			try {
+				sessionId = manager?.getSessionId();
+			} catch {
+				sessionId = undefined; // Bash can still supply PI_SESSION_ID.
+			}
+			if (reason !== "startup" && key) takeOver(state, key, sessionId);
+			if (state.bashSession.closed || state.bashSession.id !== sessionId) {
+				state.bashSession.close();
+				state.bashSession = new BashSession(state, sessionId);
+			}
+			const stopShutdown = runner && liveManager(runner.createContext()) === manager
+				? observeShutdownStart(runner, shutdown) : undefined;
+			const stopReload = host && host.sessionManager === manager
+				? observeReload(host, state.bashSession, shutdown) : undefined;
+			detach = () => { stopShutdown?.(); stopReload?.(); };
+			if (reason === "sdk") return;
+			clearTimeout(state.cleanupTimer);
+			state.bashSession.statusFailAnnounced = false;
+			if (CLEANUP_ENABLED) scheduleSweep(state, 30_000);
+			adviseMcp(state);
+			reportConfiguration(state);
+		}
+	}
 
 	pi.on("mcp_servers_change", (_event, ctx) => {
 		state.uiContext = ctx;
@@ -72,33 +114,51 @@ export default function autobg(pi: ExtensionAPI) {
 	pi.on("session_shutdown", shutdown);
 
 	function shutdown(event: SessionShutdownEvent, ctx: ExtensionContext) {
-		detachShutdownObserver?.();
-		detachShutdownObserver = undefined;
-		const session = state.bashSession;
-		if (session.current !== state) return;
-		// Sending a batch here could start a turn on a runner that pi is invalidating.
-		if (event?.reason === "reload") {
-			awaitReload(state, ctx.sessionManager);
-		} else {
-			state.takeWakes();
-			session.close();
-		}
 		stopWatching(state);
 		state.promptBalance = 0;
 		clearTimeout(state.cleanupTimer);
 		state.cleanupTimer = undefined;
+		// A replacement can interrupt /reload after pi has invalidated the old ctx.
+		const reload = event?.reason === "reload";
+		if (!reload) {
+			cancelReload?.();
+			cancelReload = undefined;
+			detach?.();
+			detach = undefined;
+			state.takeWakes();
+		}
+		const session = state.bashSession;
+		if (session.current !== state) return;
+		// Sending a batch here could start a turn on a runner that pi is invalidating.
+		if (reload) {
+			// An unstarted runner must not replace a handoff with its empty session.
+			if (owner) cancelReload = awaitReload(state, owner, detach);
+			else state.takeWakes();
+		} else {
+			// A replacement can also close the new runner before its first session_start.
+			const key = !owner && (agentSession(pi) ?? liveManager(ctx));
+			if (key && !reloading.get(key)?.closed) takePendingSession(key)?.close();
+			session.close();
+		}
 	}
 }
 
+function liveManager(ctx: ExtensionContext) {
+	try {
+		return ctx?.sessionManager;
+	} catch {
+		// An invalidated getter differs from a host without a session manager.
+		return null;
+	}
+}
+
+type Shutdown = (event: SessionShutdownEvent, ctx: ExtensionContext) => void;
+
 // pi 1.10 awaits each shutdown handler in load order. A batch can expire during
 // an earlier handler, so stop this instance when its runner begins dispatch.
-function observeShutdownStart(
-	ctx: ExtensionContext, shutdown: (event: SessionShutdownEvent, ctx: ExtensionContext) => void,
-) {
-	const runner = contextRunner(ctx);
-	if (!runner || runner.createContext().sessionManager !== ctx.sessionManager) return;
-	const original = Object.getOwnPropertyDescriptor(runner, "emit");
+function observeShutdownStart(runner: ExtensionRunner, shutdown: Shutdown) {
 	const emit = runner.emit.bind(runner);
+	const ctx = runner.createContext();
 	let active = true;
 	const observed: typeof runner.emit = event => {
 		if (active && event.type === "session_shutdown") {
@@ -110,37 +170,120 @@ function observeShutdownStart(
 		}
 		return emit(event);
 	};
-	if (!Reflect.defineProperty(runner, "emit", { value: observed, writable: true, configurable: true })) return;
+	const restore = replaceMethod(runner, "emit", observed);
+	if (!restore) return;
 	return () => {
 		active = false;
-		// Leave a later extension's wrapper intact.
-		if (runner.emit !== observed) return;
-		if (original) Reflect.defineProperty(runner, "emit", original);
-		else Reflect.deleteProperty(runner, "emit");
+		restore();
 	};
 }
 
-// pi exposes no runner on ctx. Its hasUI getter synchronously calls runner.hasUI().
-// Capture only that receiver and restore the prototype before yielding to any plugin.
-function contextRunner(ctx: ExtensionContext) {
-	const proto = ExtensionRunner?.prototype;
-	if (!proto || !Object.getOwnPropertyDescriptor(ctx, "hasUI")?.get) return;
-	if (!Object.getOwnPropertyDescriptor(proto, "hasUI")?.writable) return;
-	const hasUI = proto.hasUI;
-	let runner: ExtensionRunner | undefined;
-	function capture(this: ExtensionRunner) {
-		runner ??= this;
-		return hasUI.call(this);
+// A new runner can receive a shutdown before our session_start. Later startup
+// handlers may still be configuring tools, so wait for the whole reload.
+function observeReload(host: AgentSession, session: BashSession, shutdown: Shutdown) {
+	const reload = host.reload.bind(host);
+	const dispose = host.dispose.bind(host);
+	let active = true;
+	let stopEarly: (() => void) | undefined;
+	const observed: typeof host.reload = async options => {
+		if (!active) return reload(options);
+		// Two reloads can start on the same runner and finish in either order.
+		const loading = session.loading ??= { count: 0 };
+		loading.count++;
+		const previous = host.extensionRunner;
+		let bound = false;
+		try {
+			await reload({
+				...options,
+				beforeSessionStart() {
+					bound = true;
+					if (active) watchReplacement(loading);
+					return options?.beforeSessionStart?.();
+				},
+			});
+			// Without bindExtensions pi skips both beforeSessionStart and session_start.
+			if (active && !bound && host.extensionRunner !== previous) {
+				watchReplacement(loading);
+				// pi renames commands on conflicts. Match the registered handler itself.
+				const command = host.extensionRunner.getRegisteredCommands().find(c => sdkBindings.has(c.handler));
+				if (command) sdkBindings.get(command.handler)?.(host);
+			}
+		} finally {
+			// A failed reload can leave an earlier replacement in charge.
+			if (active && --loading.count === 0) {
+				session.loading = undefined;
+				loading.resume?.();
+			}
+		}
+	};
+	const restore = replaceMethod(host, "reload", observed);
+	if (!restore) return;
+	// The SDK also supports disposing a session without emitting session_shutdown.
+	const restoreDispose = replaceMethod(host, "dispose", () => {
+		try {
+			if (active) shutdown({ type: "session_shutdown", reason: "quit" }, host.extensionRunner.createContext());
+		} finally {
+			dispose();
+		}
+	});
+	return () => {
+		if (!active) return;
+		active = false;
+		stopEarly?.();
+		session.loading = undefined;
+		restore();
+		restoreDispose?.();
+	};
+
+	function watchReplacement(loading: Reloads) {
+		// Concurrent unbound reloads can both return with the same runner.
+		if (loading.runner === host.extensionRunner) return;
+		loading.runner = host.extensionRunner;
+		loading.resume = undefined;
+		stopEarly?.();
+		stopEarly = observeShutdownStart(host.extensionRunner, (event, ctx) => {
+			if (event.reason !== "reload") shutdown(event, ctx);
+		});
 	}
-	proto.hasUI = capture;
+}
+
+function agentSession(pi: ExtensionAPI) {
+	if (pi.getActiveTools) return captureReceiver(AgentSession?.prototype, "getActiveToolNames", () => pi.getActiveTools());
+}
+
+// pi exposes neither object on the extension API. Its hasUI and getActiveTools
+// reads call the corresponding instance methods synchronously. Restore each
+// prototype before yielding and observe only the captured instances.
+function captureReceiver<T extends object, K extends keyof T>(proto: T, key: K, read: () => unknown) {
+	if (!proto || !Object.getOwnPropertyDescriptor(proto, key)?.writable) return;
+	const original = proto[key];
+	if (typeof original !== "function") return;
+	let receiver: T | undefined;
+	const capture = function(this: T, ...args: unknown[]) {
+		receiver ??= this;
+		return Reflect.apply(original, this, args);
+	};
+	const restore = replaceMethod(proto, key, capture as T[K]);
+	if (!restore) return;
 	try {
-		void ctx.hasUI;
+		read();
+		return receiver;
 	} catch {
 		return;
 	} finally {
-		if (proto.hasUI === capture) proto.hasUI = hasUI;
+		restore();
 	}
-	return runner;
+}
+
+function replaceMethod<T extends object, K extends keyof T>(target: T, key: K, value: T[K]) {
+	const original = Object.getOwnPropertyDescriptor(target, key);
+	if (!Reflect.defineProperty(target, key, { value, writable: true, configurable: true })) return;
+	return () => {
+		// Leave a later extension's wrapper intact.
+		if (target[key] !== value) return;
+		if (original) Reflect.defineProperty(target, key, original);
+		else Reflect.deleteProperty(target, key);
+	};
 }
 
 // pi can load one module for several live sessions. Never share their tasks or messages.
@@ -192,6 +335,7 @@ export class AutoBgState {
 }
 
 type NoticeKind = "info" | "warning" | "error";
+type Reloads = { count: number; runner?: ExtensionRunner; resume?: () => void };
 
 // Child callbacks keep this session, never the extension instance that started them.
 class BashSession {
@@ -201,6 +345,8 @@ class BashSession {
 	statusWriteFails = 0;
 	statusFailAnnounced = false;
 	reloadTimer: NodeJS.Timeout | undefined;
+	reloadObserver?: WeakRef<() => void>;
+	loading?: Reloads;
 	held: { text: string; kind: NoticeKind | "followUp" }[] = [];
 
 	constructor(state: AutoBgState, id?: string) {
@@ -234,28 +380,57 @@ class BashSession {
 	}
 }
 
-// /reload imports a fresh module. The manager survives it and distinguishes sessions with the same ID.
+// /reload imports a fresh module. AgentSession survives it, while an in-memory
+// fork can reuse the manager. Bare extension runners fall back to the manager.
 const RELOADING = Symbol.for("pi-taskwatcher.autobg.reloading");
-const shared = globalThis as unknown as { [RELOADING]?: WeakMap<object, BashSession> };
+const SDK_BINDINGS = Symbol.for("pi-taskwatcher.autobg.sdkBindings");
+const shared = globalThis as unknown as {
+	[RELOADING]?: WeakMap<object, BashSession>;
+	[SDK_BINDINGS]?: WeakMap<object, (host: AgentSession) => void>;
+};
 const reloading = (shared[RELOADING] ??= new WeakMap());
+// The registered command identifies the exact plugin instance on unbound SDK runners.
+const sdkBindings = (shared[SDK_BINDINGS] ??= new WeakMap());
 
-function awaitReload(state: AutoBgState, manager: object) {
+function awaitReload(state: AutoBgState, owner: object, detach?: () => void) {
 	const session = state.bashSession;
 	for (const text of state.takeWakes()) session.held.push({ text, kind: "followUp" });
 	session.current = undefined;
-	reloading.set(manager, session);
-	// A reload may remove the plugin entirely.
-	session.reloadTimer = setTimeout(() => {
-		if (reloading.get(manager) === session) reloading.delete(manager);
+	// Keep observing overlapping shutdowns without keeping the old runner alive.
+	session.reloadObserver = detach && new WeakRef(detach);
+	reloading.set(owner, session);
+	const timer = setTimeout(() => finish(false), RELOAD_WAIT_MS);
+	session.reloadTimer = timer;
+	timer.unref();
+	return () => finish(true);
+
+	function finish(cancelled: boolean) {
+		// Each reload has its own timer, even when it reuses the same BashSession.
+		if (session.reloadTimer !== timer) return;
+		const loading = session.loading;
+		if (reloading.get(owner) === session) {
+			takePendingSession(owner);
+			// A disposed SDK session can still finish installing another runner.
+			if (cancelled && loading) reloading.set(owner, session);
+		}
 		session.close();
-	}, RELOAD_WAIT_MS);
-	session.reloadTimer.unref();
+		// A timeout drops old tasks without disabling an already loaded replacement.
+		if (!cancelled) loading?.resume?.();
+	}
 }
 
-function takeOver(state: AutoBgState, manager: object, id?: string) {
-	const session = reloading.get(manager);
+function takePendingSession(owner: object) {
+	const session = reloading.get(owner);
 	if (!session) return;
-	reloading.delete(manager);
+	reloading.delete(owner);
+	session.reloadObserver?.deref()?.();
+	session.reloadObserver = undefined;
+	return session;
+}
+
+function takeOver(state: AutoBgState, owner: object, id?: string) {
+	const session = takePendingSession(owner);
+	if (!session) return;
 	if (session.closed || session.id !== id) return session.close();
 	clearTimeout(session.reloadTimer);
 	session.reloadTimer = undefined;
@@ -270,11 +445,12 @@ function takeOver(state: AutoBgState, manager: object, id?: string) {
 }
 
 // Keep pi's bash tool and replace only the code that runs the command.
-function registerBash(state: AutoBgState) {
+function registerBash(state: AutoBgState, prepare: () => void) {
 	const tool = createBashTool(process.cwd(), {
 		operations: {
 			// pi calls exec for each bash command we handle.
 			exec(command, cwd, options) {
+				prepare();
 				return runBash(state, command, cwd, options);
 			},
 		},

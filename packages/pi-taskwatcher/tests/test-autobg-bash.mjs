@@ -531,7 +531,7 @@ function extendBatchWindow(t) {
 	return restore;
 }
 
-async function startOfflineCommand(t, extensions) {
+async function startOfflineSession(t, extensions, { firstCommand, bind = true, sessionManager, sessionStartEvent } = {}) {
 	// Keep pi's sendUserMessage and tool dispatch intact. Only the model runs offline.
 	const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } =
 		await import("@earendil-works/pi-coding-agent");
@@ -541,10 +541,10 @@ async function startOfflineCommand(t, extensions) {
 		allowModelNetwork: false, refreshOnCreate: false,
 	});
 	const faux = fauxProvider();
-	faux.setResponses([
-		fauxAssistantMessage(fauxToolCall("bash", { command: "echo reloaded" }), { stopReason: "toolUse" }),
-		fauxAssistantMessage("done"),
-	]);
+	const commands = [firstCommand, { command: "echo reloaded" }].filter(Boolean);
+	faux.setResponses(commands.flatMap(args => [
+		fauxAssistantMessage(fauxToolCall("bash", args), { stopReason: "toolUse" }), fauxAssistantMessage("done"),
+	]));
 	modelRuntime.registerNativeProvider(faux.provider);
 	const options = { cwd: root, agentDir: root, settingsManager: SettingsManager.inMemory() };
 	const resourceLoader = new DefaultResourceLoader({
@@ -555,16 +555,39 @@ async function startOfflineCommand(t, extensions) {
 	assert.deepEqual(resourceLoader.getExtensions().errors, []);
 	const { session } = await createAgentSession({
 		...options, resourceLoader, modelRuntime, model: faux.getModel(),
-		sessionManager: SessionManager.inMemory(root), tools: ["bash"],
+		sessionManager: sessionManager ?? SessionManager.inMemory(root), sessionStartEvent, tools: ["bash"],
 	});
 	t.after(() => session.dispose());
 	const errors = [];
-	await session.bindExtensions({ onError: event => errors.push(event.error) });
+	if (bind) await session.bindExtensions({ onError: event => errors.push(event.error) });
+	return { session, faux, errors, services: { ...options, modelRuntime, resourceLoader } };
+}
+
+async function startOfflineCommand(t, extensions) {
+	const run = await startOfflineSession(t, extensions);
+	return { ...run, id: await launchCommand(run.session) };
+}
+
+async function launchCommand(session) {
 	const bash = session.extensionRunner.getToolDefinition("bash");
 	const result = await bash.execute("probe", { command: "sleep 0.5; echo ready; exit 8", timeout: 0.1 });
 	const id = /task id: (\S+)/.exec(result.content[0].text)?.[1];
 	assert.ok(id);
-	return { session, faux, errors, id };
+	return id;
+}
+
+async function offlineRuntime(t, { session, faux, services }) {
+	const { AgentSessionRuntime, createAgentSession, DefaultResourceLoader } =
+		await import("@earendil-works/pi-coding-agent");
+	return new AgentSessionRuntime(session, services, async ({ sessionManager }) => {
+		const resourceLoader = new DefaultResourceLoader({
+			...services, noExtensions: true, noThemes: true, noSkills: true, noPromptTemplates: true, noContextFiles: true,
+		});
+		await resourceLoader.reload();
+		const next = await createAgentSession({ ...services, resourceLoader, sessionManager, model: faux.getModel() });
+		t.after(() => next.session.dispose());
+		return { ...next, services: { ...services, resourceLoader }, diagnostics: [] };
+	});
 }
 
 async function assertReloadedTool({ session, faux, errors, id }) {
@@ -579,6 +602,21 @@ async function assertReloadedTool({ session, faux, errors, id }) {
 	assert.deepEqual(errors, []);
 }
 
+function pauseOnce() {
+	const entered = Promise.withResolvers();
+	const release = Promise.withResolvers();
+	let paused = false;
+	return {
+		entered: entered.promise, release: release.resolve,
+		pause() {
+			if (paused) return;
+			paused = true;
+			entered.resolve();
+			return release.promise;
+		},
+	};
+}
+
 test("/reload lets the new runner handle the first tool call from a pending notice", { timeout: 15000 }, async t => {
 	const restoreWindow = extendBatchWindow(t);
 	const run = await startOfflineCommand(t, {
@@ -589,6 +627,144 @@ test("/reload lets the new runner handle the first tool call from a pending noti
 	restoreWindow();
 	await run.session.reload();
 	await assertReloadedTool(run);
+});
+
+for (const scenario of ["running command", "new command", "concurrent reloads", "command name conflict"]) {
+	test(`unbound SDK sessions report commands after reload (${scenario})`, { timeout: 15000 }, async t => {
+		const duplicate = pi => { pi.registerCommand("autobg", { handler: async () => {} }); };
+		const run = await startOfflineSession(t, {
+			additionalExtensionPaths: [fileURLToPath(new URL("../autobg.ts", import.meta.url))],
+			extensionFactories: scenario === "command name conflict" ? [duplicate] : [],
+		}, { bind: false });
+		if (scenario === "new command") {
+			await run.session.extensionRunner.getToolDefinition("bash").execute("first", { command: "echo ready" });
+			await run.session.reload();
+		}
+		const id = await launchCommand(run.session);
+		if (scenario === "concurrent reloads") await Promise.all([run.session.reload(), run.session.reload()]);
+		else if (scenario !== "new command") await run.session.reload();
+		await waitForCompletion(id);
+		await assertReloadedTool({ ...run, id });
+	});
+}
+
+test("a late startup callback cannot close the reloaded runner's session", { timeout: 15000 }, async t => {
+	let run;
+	const early = pi => {
+		pi.on("session_start", async event => {
+			if (event.reason !== "startup") return;
+			await run.session.extensionRunner.getToolDefinition("bash").execute("first", { command: "echo ready" });
+			await run.session.reload();
+		});
+	};
+	run = await startOfflineSession(t, { extensionFactories: [early, autobg] }, { bind: false });
+	await run.session.bindExtensions({ onError: event => run.errors.push(event.error) });
+	const id = await launchCommand(run.session);
+	await waitForCompletion(id);
+	await assertReloadedTool({ ...run, id });
+});
+
+test("startup ending during shutdown cannot release a reload's held notices", { timeout: 15000 }, async t => {
+	const start = pauseOnce(), close = pauseOnce(), finish = pauseOnce();
+	let run, id;
+	const early = pi => {
+		pi.on("session_start", async event => {
+			if (event.reason !== "startup") return;
+			id = await launchCommand(run.session);
+			await start.pause();
+		});
+		pi.on("session_shutdown", () => close.pause());
+	};
+	const late = pi => { pi.on("session_start", event => event.reason === "reload" ? finish.pause() : undefined); };
+	run = await startOfflineSession(t, { extensionFactories: [early, autobg, late] }, { bind: false });
+	const binding = run.session.bindExtensions({ onError: event => run.errors.push(event.error) });
+	await start.entered;
+	const reloading = run.session.reload();
+	try {
+		await close.entered;
+		start.release();
+		await binding;
+		close.release();
+		await finish.entered;
+		await waitForCompletion(id);
+		await sleep(200);
+		assert.equal(run.faux.state.callCount, 0);
+	} finally {
+		start.release();
+		close.release();
+		finish.release();
+		await reloading;
+	}
+	await assertReloadedTool({ ...run, id });
+});
+
+test("a failed startup hook leaves a usable runner for subsequent SDK commands", { timeout: 15000 }, async t => {
+	const run = await startOfflineSession(t, { extensionFactories: [autobg] });
+	await assert.rejects(run.session.reload({ beforeSessionStart() { throw new Error("setup failed"); } }), /setup failed/);
+	const id = await launchCommand(run.session);
+	await waitForCompletion(id);
+	await assertReloadedTool({ ...run, id });
+});
+
+test("SDK observers preserve other wrappers and restore the prototypes", async t => {
+	const { AgentSession, ExtensionRunner } = await import("@earendil-works/pi-coding-agent");
+	const { getActiveToolNames } = AgentSession.prototype;
+	const { hasUI } = ExtensionRunner.prototype;
+	const { session } = await startOfflineSession(t, { extensionFactories: [autobg] }, { bind: false });
+	const reload = session.reload.bind(session);
+	const previous = options => reload(options);
+	session.reload = previous;
+	await session.bindExtensions({});
+	const first = session.extensionRunner;
+	await session.reload();
+	assert.equal(Object.hasOwn(first, "emit"), false);
+	assert.equal(AgentSession.prototype.getActiveToolNames, getActiveToolNames);
+	assert.equal(ExtensionRunner.prototype.hasUI, hasUI);
+	const dispose = session.dispose;
+	const later = () => dispose();
+	session.dispose = later;
+	session.dispose();
+	assert.equal(session.dispose, later);
+	assert.equal(session.reload, previous);
+	assert.equal(Object.hasOwn(session.extensionRunner, "emit"), false);
+});
+
+test("a late reload cannot claim a fork's command through its reused session manager", { timeout: 15000 }, async t => {
+	const { AgentSessionRuntime } = await import("@earendil-works/pi-coding-agent");
+	const loading = pauseOnce(), starting = pauseOnce();
+	let loaded = false, fork;
+	const slowLoad = async () => {
+		if (loaded) await loading.pause();
+		loaded = true;
+	};
+	const slowStart = pi => { pi.on("session_start", event => event.reason === "reload" ? starting.pause() : undefined); };
+	const old = await startOfflineSession(t, { extensionFactories: [slowLoad, autobg] });
+	const runtime = new AgentSessionRuntime(old.session, old.services, async options => {
+		fork = await startOfflineSession(t, { extensionFactories: [autobg, slowStart] }, options);
+		return { ...fork, diagnostics: [] };
+	});
+	const manager = old.session.sessionManager;
+	const entryId = manager.appendMessage({ role: "user", content: "fork here", timestamp: Date.now() });
+	const firstReload = old.session.reload();
+	let id, forkReload;
+	try {
+		await loading.entered;
+		assert.equal((await runtime.fork(entryId)).cancelled, false);
+		assert.equal(fork.session.sessionManager, manager); // In-memory forks reuse the manager.
+		id = await launchCommand(fork.session);
+		forkReload = fork.session.reload();
+		await starting.entered;
+		await waitForCompletion(id);
+	} finally {
+		loading.release();
+		await firstReload;
+		starting.release();
+		await forkReload;
+	}
+	await sleep(300);
+	assert.equal(old.faux.state.callCount, 0);
+	assert.deepEqual(old.errors, []);
+	await assertReloadedTool({ ...fork, id });
 });
 
 test("/reload holds a completion while another extension is still shutting down", { timeout: 15000 }, async t => {
@@ -602,6 +778,202 @@ test("/reload holds a completion while another extension is still shutting down"
 		assert.equal(run.faux.state.callCount, 0);
 	} finally {
 		gate.resolve();
+		await reloading;
+	}
+	await assertReloadedTool(run);
+});
+
+for (const [reason, phase] of [["new", "shutdown"], ["quit", "loading"], ["new", "startup"], ["dispose", "shutdown"]]) {
+	test(`${reason} during /reload (${phase}) prevents late delivery`, { timeout: 15000 }, async t => {
+		const { pause, entered, release } = pauseOnce();
+		// pi invalidates the old context before loading, then installs a runner before session_start.
+		let loaded = false;
+		const slow = async pi => {
+			if (loaded && phase === "loading") await pause();
+			loaded = true;
+			pi.on("session_shutdown", event => {
+				if (phase === "shutdown" && event.reason === "reload") return pause();
+			});
+		};
+		const run = await startOfflineCommand(t, { extensionFactories: [slow, autobg] });
+		const { session, faux, errors, id } = run;
+		const runtime = await offlineRuntime(t, run);
+		const reloading = session.reload({ beforeSessionStart: phase === "startup" ? pause : undefined });
+		try {
+			await entered;
+			await waitForCompletion(id);
+			if (reason === "new") {
+				assert.equal((await runtime.newSession()).cancelled, false);
+				assert.notEqual(runtime.session, session);
+			} else if (reason === "quit") {
+				await runtime.dispose();
+			} else {
+				session.dispose(); // Direct SDK disposal emits no shutdown event.
+			}
+			assert.equal(faux.state.callCount, 0);
+		} finally {
+			release();
+			await reloading;
+		}
+		await sleep(300);
+		assert.equal(faux.state.callCount, 0);
+		assert.deepEqual(session.messages, []);
+		assert.deepEqual(runtime.session.messages, []);
+		assert.deepEqual(errors, []);
+	});
+}
+
+test("a reload waits for later extensions to finish configuring the session", { timeout: 15000 }, async t => {
+	const start = pauseOnce();
+	const slow = pi => { pi.on("session_start", event => event.reason === "reload" ? start.pause() : undefined); };
+	const run = await startOfflineCommand(t, { extensionFactories: [autobg, slow] });
+	const reloading = run.session.reload();
+	try {
+		await start.entered;
+		await waitForCompletion(run.id);
+		await sleep(200);
+		assert.equal(run.faux.state.callCount, 0);
+	} finally {
+		start.release();
+		await reloading;
+	}
+	await assertReloadedTool(run);
+});
+
+for (const action of ["reload", "switch"]) {
+	test(`bash started by an earlier startup handler stays tracked across another ${action}`, { timeout: 15000 }, async t => {
+		const start = pauseOnce(), close = pauseOnce();
+		let prompted = false;
+		const early = pi => {
+			pi.on("session_start", event => {
+				if (event.reason !== "reload" || prompted) return;
+				prompted = true;
+				pi.sendUserMessage("begin");
+				return start.pause();
+			});
+			pi.on("session_shutdown", event => event.reason === "new" ? close.pause() : undefined);
+		};
+		const run = await startOfflineSession(t, { extensionFactories: [early, autobg] }, {
+			firstCommand: { command: "sleep 1.5; echo early; exit 8", timeout: 0.1 },
+		});
+		const { session, faux, errors } = run;
+		const reloading = session.reload();
+		try {
+			await start.entered;
+			for (let i = 0; i < 100 && !faux.state.callCount; i++) await sleep(40);
+			await session.waitForIdle();
+			assert.equal(faux.state.callCount, 2);
+		} finally {
+			start.release();
+			await reloading;
+		}
+		const tool = session.messages.find(m => m.role === "toolResult");
+		const id = /task id: (\S+)/.exec(tool?.content[0]?.text)?.[1];
+		assert.ok(id);
+		let list;
+		await session.extensionRunner.getCommand("autobg").handler("", { ui: { notify: text => { list = text; } } });
+		if (action === "reload") {
+			await session.reload();
+			await waitForCompletion(id);
+			await sleep(200);
+			await session.waitForIdle();
+			const prompts = session.messages.filter(m => m.role === "user");
+			assert.equal(prompts.length, 2);
+			assert.ok(prompts[1].content[0].text.includes(`[${id}] Background command finished`));
+		} else {
+			const runtime = await offlineRuntime(t, run);
+			const replacing = runtime.newSession();
+			try {
+				await close.entered;
+				await waitForCompletion(id);
+				await sleep(200);
+				assert.equal(faux.state.callCount, 2);
+			} finally {
+				close.release();
+				assert.equal((await replacing).cancelled, false);
+			}
+		}
+		assert.ok(list.includes(id), list);
+		assert.deepEqual(errors, []);
+	});
+}
+
+test("a switch that starts before autobg's reload handler cancels the handoff immediately", { timeout: 15000 }, async t => {
+	const start = pauseOnce(), close = pauseOnce();
+	const slow = pi => {
+		pi.on("session_start", event => event.reason === "reload" ? start.pause() : undefined);
+		pi.on("session_shutdown", event => event.reason === "new" ? close.pause() : undefined);
+	};
+	const run = await startOfflineCommand(t, { extensionFactories: [slow, autobg] });
+	const runtime = await offlineRuntime(t, run);
+	const reloading = run.session.reload();
+	await start.entered;
+	await waitForCompletion(run.id);
+	const replacing = runtime.newSession();
+	try {
+		await close.entered;
+		start.release();
+		await reloading;
+		await sleep(300);
+		assert.equal(run.faux.state.callCount, 0);
+	} finally {
+		start.release();
+		close.release();
+		await reloading;
+		assert.equal((await replacing).cancelled, false);
+	}
+	assert.deepEqual(run.session.messages, []);
+	assert.deepEqual(runtime.session.messages, []);
+	assert.deepEqual(run.errors, []);
+});
+
+for (const outcome of ["deliver", "switch", "load failure"]) {
+	test(`overlapping reloads leave one owner of the batch (${outcome})`, { timeout: 15000 }, async t => {
+		const first = pauseOnce();
+		const slow = pi => {
+			pi.on("session_shutdown", event => event.reason === "reload" ? first.pause() : undefined);
+		};
+		const run = await startOfflineCommand(t, { extensionFactories: [slow, autobg] });
+		const { session, faux, services } = run;
+		const reloading = session.reload();
+		try {
+			await first.entered;
+			await waitForCompletion(run.id);
+			await session.reload(); // Both calls started on the same runner.
+			await sleep(200);
+			assert.equal(faux.state.callCount, 0);
+		} finally {
+			if (outcome === "load failure") {
+				t.mock.method(services.resourceLoader, "reload", async () => { throw new Error("load failed"); });
+			}
+			first.release();
+			if (outcome === "load failure") await assert.rejects(reloading, /load failed/);
+			else await reloading;
+		}
+		if (outcome !== "switch") return assertReloadedTool(run);
+		const runtime = await offlineRuntime(t, run);
+		assert.equal((await runtime.newSession()).cancelled, false);
+		await sleep(300);
+		assert.equal(faux.state.callCount, 0);
+		assert.deepEqual(session.messages, []);
+		assert.deepEqual(runtime.session.messages, []);
+		assert.deepEqual(run.errors, []);
+	});
+}
+
+test("a second reload during startup keeps the original command and sends exactly once", { timeout: 15000 }, async t => {
+	const start = pauseOnce();
+	const slow = pi => {
+		pi.on("session_start", event => event.reason === "reload" ? start.pause() : undefined);
+	};
+	const run = await startOfflineCommand(t, { extensionFactories: [slow, autobg] });
+	const reloading = run.session.reload();
+	try {
+		await start.entered;
+		await waitForCompletion(run.id);
+		await run.session.reload();
+	} finally {
+		start.release();
 		await reloading;
 	}
 	await assertReloadedTool(run);
@@ -706,6 +1078,7 @@ test("a command still running after /reload reports to the reloaded session", as
 	const between = openSession("reload-running", { load: await reloaded("running-1"), reloadedFrom: before });
 	assert.match(await between.list(), new RegExp(id));
 	between.close("reload");
+	before.close("new"); // The previous owner's late shutdown must not cancel this handoff.
 	const after = openSession("reload-running", { load: await reloaded("running-2"), reloadedFrom: between });
 	before.close(); // A stale shutdown must not close the new owner's session.
 	await sleep(2800);

@@ -94,13 +94,15 @@ once after 1 second. The completion notification does not wait for the retry.
 - After 30 minutes without stdout or stderr, the agent gets a reminder.
   On shell exit the original session receives the exit code, duration and
   recent output if still open.
-- In pi 1.10.0, autobg pauses delivery as soon as extension shutdown starts,
-  even if other extensions take time to close. Quitting pi, switching
-  sessions or forking cancels unsent notices for the original session.
-- Background commands keep running during `/reload`. Autobg holds unsent
-  notices, including those queued before reload. If it returns within
-  60 seconds, it resumes tracking and uses the new batch window. Otherwise
-  it drops the notices and stops tracking the old commands.
+- In pi 1.10.0 and 1.11.0, autobg pauses delivery when extension shutdown
+  starts, even if other extensions take time to close. Quitting pi, switching
+  sessions or forking cancels unsent notices for the original session,
+  even during `/reload`.
+- Background commands keep running during `/reload`. Autobg holds notices
+  queued before and during reload until all extensions finish loading.
+  If reloads overlap, the last active instance sends them using its batch
+  window. After 60 seconds without a handoff, autobg drops held notices
+  and stops tracking the old commands.
 - Run `PI_AUTOBG_BASH=off pi` to let pi or another extension handle bash.
   Autobg still watches for stalled commands but won't move them to the background.
 - For watched tools, autobg warns after 3 minutes without progress and asks pi

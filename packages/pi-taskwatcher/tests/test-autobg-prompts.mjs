@@ -16,10 +16,9 @@ function setup(t, before = new Map()) {
 	return openRunner(t, before);
 }
 
-function openRunner(t, before = new Map()) {
+function openRunner(t, before = new Map(), manager = { getSessionId: () => "same-session" }) {
 	const handlers = new Map();
 	const events = [], pending = [], errors = [], sent = [];
-	const manager = { getSessionId: () => "same-session" };
 	const runner = new ExtensionRunner(
 		[{ handlers: before }, { handlers }], createExtensionRuntime(), process.cwd(), manager, {},
 	);
@@ -38,7 +37,7 @@ function openRunner(t, before = new Map()) {
 		assert.deepEqual(errors, []);
 	});
 	return {
-		runner, events, pending, sent, ui: runner.createContext().ui,
+		runner, manager, events, pending, sent, ui: runner.createContext().ui,
 		start: (id) => runner.emit({ type: "tool_execution_start", toolCallId: id, toolName: id }),
 		advance(ms) {
 			// Advance one second at a time so each timer sees its own timestamp.
@@ -124,10 +123,37 @@ for (const reason of ["reload", "quit", "new", "resume", "fork"]) {
 			gate.resolve();
 			await closing;
 		}
+		const next = openRunner(t, new Map(), runner.createContext().sessionManager);
+		await next.runner.emit({ type: "session_start", reason: reason === "reload" ? "reload" : "startup" });
 		assert.equal(runner.emit, emit);
-		await runner.emit({ type: "session_start", reason: reason === "reload" ? "reload" : "startup" });
 		advance(200);
-		assert.deepEqual(sent, reason === "reload" ? ["steer", "followUp"] : ["steer"]);
+		assert.deepEqual(sent, ["steer"]);
+		assert.deepEqual(next.sent, reason === "reload" ? ["followUp"] : []);
+	});
+}
+
+for (const reason of ["quit", "new", "resume", "fork"]) {
+	test(`${reason} revokes a pending reload before an earlier handler finishes`, async t => {
+		const gate = Promise.withResolvers();
+		const slow = event => event.reason === reason ? gate.promise : undefined;
+		const old = setup(t, new Map([["session_shutdown", [slow]]]));
+		const emit = old.runner.emit;
+		await old.runner.emit({ type: "session_start", reason: "startup" });
+		await old.start("slow");
+		old.advance(60_000);
+		await old.runner.emit({ type: "session_shutdown", reason: "reload" });
+		const closing = old.runner.emit({ type: "session_shutdown", reason });
+		try {
+			const late = openRunner(t, new Map(), old.manager);
+			await late.runner.emit({ type: "session_start", reason: "reload" });
+			old.advance(200);
+			assert.deepEqual(old.sent, ["steer"]);
+			assert.deepEqual(late.sent, []);
+		} finally {
+			gate.resolve();
+			await closing;
+		}
+		assert.equal(old.runner.emit, emit);
 	});
 }
 
