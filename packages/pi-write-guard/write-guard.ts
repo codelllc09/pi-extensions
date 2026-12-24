@@ -18,7 +18,7 @@
  * Mechanics:
  *   tool_call   write → gate against the registry
  *   tool_result read/write/edit → success records the file's mtime
- *   session_start     → reset state
+ *   session_start / session_shutdown → reset this instance's state
  *
  * Killswitch: PI_WRITE_GUARD=off disables everything (no hooks fire).
  */
@@ -27,9 +27,6 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-
-/** mtime the model last saw for this path (its own successful write counts). */
-const known = new Map<string, number>();
 
 export function resolvePath(p: string, ctx: ExtensionContext): string {
 	if (process.platform === "win32") return resolveWindowsPath(p, ctx);
@@ -123,11 +120,27 @@ export default function (pi: ExtensionAPI) {
 }
 
 function registerHooks(pi: ExtensionAPI, resolveToolPath: typeof resolvePath) {
-	pi.on("session_start", async () => {
+	// The host can reuse this module for independent extension instances.
+	const known = new Map<string, number>();
+	const pending = new Set<string>();
+	let active = true;
+
+	pi.on("session_start", () => {
+		active = true;
 		known.clear();
+		pending.clear();
+	});
+	pi.on("session_shutdown", () => {
+		active = false;
+		known.clear();
+		pending.clear();
 	});
 
 	pi.on("tool_call", async (event, ctx) => {
+		if (event.toolName === "read" || event.toolName === "edit") {
+			if (active) pending.add(event.toolCallId);
+			return;
+		}
 		if (event.toolName !== "write") return;
 		const input = event.input as { path?: string };
 		if (!input?.path) return;
@@ -143,9 +156,12 @@ function registerHooks(pi: ExtensionAPI, resolveToolPath: typeof resolvePath) {
 		})();
 		const verdict = decide(size, known.get(historyKey(abs)), mtimeOf(abs), input.path);
 		if (verdict) return verdict;
+		if (active) pending.add(event.toolCallId);
 	});
 
 	pi.on("tool_result", async (event, ctx) => {
+		// Pi can route a late result to the replacement runner after a reload.
+		if (!active || (event.toolCallId && !pending.delete(event.toolCallId))) return;
 		if (event.isError) return;
 		const input = event.input as { path?: string } | undefined;
 		if (!input?.path) return;

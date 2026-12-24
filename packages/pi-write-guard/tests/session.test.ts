@@ -27,7 +27,13 @@ async function instance() {
 	return {
 		start: () => hooks.session_start({}, { cwd }),
 		gate: (path = file) => hooks.tool_call({ toolName: "write", input: { path } }, { cwd }),
+		stop: () => hooks.session_shutdown({}, { cwd }),
+		call: (toolCallId: string) => hooks.tool_call({ toolCallId, toolName: "read", input: { path: file } }, { cwd }),
+		finish: (toolCallId: string) =>
+			hooks.tool_result({ toolCallId, toolName: "read", input: { path: file } }, { cwd }),
 		read: (path = file) => hooks.tool_result({ toolName: "read", input: { path } }, { cwd }),
+		result: (toolName: string, path = file, isError = false) =>
+			hooks.tool_result({ toolName, input: { path }, isError }, { cwd }),
 	};
 }
 
@@ -78,4 +84,47 @@ it("uses the file system's casing on Windows and keeps distinct Linux paths", as
 	await session.read(mixed);
 	if (process.platform === "win32") expect(await session.gate(lower)).toBeUndefined();
 	else expect(await session.gate(lower)).toMatchObject({ block: true });
+});
+
+it("keeps reads private when two sessions start and restart in one process", async () => {
+	const a = await instance(), b = await instance();
+	await a.start();
+	await b.start();
+	await a.result("read");
+	expect(await a.gate()).toBeUndefined();
+	expect(await b.gate()).toMatchObject({ block: true });
+	await b.start();
+	expect(await a.gate()).toBeUndefined();
+	await b.result("edit");
+	await a.stop();
+	await a.result("read");
+	expect(await a.gate()).toMatchObject({ block: true });
+	expect(await b.gate()).toBeUndefined();
+	await a.start();
+	expect(await a.gate()).toMatchObject({ block: true });
+	expect(await b.gate()).toBeUndefined();
+});
+
+it("records successful writes and edits but ignores failed reads", async () => {
+	const session = await instance();
+	for (const action of ["write", "edit"]) {
+		await session.start();
+		await session.result("read", file, true);
+		expect(await session.gate()).toMatchObject({ block: true });
+		await session.result(action);
+		expect(await session.gate()).toBeUndefined();
+	}
+});
+
+it("ignores a result routed to the new session after a restart", async () => {
+	const session = await instance();
+	await session.start();
+	await session.call("old");
+	await session.stop();
+	await session.start();
+	await session.finish("old");
+	expect(await session.gate()).toMatchObject({ block: true });
+	await session.call("new");
+	await session.finish("new");
+	expect(await session.gate()).toBeUndefined();
 });

@@ -9,6 +9,8 @@ write blocked: src/app.ts already exists (4120 bytes) and has not been read this
 session. Read it first, then overwrite — or use edit for targeted changes.
 ```
 
+各会话独立记录读写。启动或关闭一个会话不影响其他会话。
+
 ## 为什么
 
 `write` 用模型内存里的内容整文件替换。视图过期或不完整时，整段内容会无声丢失。Claude Code 有"写前必读"规则，本扩展把它移植到 pi。
