@@ -137,7 +137,8 @@ export function decide(size: number, seenAt: number | undefined, cur: number | n
 				`Read it first, then overwrite — or use edit for targeted changes.`,
 		};
 	}
-	if (cur !== null && cur > seenAt + 1) {
+	// Restoring an older file can move mtime backwards.
+	if (cur !== null && Math.abs(cur - seenAt) > 1) {
 		return {
 			block: true,
 			reason:
@@ -208,7 +209,12 @@ function registerHooks(pi: ExtensionAPI, version: string) {
 		const abs = resolveToolPath(call.tool, input.path, ctx, version);
 		if (abs !== call.abs) return;
 		const m = mtimeOf(abs);
-		if (m === null || (call.tool === "read" && call.readMtime !== m)) return;
-		known.set(historyKey(abs), m);
+		const key = historyKey(abs);
+		if (call.tool === "read" && call.readMtime !== m) {
+			// Revoke the previous revision without erasing a newer successful read.
+			if (known.get(key) === call.readMtime) known.delete(key);
+			return;
+		}
+		if (m !== null) known.set(key, m);
 	});
 }

@@ -21,7 +21,11 @@ describe("decide", () => {
 		expect(v?.block).toBe(true);
 		expect(v?.reason).toContain("changed on disk");
 	});
+	it("blocks a restored file with an older modification time", () => {
+		expect(decide(120, 2500, 1000, "f")?.block).toBe(true);
+	});
 	it("tolerates sub-millisecond mtime jitter", () => {
+		expect(decide(120, 1000, 999.5, "f")).toBeNull();
 		expect(decide(120, 1000, 1000.5, "f")).toBeNull();
 	});
 	it("passes when the file vanished after the read", () => {

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -128,6 +128,51 @@ it("keeps an in-flight read from approving a newer revision", async () => {
 	await session.finish(pending);
 	expect(await session.gate()).toMatchObject({ block: true });
 	await session.read();
+	expect(await session.gate()).toBeUndefined();
+});
+
+it("blocks a restored file even after a successful fallback read", async () => {
+	const requested = "l'été.md", actual = "l’été.md";
+	const path = join(cwd, actual), backup = join(cwd, "backup.md");
+	const { createReadTool } = await import("@earendil-works/pi-coding-agent");
+	const read = createReadTool(cwd);
+	const session = await instance();
+	writeFileSync(backup, "restored");
+	utimesSync(backup, 10, 10);
+	writeFileSync(path, "first");
+	await session.start();
+	await session.read(requested);
+	expect(await session.gate(actual)).toBeUndefined();
+	const pending = await session.call("read", requested);
+	const result = await read.execute("read", { path: requested });
+	expect(result.content[0]).toMatchObject({ text: "first" });
+	renameSync(backup, path);
+	await session.finish(pending);
+	expect(await session.gate(actual)).toMatchObject({ block: true });
+	await session.read(requested);
+	expect(await session.gate(actual)).toBeUndefined();
+});
+
+it("revokes a prior read when a change is detected during a later read", async () => {
+	const session = await instance();
+	const path = join(cwd, file);
+	utimesSync(path, 100, 100);
+	await session.read();
+	const pending = await session.call("read");
+	writeFileSync(path, "changed");
+	utimesSync(path, 100, 100.0005);
+	await session.finish(pending);
+	expect(await session.gate()).toMatchObject({ block: true });
+});
+
+it("preserves a newer successful read when an older result arrives late", async () => {
+	const session = await instance();
+	await session.read();
+	const pending = await session.call("read");
+	writeFileSync(join(cwd, file), "next");
+	utimesSync(join(cwd, file), 10, 10);
+	await session.read();
+	await session.finish(pending);
 	expect(await session.gate()).toBeUndefined();
 });
 
