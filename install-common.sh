@@ -15,13 +15,21 @@ run_installer_python() {
 	esac
 }
 
-# Only an absent declaration or dependency (exit 3) permits a fresh install.
-# In that case print the exact source to install. An error never allows an upgrade.
+# Return the exact pin to verify on success, or the full source to install
+# for a missing declaration or dependency (exit 3). Errors never permit upgrades.
+LOCKED_PINS=()
 locked() {
 	local root
 	if ! root=$(agent_dir) || [[ -z $root ]]; then return 1; fi
 	run_installer_python - "$root/settings.json" "$root/npm/package.json" "$1" <<'PY'
-import json, sys
+import json, re, sys
+
+def exact(spec):
+    # Leave ranges and tags to npm. Build metadata does not affect equality.
+    match = re.fullmatch(
+        r"v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)(?:\+[0-9A-Za-z.-]+)?", spec.strip()
+    )
+    return match.group(1) if match else None
 
 def read(path):
     try:
@@ -47,7 +55,18 @@ try:
         deps = read(pkgjson).get("dependencies", {})
         if not isinstance(deps, dict):
             raise ValueError("expected a dependencies object")
-        if src[4:] in deps:
+        name = src[4:]
+        if name in deps:
+            if not isinstance(deps[name], str):
+                raise ValueError("expected an npm dependency specifier")
+            pins = {exact(source[len(src) + 1:]) for source in matches} - {None}
+            declared = exact(deps[name])
+            if len(pins) > 1:
+                raise ValueError("conflicting npm versions in settings.json")
+            if pins and declared and declared not in pins:
+                raise ValueError(f"conflicting npm versions: settings.json pins {pins.pop()}, package.json declares {declared}")
+            if pins:
+                sys.stdout.write(f"{name}@{pins.pop()}")
             sys.exit(0)
         if len(matches) > 1:
             raise ValueError("conflicting npm versions")
@@ -64,7 +83,8 @@ install_pkg() {
 	local src="$1" label="${2:-$1}" configured
 	if [[ $src == npm:* ]]; then
 		if configured=$(locked "$src"); then
-			echo "locked: $src (installed from package-lock.json)"
+			if [[ -n $configured ]]; then LOCKED_PINS+=("$configured"); fi
+			echo "locked: $src (using package-lock.json)"
 			LOCKED=$((LOCKED + 1))
 			return 0
 		elif [[ $? != 3 || -z $configured ]]; then
@@ -98,5 +118,29 @@ install_locked() {
 	fi
 	command -v npm >/dev/null || { echo "npm not found in PATH" >&2; FAILED=$((FAILED + 1)); return 0; }
 	# same flags pi uses for npm, so the lock is applied without solving pi's host-provided peers
-	npm install --prefix "$root" --legacy-peer-deps --no-audit --no-fund || FAILED=$((FAILED + 1))
+	if ! npm install --prefix "$root" --legacy-peer-deps --no-audit --no-fund; then
+		FAILED=$((FAILED + 1))
+		return 0
+	fi
+	# A manifest range can install a different release from the exact Pi pin.
+	[[ ${#LOCKED_PINS[@]} -gt 0 ]] || return 0
+	run_installer_python - "$root/node_modules" "${LOCKED_PINS[@]}" <<'PY' || FAILED=$((FAILED + 1))
+import json, sys
+from pathlib import Path
+
+failed = False
+for pin in sys.argv[2:]:
+    name, _, expected = pin.rpartition("@")
+    try:
+        path = Path(sys.argv[1]) / name / "package.json"
+        installed = json.loads(path.read_text(encoding="utf-8-sig"))["version"]
+        if installed.strip().partition("+")[0] in (expected, "v" + expected):
+            continue
+        reason = f"found {installed}"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        reason = str(error)
+    print(f"FAILED: expected {pin}, {reason}", file=sys.stderr)
+    failed = True
+sys.exit(int(failed))
+PY
 }
