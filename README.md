@@ -43,6 +43,7 @@ Use Bash with `pi` and `python3` on PATH. On Windows use Git Bash and `python` (
 Both scripts install into the user-level pi settings (`~/.pi/agent/settings.json`).
 They accept UTF-8 JSON with or without a byte order mark (BOM).
 Both exit with a nonzero status if an installation or lockfile check fails.
+If Pi settings change during the filter update, retry after the other writer finishes.
 
 ```bash
 ./install-these-pkgs.sh          # maintained packages from npm, private ones from this clone

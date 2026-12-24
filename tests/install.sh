@@ -254,6 +254,55 @@ cmp "$settings" "$scratch/linked.json"
 [[ ! -e $settings.lock ]]
 rm "$scratch/linked.json"
 
+# Simulate another writer between reading and staging without a timing race.
+mkdir "$scratch/injection"
+cat > "$scratch/injection/sitecustomize.py" <<'PY'
+import os, sys
+from pathlib import Path
+
+def on_stage(event, args):
+    if event != "tempfile.mkdtemp":
+        return
+    path = Path(sys.argv[1])
+    lock = path.with_name("settings.json.lock")
+    assert path.name == "settings.json" and lock.is_dir()
+    writer = os.environ["INSTALL_TEST_WRITER"]
+    if writer != "changed":
+        lock.rename(path.with_name("previous.lock"))
+        lock.mkdir()
+    if writer != "lock-only":
+        path.write_text('{"theme":"new","packages":["npm:pi-subagents"]}', encoding="utf-8")
+
+sys.addaudithook(on_stage)
+PY
+for writer in lock-only takeover changed; do
+	echo '{"packages":["npm:pi-subagents"]}' > "$settings"
+	PYTHONPATH="$scratch/injection" INSTALL_TEST_WRITER=$writer expect_failure recommended
+	if [[ $writer == lock-only ]]; then
+		[[ $output == *'lock changed'* && $(cat "$settings") == '{"packages":["npm:pi-subagents"]}' ]]
+	else
+		[[ $output == *'settings changed'* && $(cat "$settings") == '{"theme":"new","packages":["npm:pi-subagents"]}' ]]
+	fi
+	if [[ $writer != changed ]]; then
+		[[ -d $settings.lock ]]
+		rmdir "$settings.lock" "$PI_CODING_AGENT_DIR/previous.lock"
+	else
+		[[ ! -e $settings.lock ]]
+	fi
+done
+
+# A crashed writer can leave an empty directory past Pi's stale timeout.
+mkdir "$settings.lock"
+run_installer_python - "$settings.lock" <<'PY'
+import os, sys, time
+old = time.time() - 60
+os.utime(sys.argv[1], (old, old))
+PY
+run recommended
+grep -Fq '"theme": "new"' "$settings"
+grep -Fq '!skills/council-mode/**' "$settings"
+[[ ! -e $settings.lock ]]
+
 # A parse error must release our lock and leave the original bytes alone.
 echo '{invalid' > "$settings"
 if bash "$checkout/install-recommended-pkgs.sh" > "$scratch/invalid.log" 2>&1; then
