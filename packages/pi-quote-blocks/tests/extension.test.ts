@@ -141,6 +141,10 @@ function harness(register = factory) {
 		set editorNext(value: string | undefined) {
 			editorNext = value;
 		},
+		widget() {
+			if (!widgetFactory) throw new Error("widget not installed");
+			return widgetFactory({ requestRender: () => {} }, ctx.ui.theme);
+		},
 		render(width = 80): string[] {
 			if (!widgetFactory) throw new Error("widget not installed");
 			return widgetFactory!({ requestRender: () => {} }, ctx.ui.theme).render(width);
@@ -214,6 +218,129 @@ describe("shortcut configuration (PI_QUOTE_KEY_*)", () => {
 describe("extension factory", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
+	});
+
+	it("keeps identically numbered blocks private across sessions and reload", async () => {
+		const a = harness(), b = harness();
+		for (const [h, text] of [[a, "alpha"], [b, "bravo"]] as const) {
+			await h.events.session_start({ reason: "startup" }, h.ctx);
+			h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text }] } }];
+			await h.commands.quote.handler("", h.ctx);
+			expect(h.draft).toBe("[Q1]");
+		}
+		await a.events.session_shutdown({ reason: "reload" }, a.ctx);
+		// A late input in the old runtime must not consume the reload handoff.
+		expect(await a.events.input({ text: a.draft })).toEqual({ action: "continue" });
+		vi.resetModules();
+		const { default: reloaded } = await vi.importActual<typeof import("../quote-blocks")>("../quote-blocks");
+		const restored = harness(reloaded);
+		restored.ctx.sessionManager = a.ctx.sessionManager;
+		restored.draft = a.draft;
+		await restored.events.session_start({ reason: "reload" }, restored.ctx);
+		const duplicate = harness();
+		duplicate.ctx.sessionManager = a.ctx.sessionManager;
+		duplicate.draft = a.draft;
+		await duplicate.events.session_start({ reason: "reload" }, duplicate.ctx);
+		expect(await duplicate.events.input({ text: a.draft })).toEqual({ action: "continue" });
+		expect(await restored.events.input({ text: restored.draft })).toEqual({ action: "transform", text: "> alpha" });
+		await restored.events.session_shutdown({ reason: "quit" }, restored.ctx);
+		expect(await b.events.input({ text: b.draft })).toEqual({ action: "transform", text: "> bravo" });
+	});
+
+	it("reads the current renderer even when another session cached a selection", async () => {
+		for (const text of ["first screen", "second screen"]) {
+			const h = harness();
+			const renderer = {
+				mode: "fullscreen", getActiveSelectionText: () => text, hasOverlay: () => false,
+				clearTextSelection: vi.fn(), requestRender: vi.fn(),
+			};
+			h.ctx.ui.setWidget = (name, content) => {
+				if (name.endsWith(":bridge") && typeof content === "function") content(renderer);
+			};
+			await h.events.session_start({ reason: "startup" }, h.ctx);
+			await h.shortcuts[SHORTCUT].handler(h.ctx);
+			expect(renderer.clearTextSelection).toHaveBeenCalledOnce();
+			expect(await h.events.input({ text: h.draft })).toEqual({ action: "transform", text: "> " + text });
+		}
+	});
+
+	it("ignores an editor result that arrives after shutdown and hands off a draft only once", async () => {
+		const h = harness();
+		await h.events.session_start({ reason: "startup" }, h.ctx);
+		h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "original" }] } }];
+		await h.commands.quote.handler("", h.ctx);
+		await h.events.session_start({ reason: "startup" }, h.ctx);
+		h.editorNext = "stale edit";
+		const editing = h.commands.quotes.handler("edit Q1", h.ctx);
+		await h.events.session_shutdown({ reason: "reload" }, h.ctx);
+		await editing;
+		expect(h.editorCalls).toHaveLength(1);
+		await h.events.session_start({ reason: "reload" }, h.ctx);
+		expect(await h.events.input({ text: h.draft })).toEqual({ action: "transform", text: "> original" });
+		await h.events.session_shutdown({ reason: "quit" }, h.ctx);
+		await h.events.session_start({ reason: "new" }, h.ctx);
+		expect(await h.events.input({ text: "[Q1]" })).toEqual({ action: "continue" });
+	});
+
+	it("discards old dialogs and widgets when the same context starts a new session", async () => {
+		const h = harness();
+		await h.events.session_start({ reason: "startup" }, h.ctx);
+		h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "old" }] } }];
+		await h.commands.quote.handler("", h.ctx);
+		const previous = h.widget();
+		h.customMode = "select-fallback";
+		h.selectQueue.push("Q1 · 1 lines · old", "remove block");
+		const picking = h.shortcuts["alt+e"].handler(h.ctx);
+		const closed = h.events.session_shutdown({ reason: "new" }, h.ctx);
+		h.draft = "";
+		await h.events.session_start({ reason: "new" }, h.ctx);
+		await Promise.all([closed, picking]);
+		expect(h.selectCalls).toHaveLength(1);
+		h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "new" }] } }];
+		await h.commands.quote.handler("", h.ctx);
+		expect(previous.render(80)).toEqual([]);
+		expect(await h.events.input({ text: h.draft })).toEqual({ action: "transform", text: "> new" });
+	});
+
+	it("drops clipboard text that arrives after a session switch", async () => {
+		vi.stubEnv("PI_QUOTE_CLIPBOARD", "1");
+		vi.resetModules();
+		const { promisify } = await import("node:util");
+		let resolve!: (value: { stdout: string }) => void;
+		const clipboard = new Promise<{ stdout: string }>(done => { resolve = done; });
+		const read = vi.fn(() => clipboard);
+		vi.doMock("node:child_process", async importOriginal => ({
+			...await importOriginal<typeof import("node:child_process")>(),
+			execFile: Object.assign(vi.fn(), { [promisify.custom]: read }),
+		}));
+		try {
+			const { default: register } = await vi.importActual<typeof import("../quote-blocks")>("../quote-blocks");
+			const h = harness(register);
+			await h.events.session_start({ reason: "startup" }, h.ctx);
+			const quoting = h.shortcuts[SHORTCUT].handler(h.ctx);
+			expect(read).toHaveBeenCalledOnce();
+			await h.events.session_shutdown({ reason: "new" }, h.ctx);
+			await h.events.session_start({ reason: "new" }, h.ctx);
+			resolve({ stdout: "old clipboard" });
+			await quoting;
+			expect(h.draft).toBe("");
+			expect(h.notes).toEqual([]);
+		} finally {
+			vi.doUnmock("node:child_process");
+			vi.resetModules();
+		}
+	});
+
+	it("does not resurrect a deleted block when its editor returns", async () => {
+		const h = harness();
+		await h.events.session_start({ reason: "startup" }, h.ctx);
+		h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "older" }] } }];
+		await h.commands.quote.handler("", h.ctx);
+		h.editorNext = "late edit";
+		const editing = h.commands.quotes.handler("edit Q1", h.ctx);
+		await h.commands.quotes.handler("remove Q1", h.ctx);
+		await editing;
+		expect(await h.events.input({ text: "[Q1]" })).toEqual({ action: "continue" });
 	});
 
 	it("fold binding: alt+h parses everywhere and is free of pi built-ins; alt+shift+q matches under Kitty CSI-u", () => {

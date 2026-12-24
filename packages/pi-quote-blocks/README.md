@@ -68,6 +68,9 @@ Terminal editors are plain text grids, so no inline floating blocks:
    quotes (`> …`), blank-line padded so lazy continuation cannot swallow
    your annotations
 
+Quotes and selections are private to each session. On `/reload`, only blocks
+whose markers remain in the same draft are restored.
+
 ## Compatibility
 
 Live selection reads renderer internals (`getActiveSelectionText`,
