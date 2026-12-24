@@ -82,6 +82,37 @@ test("the first scan after a rebind paints a fresh UI, even for an empty session
 	assert.equal(session.lines.at(-1), undefined);
 });
 
+for (const action of ["remove", "clear", "set", "bump"]) {
+	test(`changing a bound session ID cancels a pending ${action} before rebinding`, async t => {
+		const session = binding(t);
+		session.bind();
+		await session.call("set", "old");
+		const replacement = { id: "old", owner: "two", done: 2, total: 7 };
+		let pending;
+		await withTaskLock("old", async () => {
+			pending = action === "clear" ? session.scan("clear") : session.call(action, "old");
+			// An SDK client changes the active ID without sending session_start.
+			session.switchTo("two");
+			await writeStatusAtomic(replacement);
+		});
+		const result = await pending;
+		assert.deepEqual(JSON.parse(await fs.readFile(statusPath("old"), "utf8")), replacement);
+		if (action !== "clear") assert.equal(result.isError, true);
+	});
+}
+
+test("a tool started after a bound ID switch does not inherit the previous owner", async t => {
+	const session = binding(t);
+	session.bind();
+	session.switchTo("two");
+	assert.ok(!(await session.call("set", "old")).isError);
+	assert.equal(JSON.parse(await fs.readFile(statusPath("old"), "utf8")).owner, undefined);
+	const current = session.call("set", "later");
+	session.bind();
+	assert.ok(!(await current).isError);
+	assert.equal(JSON.parse(await fs.readFile(statusPath("later"), "utf8")).owner, "two");
+});
+
 test("disposing an SDK runner while waiting for a lock cannot delete a task", async t => {
 	const session = binding(t);
 	session.bind();
