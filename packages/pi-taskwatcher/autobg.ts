@@ -5,8 +5,8 @@
 /// <reference lib="es2024.promise" />
 
 import {
-	createBashTool, getShellConfig, SHELL_COMMAND_ENV_VAR,
-	type ExtensionAPI, type ExtensionContext, type ShellConfig,
+	createBashTool, ExtensionRunner, getShellConfig, SHELL_COMMAND_ENV_VAR,
+	type ExtensionAPI, type ExtensionContext, type SessionShutdownEvent, type ShellConfig,
 } from "@earendil-works/pi-coding-agent";
 import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs/promises";
@@ -23,6 +23,7 @@ import {
 // pi.on saves a handler for pi to call later when the event occurs.
 export default function autobg(pi: ExtensionAPI) {
 	const state = new AutoBgState(pi);
+	let detachShutdownObserver: (() => void) | undefined;
 
 	// In defer mode, pi or another extension runs bash. We watch for silence.
 	if (!BASH_TAKEOVER_OFF) registerBash(state);
@@ -36,6 +37,8 @@ export default function autobg(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", (event, ctx) => {
+		detachShutdownObserver?.();
+		detachShutdownObserver = observeShutdownStart(ctx, shutdown);
 		state.uiContext = ctx;
 		let sessionId: string | undefined;
 		try {
@@ -65,20 +68,79 @@ export default function autobg(pi: ExtensionAPI) {
 		if (state.pending.length && ctx?.hasPendingMessages?.()) flushWakes(state);
 	});
 
-	pi.on("session_shutdown", (event, ctx) => {
+	// Keep the normal handler for hosts without an observable runner.
+	pi.on("session_shutdown", shutdown);
+
+	function shutdown(event: SessionShutdownEvent, ctx: ExtensionContext) {
+		detachShutdownObserver?.();
+		detachShutdownObserver = undefined;
 		const session = state.bashSession;
+		if (session.current !== state) return;
 		// Sending a batch here could start a turn on a runner that pi is invalidating.
 		if (event?.reason === "reload") {
-			if (session.current === state) awaitReload(state, ctx.sessionManager);
+			awaitReload(state, ctx.sessionManager);
 		} else {
 			state.takeWakes();
-			if (session.current === state) session.close();
+			session.close();
 		}
 		stopWatching(state);
 		state.promptBalance = 0;
 		clearTimeout(state.cleanupTimer);
 		state.cleanupTimer = undefined;
-	});
+	}
+}
+
+// pi 1.10 awaits each shutdown handler in load order. A batch can expire during
+// an earlier handler, so stop this instance when its runner begins dispatch.
+function observeShutdownStart(
+	ctx: ExtensionContext, shutdown: (event: SessionShutdownEvent, ctx: ExtensionContext) => void,
+) {
+	const runner = contextRunner(ctx);
+	if (!runner || runner.createContext().sessionManager !== ctx.sessionManager) return;
+	const original = Object.getOwnPropertyDescriptor(runner, "emit");
+	const emit = runner.emit.bind(runner);
+	let active = true;
+	const observed: typeof runner.emit = event => {
+		if (active && event.type === "session_shutdown") {
+			try {
+				shutdown(event, ctx);
+			} catch {
+				// Let pi run all handlers, including our regular one with a fresh context.
+			}
+		}
+		return emit(event);
+	};
+	if (!Reflect.defineProperty(runner, "emit", { value: observed, writable: true, configurable: true })) return;
+	return () => {
+		active = false;
+		// Leave a later extension's wrapper intact.
+		if (runner.emit !== observed) return;
+		if (original) Reflect.defineProperty(runner, "emit", original);
+		else Reflect.deleteProperty(runner, "emit");
+	};
+}
+
+// pi exposes no runner on ctx. Its hasUI getter synchronously calls runner.hasUI().
+// Capture only that receiver and restore the prototype before yielding to any plugin.
+function contextRunner(ctx: ExtensionContext) {
+	const proto = ExtensionRunner?.prototype;
+	if (!proto || !Object.getOwnPropertyDescriptor(ctx, "hasUI")?.get) return;
+	if (!Object.getOwnPropertyDescriptor(proto, "hasUI")?.writable) return;
+	const hasUI = proto.hasUI;
+	let runner: ExtensionRunner | undefined;
+	function capture(this: ExtensionRunner) {
+		runner ??= this;
+		return hasUI.call(this);
+	}
+	proto.hasUI = capture;
+	try {
+		void ctx.hasUI;
+	} catch {
+		return;
+	} finally {
+		if (proto.hasUI === capture) proto.hasUI = hasUI;
+	}
+	return runner;
 }
 
 // pi can load one module for several live sessions. Never share their tasks or messages.

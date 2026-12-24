@@ -531,7 +531,7 @@ function extendBatchWindow(t) {
 	return restore;
 }
 
-test("/reload lets the new runner handle the first tool call from a pending notice", { timeout: 15000 }, async t => {
+async function startOfflineCommand(t, extensions) {
 	// Keep pi's sendUserMessage and tool dispatch intact. Only the model runs offline.
 	const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } =
 		await import("@earendil-works/pi-coding-agent");
@@ -548,10 +548,9 @@ test("/reload lets the new runner handle the first tool call from a pending noti
 	modelRuntime.registerNativeProvider(faux.provider);
 	const options = { cwd: root, agentDir: root, settingsManager: SettingsManager.inMemory() };
 	const resourceLoader = new DefaultResourceLoader({
-		...options, additionalExtensionPaths: [fileURLToPath(new URL("../autobg.ts", import.meta.url))],
+		...options, ...extensions,
 		noExtensions: true, noThemes: true, noSkills: true, noPromptTemplates: true, noContextFiles: true,
 	});
-	const restoreWindow = extendBatchWindow(t);
 	await resourceLoader.reload();
 	assert.deepEqual(resourceLoader.getExtensions().errors, []);
 	const { session } = await createAgentSession({
@@ -565,10 +564,10 @@ test("/reload lets the new runner handle the first tool call from a pending noti
 	const result = await bash.execute("probe", { command: "sleep 0.5; echo ready; exit 8", timeout: 0.1 });
 	const id = /task id: (\S+)/.exec(result.content[0].text)?.[1];
 	assert.ok(id);
-	await waitForCompletion(id);
-	assert.equal(faux.state.callCount, 0);
-	restoreWindow();
-	await session.reload();
+	return { session, faux, errors, id };
+}
+
+async function assertReloadedTool({ session, faux, errors, id }) {
 	for (let i = 0; i < 100 && !faux.state.callCount; i++) await sleep(40);
 	await session.waitForIdle();
 	const tool = session.messages.find(m => m.role === "toolResult");
@@ -578,6 +577,34 @@ test("/reload lets the new runner handle the first tool call from a pending noti
 	assert.equal(prompts.length, 1);
 	assert.ok(prompts[0].content[0].text.includes(`[${id}] Background command finished: exit 8`));
 	assert.deepEqual(errors, []);
+}
+
+test("/reload lets the new runner handle the first tool call from a pending notice", { timeout: 15000 }, async t => {
+	const restoreWindow = extendBatchWindow(t);
+	const run = await startOfflineCommand(t, {
+		additionalExtensionPaths: [fileURLToPath(new URL("../autobg.ts", import.meta.url))],
+	});
+	await waitForCompletion(run.id);
+	assert.equal(run.faux.state.callCount, 0);
+	restoreWindow();
+	await run.session.reload();
+	await assertReloadedTool(run);
+});
+
+test("/reload holds a completion while another extension is still shutting down", { timeout: 15000 }, async t => {
+	const gate = Promise.withResolvers();
+	const slow = pi => { pi.on("session_shutdown", () => gate.promise); };
+	const run = await startOfflineCommand(t, { extensionFactories: [slow, autobg] });
+	const reloading = run.session.reload();
+	try {
+		await waitForCompletion(run.id);
+		await sleep(200); // Even the batch timer would have fired by now.
+		assert.equal(run.faux.state.callCount, 0);
+	} finally {
+		gate.resolve();
+		await reloading;
+	}
+	await assertReloadedTool(run);
 });
 
 for (const reason of ["quit", "new", "resume", "fork"]) {

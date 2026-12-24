@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { setImmediate as drain } from "node:timers/promises";
-import { ExtensionRunner } from "@earendil-works/pi-coding-agent";
+import { createExtensionRuntime, ExtensionRunner } from "@earendil-works/pi-coding-agent";
 
 Object.assign(process.env, {
 	PI_AUTOBG_STALL_S: "30", PI_AUTOBG_ABORT_S: "60", PI_AUTOBG_TICK_MS: "5000",
@@ -11,22 +11,30 @@ Object.assign(process.env, {
 const { default: autobg } = await import("../autobg.ts");
 
 function setup(t, before = new Map()) {
+	mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 0 });
+	t.after(() => mock.timers.reset());
+	return openRunner(t, before);
+}
+
+function openRunner(t, before = new Map()) {
 	const handlers = new Map();
 	const events = [], pending = [], errors = [], sent = [];
-	const runner = new ExtensionRunner([{ handlers: before }, { handlers }], {}, process.cwd(), {}, {});
+	const manager = { getSessionId: () => "same-session" };
+	const runner = new ExtensionRunner(
+		[{ handlers: before }, { handlers }], createExtensionRuntime(), process.cwd(), manager, {},
+	);
 	runner.onError((error) => errors.push(error));
 	const log = (event) => events.push([event, Date.now()]);
+	runner.bindCore({}, { abort: () => log("abort") });
 	const wait = () => new Promise((resolve, reject) => pending.push({ resolve, reject }));
 	runner.setUIContext({ confirm: wait, input: wait, notify: () => log("warn") }, "interactive");
 	autobg({
-		on: (name, fn) => handlers.set(name, [(event, ctx) => fn(event, { ui: ctx.ui, abort: () => log("abort") })]),
+		on: (name, fn) => handlers.set(name, [fn]),
 		registerTool() {}, registerCommand() {},
 		sendUserMessage(text, options) { sent.push(options.deliverAs); },
 	});
-	mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 0 });
 	t.after(async () => {
-		await runner.emit({ type: "session_shutdown" });
-		mock.timers.reset();
+		await runner.emit({ type: "session_shutdown", reason: "quit" });
 		assert.deepEqual(errors, []);
 	});
 	return {
@@ -41,6 +49,86 @@ function setup(t, before = new Map()) {
 			}
 		},
 	};
+}
+
+test("repeated starts and a cancelled switch leave other runners alone", async t => {
+	const { hasUI, emit } = ExtensionRunner.prototype;
+	const first = setup(t);
+	const second = openRunner(t, new Map([["session_before_switch", [() => ({ cancel: true })]]]));
+	for (const session of [first, second]) {
+		await session.runner.emit({ type: "session_start", reason: "startup" });
+		await session.runner.emit({ type: "session_start", reason: "startup" });
+		await session.start("slow");
+	}
+	assert.equal(ExtensionRunner.prototype.hasUI, hasUI);
+	assert.equal(ExtensionRunner.prototype.emit, emit);
+	first.advance(60_000);
+	await first.runner.emit({ type: "session_shutdown", reason: "quit" });
+	assert.equal(first.runner.emit, emit);
+	const result = await second.runner.emit({ type: "session_before_switch", reason: "new" });
+	assert.equal(result.cancel, true);
+	second.advance(200);
+	assert.deepEqual(first.sent, ["steer"]);
+	assert.deepEqual(second.sent, ["steer", "followUp"]);
+});
+
+test("the registered shutdown handler still works on a non-extensible runner", async t => {
+	const { runner, start, sent, advance } = setup(t);
+	Object.preventExtensions(runner);
+	await runner.emit({ type: "session_start", reason: "startup" });
+	await start("slow");
+	advance(60_000);
+	await runner.emit({ type: "session_shutdown", reason: "quit" });
+	advance(200);
+	assert.deepEqual(sent, ["steer"]);
+});
+
+test("shutdown preserves other extensions' dispatch wrappers", async t => {
+	const { runner } = setup(t);
+	const events = [];
+	const emit = runner.emit.bind(runner);
+	const earlier = event => { events.push(event.type); return emit(event); };
+	runner.emit = earlier;
+	await runner.emit({ type: "session_start", reason: "startup" });
+	await runner.emit({ type: "session_shutdown", reason: "quit" });
+	assert.equal(runner.emit, earlier);
+	await runner.emit({ type: "session_start", reason: "startup" });
+	const observed = runner.emit;
+	const later = event => observed(event);
+	runner.emit = later;
+	await runner.emit({ type: "session_shutdown", reason: "quit" });
+	assert.equal(runner.emit, later);
+	assert.deepEqual(events, ["session_start", "session_shutdown", "session_start", "session_shutdown"]);
+});
+
+for (const reason of ["reload", "quit", "new", "resume", "fork"]) {
+	test(`${reason} stops the batch while an earlier shutdown handler is waiting`, async t => {
+		const gate = Promise.withResolvers();
+		let waiting = false;
+		const before = new Map([["session_shutdown", [() => {
+			waiting = true;
+			return gate.promise;
+		}]]]);
+		const { runner, start, sent, advance } = setup(t, before);
+		const emit = runner.emit;
+		await runner.emit({ type: "session_start", reason: "startup" });
+		await start("slow");
+		advance(60_000); // The stall warning went out, the abort follow-up is waiting.
+		assert.deepEqual(sent, ["steer"]);
+		const closing = runner.emit({ type: "session_shutdown", reason });
+		try {
+			assert.ok(waiting);
+			advance(200);
+			assert.deepEqual(sent, ["steer"]);
+		} finally {
+			gate.resolve();
+			await closing;
+		}
+		assert.equal(runner.emit, emit);
+		await runner.emit({ type: "session_start", reason: reason === "reload" ? "reload" : "startup" });
+		advance(200);
+		assert.deepEqual(sent, reason === "reload" ? ["steer", "followUp"] : ["steer"]);
+	});
 }
 
 test("another session cannot stop a watch or flush its pending message", async (t) => {
