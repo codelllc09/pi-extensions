@@ -51,7 +51,7 @@
 
 两者都支持 `-n`，只打印命令不执行。`install-these-pkgs.sh --checkout` 从克隆目录安装同一批维护中的包。单个包也能按需下载，移入 `~/.pi/agent/extensions/<name>/` 或项目目录下的指定位置。
 
-两个脚本按名称匹配 npm 包，支持作用域和版本号。已在 `settings.json` 和 `~/.pi/agent/npm/package.json` 中声明的包沿用锁定版本。补装缺失的依赖时，`pi install` 保留 `settings.json` 中的版本号或版本范围。
+两个脚本按名称匹配 npm 包，支持作用域和版本号。已在 `settings.json` 和 `~/.pi/agent/npm/package.json` 中声明的包沿用锁定版本。`settings.json` 指定精确版本时，脚本会报告清单中的精确版本冲突，并在 npm 安装后核对实际版本。补装缺失的依赖时，`pi install` 保留 `settings.json` 中的版本号或版本范围。
 
 推荐安装脚本只在 `pi-subagents` 未设置 `skills` 时排除 `council-mode`，保留已有的筛选规则和其他包选项。若设置文件有多个硬链接，请手动添加筛选规则以保留这些链接。
 

@@ -142,6 +142,8 @@ cat > "$settings" <<'JSON'
   "npm:a-longer@5.0.0"]}
 JSON
 echo '{"dependencies":{"a":"2.0.0","pi-subagents":"1.2.3","@narumitw/pi-usage":"^2.0.0"}}' > "$PI_CODING_AGENT_DIR/npm/package.json"
+mkdir -p "$PI_CODING_AGENT_DIR/npm/node_modules/pi-subagents"
+echo '{"version":"1.2.3"}' > "$PI_CODING_AGENT_DIR/npm/node_modules/pi-subagents/package.json"
 run these
 grep -Fxq 'pi install npm:a' "$calls"
 run recommended
@@ -163,6 +165,52 @@ cmp "$settings" "$scratch/pinned.json"
 echo '{"packages":["npm:a@1.2.3","npm:a@2.0.0"]}' > "$settings"
 expect_failure these
 [[ $output == *'conflicting npm versions'* && $(cat "$calls") == 'pi install ./packages/b' ]]
+
+# Two exact settings pins still conflict when the manifest names one of them.
+echo '{"dependencies":{"a":"1.2.3"}}' > "$PI_CODING_AGENT_DIR/npm/package.json"
+expect_failure these
+[[ $output == *'conflicting npm versions in settings.json'* && $(cat "$calls") == 'pi install ./packages/b' ]]
+
+# Conflicting exact versions cannot be resolved by installing the manifest.
+echo '{"packages":["npm:pi-subagents@1.2.3"]}' > "$settings"
+cp "$settings" "$scratch/conflict.json"
+echo '{"dependencies":{"pi-subagents":"2.0.0"}}' > "$PI_CODING_AGENT_DIR/npm/package.json"
+echo '{"packages":{"node_modules/pi-subagents":{"version":"2.0.0"}}}' > "$PI_CODING_AGENT_DIR/npm/package-lock.json"
+echo '{"version":"2.0.0"}' > "$PI_CODING_AGENT_DIR/npm/node_modules/pi-subagents/package.json"
+expect_failure recommended
+[[ $output == *'conflicting npm versions'* && $output == *'1 failed' ]]
+if grep -Eq '^npm |^pi install npm:pi-subagents' "$calls"; then exit 1; fi
+cmp "$settings" "$scratch/conflict.json"
+expect_failure recommended -n
+[[ ! -s $calls ]]
+rm "$PI_CODING_AGENT_DIR/npm/package-lock.json"
+
+# A range can resolve to a different version. Check what npm actually installed.
+echo '{"packages":["npm:a@1.2.3"]}' > "$settings"
+echo '{"dependencies":{"a":"^1.2.0"}}' > "$PI_CODING_AGENT_DIR/npm/package.json"
+mkdir -p "$PI_CODING_AGENT_DIR/npm/node_modules/a"
+echo '{"version":"1.2.4"}' > "$PI_CODING_AGENT_DIR/npm/node_modules/a/package.json"
+expect_failure these
+[[ $output == *'expected a@1.2.3'* && $output == *'1.2.4'* ]]
+[[ $(grep -c '^npm install --prefix ' "$calls") == 1 ]]
+echo '{"version":"1.2.3"}' > "$PI_CODING_AGENT_DIR/npm/node_modules/a/package.json"
+run these
+[[ $output == *'1 from lockfile, 0 failed' ]]
+rm "$PI_CODING_AGENT_DIR/npm/node_modules/a/package.json"
+expect_failure these
+[[ $output == *'expected a@1.2.3'* ]]
+
+# Scoped packages and prereleases keep their exact versions. Build labels do not affect precedence.
+echo '{"packages":[{"source":"npm:@narumitw/pi-usage@1.2.3-beta.1+build"}]}' > "$settings"
+echo '{"dependencies":{"@narumitw/pi-usage":"1.2.3-beta.1"}}' > "$PI_CODING_AGENT_DIR/npm/package.json"
+mkdir -p "$PI_CODING_AGENT_DIR/npm/node_modules/@narumitw/pi-usage"
+echo '{"version":"1.2.3-beta.1"}' > "$PI_CODING_AGENT_DIR/npm/node_modules/@narumitw/pi-usage/package.json"
+run recommended
+[[ $output == *'1 from lockfile, 0 failed' ]]
+echo '{"version":"1.2.3-beta.2"}' > "$PI_CODING_AGENT_DIR/npm/node_modules/@narumitw/pi-usage/package.json"
+expect_failure recommended
+[[ $output == *'expected @narumitw/pi-usage@1.2.3-beta.1'* ]]
+echo '{"dependencies":{}}' > "$PI_CODING_AGENT_DIR/npm/package.json"
 
 # Explicit filters (including an empty allowlist) belong to the user.
 cat > "$settings" <<'JSON'

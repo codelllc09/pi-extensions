@@ -54,6 +54,8 @@ Both take `-n` to print the commands without running them. `install-these-pkgs.s
 
 Both scripts match npm packages by name, including scoped and versioned sources.
 Packages listed in both `settings.json` and `~/.pi/agent/npm/package.json` use the agent lockfile.
+If `settings.json` pins an exact version, the scripts report conflicting exact
+versions in the manifest and check the installed version after npm runs.
 For a missing dependency, `pi install` keeps the version or range from `settings.json`.
 
 The recommended installer excludes `council-mode` for `pi-subagents` only when no `skills` filter is set. Existing filters and other package options are preserved.
