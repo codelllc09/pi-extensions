@@ -69,8 +69,9 @@ Terminal editors are plain text grids, so no inline floating blocks:
    quotes (`> …`), blank-line padded so lazy continuation cannot swallow
    your annotations
 
-Quotes and selections are private to each session. On `/reload`, each installation
-restores only its own blocks whose markers remain in the draft.
+Quotes and selections are private to each session. Copies loaded in the same
+editor share one draft. `/reload` keeps only blocks whose markers remain,
+even if you remove or reorder copies. New blocks skip markers already in the draft.
 
 ## Compatibility
 
