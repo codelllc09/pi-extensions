@@ -22,11 +22,10 @@ stale or partial view, whole sections vanish silently. Claude Code enforces
 
 ## Policy
 
-A `write` over an existing non-empty file passes only when the model read it
-this session and the file's mtime has not moved since — or when the model wrote
-or edited it itself this session (its own writes refresh the record, so
-consecutive writes never self-block). New and empty files always pass. Blocked
-calls return an actionable reason; `edit` is never gated.
+Before overwriting an existing non-empty file, the model must have read,
+written or edited it in this session. If the modification time moves more
+than 1 ms in either direction, including after a restore, the model must
+read it again. New and empty files always pass. The guard never blocks `edit`.
 
 The guard follows Pi's handling of `file://` URLs, `~` and spaces in filenames.
 Pi 1.10 strips one leading `@` and normalizes Unicode spaces. Pi 1.11 preserves
