@@ -15,25 +15,31 @@ import { STATUS_DIR, statusPath, type Task, withTaskLock, writeStatusAtomic } fr
 // In-flight commands keep their original watcher, even after a restart.
 export default function taskwatcher(pi: ExtensionAPI) {
 	let watcher = new TaskWatcher(pi);
-	pi.on("session_start", (_event, ctx) => {
+	// An SDK client can switch session IDs and call a tool before the first bind.
+	function watcherFor(ctx: ExtensionContext, start = false) {
+		if (!start && (!ctx || watcher.context || watcher.stopped)) return watcher;
 		const id = sessionIdOf(ctx);
 		// Pi creates a new context on every bind, even for the same session.
 		if (!watcher.canBind(ctx, id)) {
 			watcher.stop();
 			watcher = new TaskWatcher(pi);
 		}
-		watcher.start(ctx, id);
-	});
+		if (start) watcher.start(ctx, id);
+		else watcher.unbound ??= { ctx, id };
+		return watcher;
+	}
+
+	pi.on("session_start", (_event, ctx) => { watcherFor(ctx, true); });
 	pi.on("session_shutdown", () => watcher.stop());
 
 	// The user types /task-status. The model calls task_progress.
 	pi.registerCommand("task-status", {
 		description: "Show background task progress; 'clear' removes all status files",
-		handler: (args, ctx) => watcher.handleCommand(args, ctx),
+		handler: (args, ctx) => watcherFor(ctx).handleCommand(args, ctx),
 	});
 	pi.registerTool({
 		...progressTool,
-		execute: (_callId, params, _signal, _onUpdate, ctx) => watcher.handleTool(params, ctx),
+		execute: (_callId, params, _signal, _onUpdate, ctx) => watcherFor(ctx).handleTool(params),
 	});
 }
 
@@ -59,24 +65,18 @@ class TaskWatcher {
 		this.pi = pi;
 	}
 
-	private stopped = false;
+	stopped = false;
 
 	// The SDK can run tools and commands before session_start. Track their
 	// lifetime without starting polling, assigning owners or painting a UI.
-	private unbound?: { ctx: ExtensionContext; id?: string };
-
-	private observe(ctx: ExtensionContext) {
-		if (ctx && !this.stopped && !this.context) {
-			this.unbound ??= { ctx, id: sessionIdOf(ctx) };
-		}
-	}
+	unbound?: { ctx: ExtensionContext; id?: string };
 
 	get closed() {
 		if (this.stopped) return true;
 		// Direct SDK disposal invalidates the context without sending session_shutdown.
 		try {
 			void (this.context ?? this.unbound?.ctx)?.sessionManager;
-			return false;
+			return !!this.unbound && sessionIdOf(this.unbound.ctx) !== this.unbound.id;
 		} catch {
 			return true;
 		}
@@ -352,7 +352,6 @@ class TaskWatcher {
 	// 6. Handle /task-status
 
 	async handleCommand(args: string, ctx: ExtensionContext) {
-		this.observe(ctx);
 		if (this.closed) return;
 		const input = (args ?? "").trim();
 		const [action, id] = input.split(/\s+/);
@@ -445,8 +444,7 @@ class TaskWatcher {
 
 	cliPath = resolveCli();
 
-	async handleTool(params: ProgressInput, ctx: ExtensionContext) {
-		this.observe(ctx);
+	async handleTool(params: ProgressInput) {
 		const id = String(params.id ?? "").trim();
 		if (!ID_RE.test(id)) {
 			return toolError(`invalid id "${id}" — use filename-safe [A-Za-z0-9][A-Za-z0-9._-]{0,63}`);
