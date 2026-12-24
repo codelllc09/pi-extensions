@@ -50,7 +50,8 @@ restarts at Q1 per batch.
 
 Keys use pi's key-id format; set them per terminal (WezTerm pane env,
 direnv, …) when a default collides. `alt+shift+<letter>` matches no
-encoding in pi-tui 1.4.0–1.8.0 and warns at startup.
+encoding before pi-tui 1.10.0 (those hosts warn at startup); 1.10.0+
+matches it under the Kitty keyboard protocol.
 
 ## How it works
 

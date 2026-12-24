@@ -47,7 +47,8 @@ pi install npm:pi-quote-blocks
 | `PI_QUOTE_DEBUG` / `PI_QUOTE_DEBUG_LOG` | 关 / `/tmp/quote-blocks-debug.log` | 调试日志 |
 
 键位格式同 pi 的 key-id；默认键冲突时可按终端设置（WezTerm pane env、direnv 等）。
-`alt+shift+<字母>` 在 pi-tui 1.4.0–1.8.0 中都无法匹配任何编码，配置后启动时会警告。
+`alt+shift+<字母>` 在 pi-tui 1.10.0 之前无法匹配任何编码（这些宿主启动时会警告）；
+1.10.0 起在 Kitty 键盘协议下可匹配。
 
 ## 工作方式
 

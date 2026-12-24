@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `alt+shift+<key>` bindings no longer trigger the dead-key warning on Pi 1.10+,
+  where pi-tui matches the Kitty CSI-u form; only older hosts warn. Updated the
+  same claim in both READMEs.
+
 ## 0.2.4 (2026-12-10)
 
 ### Changed
