@@ -21,7 +21,9 @@ run_installer_python() {
 # Only an absent declaration or dependency (exit 3) permits a fresh install.
 # A broken lock check must not silently resolve a pinned package to latest.
 locked() {
-	run_installer_python - "$(agent_dir)/settings.json" "$(agent_dir)/npm/package.json" "$1" <<'PY'
+	local root
+	if ! root=$(agent_dir) || [[ -z $root ]]; then return 1; fi
+	run_installer_python - "$root/settings.json" "$root/npm/package.json" "$1" <<'PY'
 import json, sys
 
 def read(path):
@@ -75,7 +77,12 @@ install_pkg() {
 install_locked() {
 	[[ $LOCKED -gt 0 ]] || return 0
 	local root
-	root="$(agent_dir)/npm"
+	if ! root=$(agent_dir) || [[ -z $root ]]; then
+		echo "FAILED: cannot resolve the Pi agent directory" >&2
+		FAILED=$((FAILED + 1))
+		return 0
+	fi
+	root="$root/npm"
 	echo "npm install --prefix $root (lock-pinned)"
 	[[ $DRY == 1 ]] && return 0
 	if [[ ! -f "$root/package.json" ]]; then
