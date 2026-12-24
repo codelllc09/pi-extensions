@@ -24,16 +24,22 @@ async function instance() {
 	type Hook = (event: object, ctx: { cwd: string }) => Promise<unknown>;
 	const hooks: Record<string, Hook> = {};
 	await register({ on(name: string, hook: Hook) { hooks[name] = hook; } } as unknown as ExtensionAPI);
+	async function call(toolName: string, path = file, toolCallId = "call_0") {
+		const event = { toolCallId, toolName, input: { path } };
+		expect(await hooks.tool_call(event, { cwd })).toBeUndefined();
+		return event;
+	}
+	function finish(event: Awaited<ReturnType<typeof call>>, isError = false) {
+		return hooks.tool_result({ ...event, isError }, { cwd });
+	}
 	return {
 		start: () => hooks.session_start({}, { cwd }),
 		gate: (path = file) => hooks.tool_call({ toolName: "write", input: { path } }, { cwd }),
 		stop: () => hooks.session_shutdown({}, { cwd }),
-		call: (toolCallId: string) => hooks.tool_call({ toolCallId, toolName: "read", input: { path: file } }, { cwd }),
-		finish: (toolCallId: string) =>
-			hooks.tool_result({ toolCallId, toolName: "read", input: { path: file } }, { cwd }),
-		read: (path = file) => hooks.tool_result({ toolName: "read", input: { path } }, { cwd }),
-		result: (toolName: string, path = file, isError = false) =>
-			hooks.tool_result({ toolName, input: { path }, isError }, { cwd }),
+		call, finish,
+		read: async (path = file) => finish(await call("read", path)),
+		result: async (toolName: string, path = file, isError = false) =>
+			finish(await call(toolName, path), isError),
 	};
 }
 
@@ -125,7 +131,10 @@ it("records successful writes and edits but ignores failed reads", async () => {
 		await session.start();
 		await session.result("read", file, true);
 		expect(await session.gate()).toMatchObject({ block: true });
-		await session.result(action);
+		if (action === "write") writeFileSync(join(cwd, file), "");
+		const event = await session.call(action);
+		writeFileSync(join(cwd, file), "updated");
+		await session.finish(event);
 		expect(await session.gate()).toBeUndefined();
 	}
 });
@@ -133,12 +142,26 @@ it("records successful writes and edits but ignores failed reads", async () => {
 it("ignores a result routed to the new session after a restart", async () => {
 	const session = await instance();
 	await session.start();
-	await session.call("old");
+	const old = await session.call("read", file, "old");
 	await session.stop();
 	await session.start();
-	await session.finish("old");
+	await session.finish(old);
 	expect(await session.gate()).toMatchObject({ block: true });
-	await session.call("new");
-	await session.finish("new");
+	await session.finish(await session.call("read", file, "new"));
 	expect(await session.gate()).toBeUndefined();
+});
+
+it.each(["call_0", ""])("keeps late results separate when IDs repeat (%j)", async id => {
+	const old = await instance(), current = await instance();
+	const other = "other.md";
+	writeFileSync(join(cwd, other), "other");
+	await old.start();
+	const late = await old.call("read", file, id);
+	await old.stop();
+	await current.start();
+	const live = await current.call("read", other, id);
+	await current.finish(late);
+	expect(await current.gate()).toMatchObject({ block: true });
+	await current.finish(live);
+	expect(await current.gate(other)).toBeUndefined();
 });

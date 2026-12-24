@@ -9,7 +9,7 @@ write blocked: src/app.ts already exists (4120 bytes) and has not been read this
 session. Read it first, then overwrite — or use edit for targeted changes.
 ```
 
-各会话独立记录读写。启动或关闭一个会话不影响其他会话。
+各会话独立记录读写。启动或关闭一个会话不影响其他会话。即使工具调用 ID 重复，也会忽略上一会话迟到的结果。
 
 ## 为什么
 
