@@ -56,6 +56,7 @@ Packages listed in both `settings.json` and `~/.pi/agent/npm/package.json` use t
 For a missing dependency, `pi install` keeps the version or range from `settings.json`.
 
 The recommended installer excludes `council-mode` for `pi-subagents` only when no `skills` filter is set. Existing filters and other package options are preserved.
+If the settings file has multiple hard links, add the filter manually to keep the links intact.
 
 ## License
 

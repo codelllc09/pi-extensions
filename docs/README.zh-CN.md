@@ -53,7 +53,7 @@
 
 两个脚本按名称匹配 npm 包，支持作用域和版本号。已在 `settings.json` 和 `~/.pi/agent/npm/package.json` 中声明的包沿用锁定版本。补装缺失的依赖时，`pi install` 保留 `settings.json` 中的版本号或版本范围。
 
-推荐安装脚本只在 `pi-subagents` 未设置 `skills` 时排除 `council-mode`，保留已有的筛选规则和其他包选项。
+推荐安装脚本只在 `pi-subagents` 未设置 `skills` 时排除 `council-mode`，保留已有的筛选规则和其他包选项。若设置文件有多个硬链接，请手动添加筛选规则以保留这些链接。
 
 ## 许可证
 
