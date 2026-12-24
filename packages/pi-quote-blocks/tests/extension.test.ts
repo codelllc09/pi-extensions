@@ -280,7 +280,7 @@ describe("extension factory", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("keeps the active shortcut's blocks when two installations reload together", async () => {
+	it.each(["same", "removed", "reordered", "edited"])("keeps one draft across installations (%s)", async scenario => {
 		const { discoverAndLoadExtensions, ExtensionRunner, SessionManager } = await import("@earendil-works/pi-coding-agent");
 		const cwd = mkdtempSync(join(tmpdir(), "quote-copies-"));
 		try {
@@ -296,39 +296,75 @@ describe("extension factory", () => {
 				hasOverlay: () => false,
 				requestRender() {},
 			};
-			async function start(reason: "startup" | "reload") {
-				const { errors, extensions, runtime } = await discoverAndLoadExtensions(paths, cwd, cwd);
+			async function start(reason: "startup" | "reload", active = paths) {
+				const { errors, extensions, runtime } = await discoverAndLoadExtensions(active, cwd, cwd);
 				expect(errors).toEqual([]);
-				expect(extensions).toHaveLength(2);
+				expect(extensions).toHaveLength(active.length);
+				let widget: { render(width: number): string[] };
 				const runner = new ExtensionRunner(extensions, runtime, cwd, manager, {} as ModelRegistry);
 				runner.setUIContext({
 					getEditorText: () => draft,
 					pasteToEditor: (text: string) => { draft += text; },
-					setWidget: (_key: string, factory: unknown) => {
-						if (typeof factory === "function") factory(renderer);
+					setWidget: (key: string, factory: unknown) => {
+						if (typeof factory !== "function") return;
+						const instance = factory(renderer);
+						if (!key.endsWith(":bridge")) widget = instance;
 					},
+					editor: async () => "edited",
 					notify() {},
 				} as unknown as ExtensionUIContext, "tui");
 				await runner.emit({ type: "session_start", reason });
 				const shortcuts = runner.getShortcuts({});
 				const press = () => shortcuts.get(SHORTCUT)!.handler(runner.createContext());
-				return { runner, press };
+				return { runner, press, cards: () => widget.render(80).join("\n") };
 			}
 			const first = await start("startup");
 			await first.press();
 			expect(draft).toBe("[Q1]");
 			await first.runner.emit({ type: "session_shutdown", reason: "reload" });
-			const second = await start("reload");
-			selection = "bravo";
-			await second.press();
-			expect(draft).toBe("[Q1][Q2]");
-			expect(await second.runner.emitInput(draft, undefined, "interactive"))
-				.toMatchObject({ action: "transform", text: "> alpha\n\n> bravo" });
-			await second.runner.emit({ type: "session_shutdown", reason: "quit" });
+			const single = scenario === "removed" || scenario === "reordered";
+			let current = await start("reload", single ? [paths[0]] : paths);
+			let expected = "> alpha\n\n> bravo";
+			if (scenario === "reordered") {
+				draft = "";
+				expect(await current.runner.emitInput("plain", undefined, "interactive")).toMatchObject({ action: "continue" });
+				selection = "bravo";
+				await current.press();
+				await current.runner.emit({ type: "session_shutdown", reason: "reload" });
+				current = await start("reload", [...paths].reverse());
+				expect(current.cards()).toContain("bravo");
+				expected = "> bravo";
+			} else {
+				selection = "bravo";
+				await current.press();
+				expect(draft).toBe("[Q1][Q2]");
+				if (scenario === "edited") {
+					expect(current.cards()).toContain("alpha");
+					const edit = current.runner.getCommand("quotes:1")!;
+					await edit.handler("edit Q1", current.runner.createCommandContext());
+					expect(current.cards()).toContain("edited");
+					expected = "> edited\n\n> bravo";
+				}
+			}
+			expect(await current.runner.emitInput(draft, undefined, "interactive"))
+				.toMatchObject({ action: "transform", text: expected });
+			await current.runner.emit({ type: "session_shutdown", reason: "quit" });
 		} finally {
 			rmSync(cwd, { recursive: true, force: true });
 		}
 	}, 15_000);
+
+	it("leaves literal markers alone when adding a block", async () => {
+		const h = harness();
+		h.draft = "about [Q1] and [Q2] ";
+		await h.events.session_start({ reason: "startup" }, h.ctx);
+		h.branch = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "alpha" }] } }];
+		await h.commands.quote.handler("", h.ctx);
+		expect(h.draft).toBe("about [Q1] and [Q2] [Q3]");
+		expect(await h.events.input({ text: h.draft })).toMatchObject({
+			action: "transform", text: "about [Q1] and [Q2] \n\n> alpha",
+		});
+	});
 
 	it("keeps identically numbered blocks private across sessions and reload", async () => {
 		const a = harness(), b = harness();

@@ -147,10 +147,17 @@ dbg("module evaluated");
 interface QuoteStore {
 	quotes: Map<number, string>;
 	nextId: number;
+	pendingSubmit?: Map<number, string>;
+	foldOverride?: "expanded" | "folded";
+	preview?: { width: number; order: string; lines: string[] };
 }
-const RELOAD = Symbol.for(`pi.quoteBlocks.reload:${import.meta.url.split(/[?#]/, 1)[0]}`);
-type Reloads = WeakMap<ExtensionContext["sessionManager"], QuoteStore>;
-const reloads: Reloads = (globalThis as Record<symbol, Reloads>)[RELOAD] ??= new WeakMap();
+
+// Pi delivers one start event to all copies in the same editor. Shortcuts,
+// commands and input handlers can come from different copies of the plugin.
+// Only the next reload may consume a draft saved without a start event.
+const DRAFTS = Symbol.for("pi.quoteBlocks.drafts.v1");
+type Drafts = WeakMap<ExtensionContext["sessionManager"], { start?: object; store: QuoteStore }>;
+const drafts: Drafts = (globalThis as Record<symbol, Drafts>)[DRAFTS] ??= new WeakMap();
 
 type SelectionRenderer = {
 	mode: string;
@@ -385,11 +392,6 @@ export default function (pi: ExtensionAPI): void {
 	let currentCtx: ExtensionContext | undefined;
 	let cachedRenderer: SelectionRenderer | undefined;
 	let requestRender: (() => void) | undefined;
-	let cachedLines: string[] | undefined;
-	let cachedWidth: number | undefined;
-	let cachedOrderKey: string | undefined;
-	/** Fold state: undefined = auto (fold beyond threshold); "expanded"/"folded" = manual. */
-	let foldOverride: "expanded" | "folded" | undefined;
 
 	function getRenderer(ctx: ExtensionContext): SelectionRenderer {
 		if (!cachedRenderer || "error" in probeSelectionRenderer(cachedRenderer)) {
@@ -398,23 +400,20 @@ export default function (pi: ExtensionAPI): void {
 		return cachedRenderer;
 	}
 
-	/** Allocate a block id: restart at Q1 whenever the store is empty. */
+	/** Keep literal markers in the editor separate from new quotes. */
 	function allocateId(): number {
 		if (store.quotes.size === 0) store.nextId = 1;
+		const markers = new Set(currentDraft().match(/\[Q\d+\]/g));
+		while (markers.has(markerOf(store.nextId))) store.nextId++;
 		return store.nextId++;
 	}
 
 	const markerOf = (id: number): string => `[Q${id}]`;
 
 	function invalidateWidget(): void {
-		cachedLines = undefined;
-		cachedOrderKey = undefined;
+		store.preview = undefined;
 		requestRender?.();
 	}
-
-	/** Blocks held for a submit whose input event has not fired yet (see pruneQuotes).
-	 * Dropped by the next input event, whether it uses them or not. */
-	let pendingSubmit: Map<number, string> | undefined;
 
 	/** Best-effort current editor text ("" when unavailable). */
 	function currentDraft(): string {
@@ -429,24 +428,24 @@ export default function (pi: ExtensionAPI): void {
 	/** Drop blocks whose markers are no longer in the draft.
 	 * An empty draft is ambiguous: on submit the TUI clears the editor BEFORE the
 	 * input event fires, so the markers look deleted for a moment. Those blocks
-	 * move to `pendingSubmit` instead of being dropped — the card disappears right
+	 * move to `store.pendingSubmit` instead of being dropped — the card disappears right
 	 * away, and a submit that arrives later (however slow the terminal) still finds
 	 * its markers. A draft that still has text keeps the old semantics: a missing
 	 * marker there is a real deletion. */
 	function pruneQuotes(draft: string): boolean {
-		if (draft.trim().length > 0 && pendingSubmit) {
+		if (draft.trim().length > 0 && store.pendingSubmit) {
 			// Text in the prompt after the hold means the user is writing: the cleared
 			// frame was a hand-cleared draft, not a submit in flight. A marker typed
 			// now is ordinary text, not the one this hold was waiting for.
-			dbg(`pending hold dropped: the prompt has [${[...pendingSubmit.keys()].join(",")}] held`);
-			pendingSubmit = undefined;
+			dbg(`pending hold dropped: the prompt has [${[...store.pendingSubmit.keys()].join(",")}] held`);
+			store.pendingSubmit = undefined;
 		}
 		if (draft.trim().length === 0) {
 			if (store.quotes.size === 0) return false;
-			pendingSubmit = new Map([...(pendingSubmit ?? []), ...store.quotes]);
+			store.pendingSubmit = new Map([...(store.pendingSubmit ?? []), ...store.quotes]);
 			dbg(`empty draft: holding [${[...store.quotes.keys()].join(",")}] for a possible submit`);
 			store.quotes.clear();
-			foldOverride = undefined;
+			store.foldOverride = undefined;
 			return true;
 		}
 		const before = store.quotes.size;
@@ -464,9 +463,9 @@ export default function (pi: ExtensionAPI): void {
 	/** Widget render: zero lines when empty; one folded line beyond the threshold. */
 	function renderWidget(width: number): string[] {
 		const draft = currentDraft();
-		if (pruneQuotes(draft)) cachedLines = undefined;
+		if (pruneQuotes(draft)) store.preview = undefined;
 		if (store.quotes.size === 0) {
-			foldOverride = undefined;
+			store.foldOverride = undefined;
 			return [];
 		}
 
@@ -476,23 +475,21 @@ export default function (pi: ExtensionAPI): void {
 			(sum, raw) => sum + Math.min(raw.replace(/\r\n?/g, "\n").split("\n").length, MAX_PREVIEW_LINES) + 2,
 			store.quotes.size, // per-block gap (one trailing gap is popped below)
 		);
-		const shouldFold = foldOverride === "folded" || (foldOverride !== "expanded" && totalLines > FOLD_THRESHOLD);
+		const shouldFold = store.foldOverride === "folded"
+			|| (store.foldOverride !== "expanded" && totalLines > FOLD_THRESHOLD);
 
 		if (shouldFold) {
 			const key = hintKey(foldKeys, manageKeys);
 			const summary = `❝❝❝ ${store.quotes.size} quote blocks · ${totalLines} lines · ${key ? `${key} expand` : "/quotes unfold"}`;
 			const line = truncateToWidth(fg("accent", summary), width, fg("dim", "…"));
-			cachedWidth = width;
-			cachedLines = [line];
-			return cachedLines;
+			return [line];
 		}
 
 		// Cards follow marker order in the draft (anchor order), not insertion
 		// order; the order signature keeps the render cache honest.
 		const orderKey = [...store.quotes.keys()].map((id) => draft.indexOf(markerOf(id))).join(",");
-		if (cachedLines && cachedWidth === width && cachedOrderKey === orderKey && cachedLines.length > 1) {
-			return cachedLines;
-		}
+		const preview = store.preview;
+		if (preview && preview.width === width && preview.order === orderKey) return preview.lines;
 
 		const ordered = [...store.quotes.entries()].sort(
 			(a, b) => draft.indexOf(markerOf(a[0])) - draft.indexOf(markerOf(b[0])),
@@ -512,9 +509,7 @@ export default function (pi: ExtensionAPI): void {
 		}
 		if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
 
-		cachedWidth = width;
-		cachedOrderKey = orderKey;
-		cachedLines = lines;
+		store.preview = { width, order: orderKey, lines };
 		return lines;
 	}
 
@@ -530,7 +525,7 @@ export default function (pi: ExtensionAPI): void {
 				return {
 					render: (width: number) => session === store ? renderWidget(width) : [],
 					invalidate() {
-						if (session === store) cachedLines = undefined;
+						if (session === store) store.preview = undefined;
 					},
 				};
 			},
@@ -624,9 +619,9 @@ export default function (pi: ExtensionAPI): void {
 			ctx.ui.notify("No quote blocks", "info");
 			return;
 		}
-		foldOverride = foldOverride === "expanded" ? "folded" : "expanded";
+		store.foldOverride = store.foldOverride === "expanded" ? "folded" : "expanded";
 		invalidateWidget();
-		ctx.ui.notify(foldOverride === "expanded" ? "Quote blocks expanded" : "Quote blocks folded", "info");
+		ctx.ui.notify(store.foldOverride === "expanded" ? "Quote blocks expanded" : "Quote blocks folded", "info");
 	}
 
 	for (const key of foldKeys) {
@@ -727,7 +722,7 @@ export default function (pi: ExtensionAPI): void {
 		store.quotes.delete(id);
 		if (store.quotes.size === 0) {
 			store.nextId = 1;
-			foldOverride = undefined;
+			store.foldOverride = undefined;
 		}
 		invalidateWidget();
 		dbg(`remove: Q${id} deleted`);
@@ -782,7 +777,7 @@ export default function (pi: ExtensionAPI): void {
 		}
 		store.quotes.clear();
 		store.nextId = 1;
-		foldOverride = undefined;
+		store.foldOverride = undefined;
 		invalidateWidget();
 		dbg("clear: all blocks removed");
 		ctx.ui.notify("All quote blocks removed", "info");
@@ -798,9 +793,9 @@ export default function (pi: ExtensionAPI): void {
 					ctx.ui.notify("No quote blocks", "info");
 					return;
 				}
-				foldOverride = sub === "fold" ? "folded" : "expanded";
+				store.foldOverride = sub === "fold" ? "folded" : "expanded";
 				invalidateWidget();
-				ctx.ui.notify(foldOverride === "expanded" ? "Quote blocks expanded" : "Quote blocks folded", "info");
+				ctx.ui.notify(store.foldOverride === "expanded" ? "Quote blocks expanded" : "Quote blocks folded", "info");
 				return;
 			}
 			if (sub === "clear") {
@@ -1177,8 +1172,8 @@ export default function (pi: ExtensionAPI): void {
 	pi.on("input", async (event) => {
 		// Blocks held when the editor was cleared belong here too: this is the submit
 		// they were waiting for, whether it arrived right away or much later.
-		const blocks = new Map([...(pendingSubmit ?? []), ...store.quotes]);
-		pendingSubmit = undefined;
+		const blocks = new Map([...(store.pendingSubmit ?? []), ...store.quotes]);
+		store.pendingSubmit = undefined;
 		dbg(`input: source=${event.source} size=${blocks.size} textLen=${event.text.length}`);
 		if (blocks.size === 0) {
 			dbg("input: no blocks, continue");
@@ -1200,7 +1195,7 @@ export default function (pi: ExtensionAPI): void {
 		// The sent text is the single source of truth: blocks it does not
 		// reference are dropped here.
 		if (store.quotes.size > 0) store.quotes.clear();
-		foldOverride = undefined; // reset fold for the next batch
+		store.foldOverride = undefined; // reset fold for the next batch
 		invalidateWidget();
 		if (!changed) return { action: "continue" };
 		dbg(`input: => transform (newLen=${text.length})`);
@@ -1209,10 +1204,17 @@ export default function (pi: ExtensionAPI): void {
 
 	// ---- Lifecycle ----
 	pi.on("session_start", async (event, ctx) => {
-		const restored = event.reason === "reload" ? reloads.get(ctx.sessionManager) : undefined;
-		reloads.delete(ctx.sessionManager);
-		if (event.reason !== "startup" || currentCtx?.sessionManager !== ctx.sessionManager) {
-			store = restored ?? { quotes: new Map(), nextId: 1 };
+		const manager = ctx.sessionManager;
+		const draftState = drafts.get(manager);
+		if (draftState?.start === event) {
+			store = draftState.store;
+		} else {
+			if (event.reason === "reload" && draftState && !draftState.start) {
+				store = draftState.store;
+			} else if (event.reason !== "startup" || currentCtx?.sessionManager !== manager) {
+				store = { quotes: new Map(), nextId: 1 };
+			}
+			drafts.set(manager, { start: event, store });
 		}
 		cachedRenderer = undefined;
 		requestRender = undefined;
@@ -1229,25 +1231,32 @@ export default function (pi: ExtensionAPI): void {
 		} catch {
 			/* keep blocks when the editor is unreadable */
 		}
-		pendingSubmit = undefined; // a submit cannot survive a session switch
+		store.pendingSubmit = undefined; // a submit cannot survive a session switch
 		dbg(`session_start: mode=${ctx.mode} live blocks=${store.quotes.size} nextId=${store.nextId}`);
 		currentCtx = ctx;
-		cachedLines = undefined;
-		foldOverride = undefined;
+		store.preview = undefined;
+		store.foldOverride = undefined;
 		installWidget(ctx);
 		warnDeadKeys(ctx);
 	});
 
 	pi.on("session_shutdown", async (event) => {
 		const ctx = currentCtx;
-		// Keep the old instance and its pending callbacks out of the next draft.
-		if (event.reason === "reload" && ctx) reloads.set(ctx.sessionManager, { ...store });
+		// Save only live blocks. Late shutdowns and callbacks from other copies
+		// cannot replace the handoff or change the new editor's draft.
+		const previous = store;
 		store = { quotes: new Map(), nextId: 1 };
-		pendingSubmit = undefined;
 		currentCtx = undefined;
 		cachedRenderer = undefined;
 		requestRender = undefined;
-		ctx?.ui.setWidget(WIDGET_KEY, undefined);
+		if (!ctx || drafts.get(ctx.sessionManager)?.store !== previous) return;
+		if (event.reason === "reload") {
+			const { quotes, nextId } = previous;
+			drafts.set(ctx.sessionManager, { store: { quotes: new Map(quotes), nextId } });
+		} else {
+			drafts.delete(ctx.sessionManager);
+		}
+		ctx.ui.setWidget(WIDGET_KEY, undefined);
 		dbg(`session_shutdown: ${event.reason}`);
 	});
 }
