@@ -823,22 +823,27 @@ for (const [reason, phase] of [["new", "shutdown"], ["quit", "loading"], ["new",
 	});
 }
 
-test("a reload waits for later extensions to finish configuring the session", { timeout: 15000 }, async t => {
-	const start = pauseOnce();
-	const slow = pi => { pi.on("session_start", event => event.reason === "reload" ? start.pause() : undefined); };
-	const run = await startOfflineCommand(t, { extensionFactories: [autobg, slow] });
-	const reloading = run.session.reload();
-	try {
-		await start.entered;
-		await waitForCompletion(run.id);
-		await sleep(200);
-		assert.equal(run.faux.state.callCount, 0);
-	} finally {
-		start.release();
-		await reloading;
-	}
-	await assertReloadedTool(run);
-});
+for (const phase of ["no rebind", "rebind before startup", "rebind during startup"]) {
+	test(`a reload waits for later extensions (${phase})`, { timeout: 15000 }, async t => {
+		const start = pauseOnce();
+		const slow = pi => { pi.on("session_start", event => event.reason === "reload" ? start.pause() : undefined); };
+		const run = await startOfflineCommand(t, { extensionFactories: [autobg, slow] });
+		const rebind = () => run.session.bindExtensions({});
+		const reloading = run.session.reload({ beforeSessionStart: phase === "rebind before startup" ? rebind : undefined });
+		try {
+			await start.entered;
+			await waitForCompletion(run.id);
+			// bindExtensions emits another session_start with the original startup reason.
+			if (phase === "rebind during startup") await rebind();
+			await sleep(200);
+			assert.equal(run.faux.state.callCount, 0);
+		} finally {
+			start.release();
+			await reloading;
+		}
+		await assertReloadedTool(run);
+	});
+}
 
 for (const action of ["reload", "switch"]) {
 	test(`bash started by an earlier startup handler stays tracked across another ${action}`, { timeout: 15000 }, async t => {
@@ -927,7 +932,7 @@ test("a switch that starts before autobg's reload handler cancels the handoff im
 	assert.deepEqual(run.errors, []);
 });
 
-for (const outcome of ["deliver", "switch", "load failure"]) {
+for (const outcome of ["deliver", "switch", "load failure", "late shutdown", "failed startup"]) {
 	test(`overlapping reloads leave one owner of the batch (${outcome})`, { timeout: 15000 }, async t => {
 		const first = pauseOnce();
 		const slow = pi => {
@@ -936,10 +941,18 @@ for (const outcome of ["deliver", "switch", "load failure"]) {
 		const run = await startOfflineCommand(t, { extensionFactories: [slow, autobg] });
 		const { session, faux, services } = run;
 		const reloading = session.reload();
+		let intermediate;
 		try {
 			await first.entered;
 			await waitForCompletion(run.id);
-			await session.reload(); // Both calls started on the same runner.
+			// Both calls started on the same runner.
+			if (outcome === "failed startup") {
+				const fail = () => { throw new Error("setup failed"); };
+				await assert.rejects(session.reload({ beforeSessionStart: fail }), /setup failed/);
+			} else {
+				await session.reload();
+			}
+			intermediate = session.extensionRunner;
 			await sleep(200);
 			assert.equal(faux.state.callCount, 0);
 		} finally {
@@ -949,6 +962,13 @@ for (const outcome of ["deliver", "switch", "load failure"]) {
 			first.release();
 			if (outcome === "load failure") await assert.rejects(reloading, /load failed/);
 			else await reloading;
+		}
+		if (outcome === "late shutdown" || outcome === "failed startup") {
+			// Neither a deferred nor a failed startup owns the next handoff.
+			assert.notEqual(intermediate, session.extensionRunner);
+			await session.reload({
+				beforeSessionStart: () => intermediate.emit({ type: "session_shutdown", reason: "quit" }),
+			});
 		}
 		if (outcome !== "switch") return assertReloadedTool(run);
 		const runtime = await offlineRuntime(t, run);

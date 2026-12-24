@@ -19,15 +19,13 @@ import {
 
 // 1. Connect the plugin to pi
 
-// pi calls this default export when it loads the plugin.
-// pi.on saves a handler for pi to call later when the event occurs.
 export default function autobg(pi: ExtensionAPI) {
 	const state = new AutoBgState(pi);
-	let detach: (() => void) | undefined;
-	let cancelReload: (() => void) | undefined;
-	let owner: object | undefined;
+	let sessionKey: object | undefined;
+	let stopObserving: (() => void) | undefined;
+	let handoffTimer: NodeJS.Timeout | undefined;
 
-	// In defer mode, pi or another extension runs bash. We watch for silence.
+	// In defer mode, pi or another extension runs bash. We still watch for silence.
 	if (!BASH_TAKEOVER_OFF) registerBash(state, prepareBash);
 	registerWatchdog(state);
 
@@ -40,58 +38,71 @@ export default function autobg(pi: ExtensionAPI) {
 	pi.on("session_start", (event, ctx) => {
 		open(ctx, event.reason === "reload" ? "reload" : "startup", agentSession(pi));
 	});
+	pi.on("session_shutdown", shutdown);
+	pi.on("mcp_servers_change", (_event, ctx) => {
+		state.uiContext = ctx;
+		adviseMcp(state);
+	});
+	pi.on("turn_end", (_event, ctx) => {
+		if (state.pending.length && ctx?.hasPendingMessages?.()) flushWakes(state);
+	});
 
-	// SDK hosts can run tools without calling bindExtensions. Earlier startup
-	// handlers can also invoke bash before pi reaches our session_start.
+	// The SDK and earlier startup handlers can both run bash before session_start.
 	function prepareBash(host?: AgentSession) {
-		if (owner || state.bashSession.current !== state) return;
+		if (sessionKey || state.bashSession.current !== state) return;
 		host ??= agentSession(pi);
 		if (host) open(host.extensionRunner.createContext(), "sdk", host);
 	}
 
 	function open(ctx: ExtensionContext, reason: "startup" | "reload" | "sdk", host?: AgentSession) {
-		const manager = liveManager(ctx);
-		// A first startup handler can resume during shutdown or after handoff.
-		if (manager === null || (owner && state.bashSession.current !== state && !state.bashSession.closed)) return;
-		const runner = captureReceiver(ExtensionRunner?.prototype, "hasUI", () => ctx.hasUI);
-		if (runner && host && runner !== host.extensionRunner) return;
-		const key = host ?? manager;
-		if (reason !== "startup") {
-			if (!key || !manager) return;
-			const pending = reloading.get(key);
-			if (pending?.closed || pending?.loading) {
-				state.bashSession = pending;
-				if (pending.loading) pending.loading.resume = start;
+		// An earlier startup callback may finish after shutdown or handoff.
+		const previous = state.bashSession;
+		if (sessionKey && !previous.closed && previous.current !== state) return;
+		const target = liveSession(ctx, host);
+		if (!target || (reason !== "startup" && !target.manager)) return;
+		const { key, manager, runner, host: observedHost } = target;
+		const pending = key && reloading.get(key);
+		// bindExtensions can emit another startup while the same host is reloading.
+		if (pending && (pending.loading || reason !== "startup")) {
+			state.bashSession = pending;
+			if (pending.closed) return;
+			if (pending.loading) {
+				// Early commands can join now. Only the final runner may send notices.
+				pending.loading.resume = () => {
+					if (liveSession(ctx, host)) activate();
+				};
 				return;
 			}
-		} else if (key && reloading.get(key)?.closed) {
+		} else if (pending?.closed) {
 			reloading.delete(key);
 		}
-		start();
+		activate();
 
-		function start() {
-			if (reason !== "startup" && !liveManager(ctx)) return;
-			detach?.();
-			cancelReload = undefined;
-			owner = key;
+		function activate() {
+			stopObserving?.();
+			sessionKey = key;
 			state.uiContext = ctx;
-			let sessionId: string | undefined;
+			let id: string | undefined;
 			try {
-				sessionId = manager?.getSessionId();
+				id = manager?.getSessionId();
 			} catch {
-				sessionId = undefined; // Bash can still supply PI_SESSION_ID.
+				// Bash can still supply PI_SESSION_ID.
 			}
-			if (reason !== "startup" && key) takeOver(state, key, sessionId);
-			if (state.bashSession.closed || state.bashSession.id !== sessionId) {
-				state.bashSession.close();
-				state.bashSession = new BashSession(state, sessionId);
+			const session = state.bashSession;
+			if (session.reloadTimer && key) {
+				endHandoff(key, session, "resume");
+				session.current = state;
 			}
-			const stopShutdown = runner && liveManager(runner.createContext()) === manager
-				? observeShutdownStart(runner, shutdown) : undefined;
-			const stopReload = host && host.sessionManager === manager
-				? observeReload(host, state.bashSession, shutdown) : undefined;
-			detach = () => { stopShutdown?.(); stopReload?.(); };
+			if (session.closed || session.id !== id) {
+				session.close();
+				state.bashSession = new BashSession(state, id);
+			}
+			// Replay in order through the new instance's batch window.
+			for (const notice of state.bashSession.held) deliver(state, notice);
+			state.bashSession.held.length = 0;
+			stopObserving = observeSession(observedHost, runner, state.bashSession, shutdown);
 			if (reason === "sdk") return;
+
 			clearTimeout(state.cleanupTimer);
 			state.bashSession.statusFailAnnounced = false;
 			if (CLEANUP_ENABLED) scheduleSweep(state, 30_000);
@@ -100,150 +111,123 @@ export default function autobg(pi: ExtensionAPI) {
 		}
 	}
 
-	pi.on("mcp_servers_change", (_event, ctx) => {
-		state.uiContext = ctx;
-		adviseMcp(state);
-	});
-
-	pi.on("turn_end", (_event, ctx) => {
-		// Flush held follow-ups when pi already has messages pending.
-		if (state.pending.length && ctx?.hasPendingMessages?.()) flushWakes(state);
-	});
-
-	// Keep the normal handler for hosts without an observable runner.
-	pi.on("session_shutdown", shutdown);
-
-	function shutdown(event: SessionShutdownEvent, ctx: ExtensionContext) {
+	function shutdown(event: SessionShutdownEvent, ctx?: ExtensionContext) {
 		stopWatching(state);
 		state.promptBalance = 0;
 		clearTimeout(state.cleanupTimer);
 		state.cleanupTimer = undefined;
-		// A replacement can interrupt /reload after pi has invalidated the old ctx.
-		const reload = event?.reason === "reload";
-		if (!reload) {
-			cancelReload?.();
-			cancelReload = undefined;
-			detach?.();
-			detach = undefined;
-			state.takeWakes();
-		}
 		const session = state.bashSession;
+		const notices = state.takeWakes();
+		if (event?.reason === "reload") {
+			if (sessionKey && stopObserving && session.current === state) {
+				handoffTimer = beginHandoff(sessionKey, session, notices, stopObserving);
+			}
+			return;
+		}
+
+		// Only the outgoing instance or its unstarted replacement can cancel this handoff.
+		const key = sessionKey ?? (ctx && liveSession(ctx, agentSession(pi))?.key);
+		const pending = key && reloading.get(key);
+		const canCancel = sessionKey ? pending?.reloadTimer === handoffTimer : session.current === state;
+		if (key && pending?.reloadTimer && canCancel) endHandoff(key, pending, "shutdown");
 		if (session.current !== state) return;
-		// Sending a batch here could start a turn on a runner that pi is invalidating.
-		if (reload) {
-			// An unstarted runner must not replace a handoff with its empty session.
-			if (owner) cancelReload = awaitReload(state, owner, detach);
-			else state.takeWakes();
-		} else {
-			// A replacement can also close the new runner before its first session_start.
-			const key = !owner && (agentSession(pi) ?? liveManager(ctx));
-			if (key && !reloading.get(key)?.closed) takePendingSession(key)?.close();
-			session.close();
-		}
+		stopObserving?.();
+		stopObserving = undefined;
+		session.close();
 	}
 }
 
-function liveManager(ctx: ExtensionContext) {
+// An overlapping reload can supersede a runner without invalidating its context.
+function liveSession(ctx: ExtensionContext, host?: AgentSession) {
 	try {
-		return ctx?.sessionManager;
+		const manager = ctx?.sessionManager;
+		const runner = captureReceiver(ExtensionRunner?.prototype, "hasUI", () => ctx.hasUI);
+		if (host && runner && host.extensionRunner !== runner) return;
+		return {
+			key: host ?? manager, manager,
+			host: host?.sessionManager === manager ? host : undefined,
+			runner: runner?.createContext().sessionManager === manager ? runner : undefined,
+		};
 	} catch {
-		// An invalidated getter differs from a host without a session manager.
-		return null;
+		return; // pi invalidated this context during a replacement.
 	}
 }
 
-type Shutdown = (event: SessionShutdownEvent, ctx: ExtensionContext) => void;
-
-// pi 1.10 awaits each shutdown handler in load order. A batch can expire during
-// an earlier handler, so stop this instance when its runner begins dispatch.
-function observeShutdownStart(runner: ExtensionRunner, shutdown: Shutdown) {
-	const emit = runner.emit.bind(runner);
-	const ctx = runner.createContext();
+// pi awaits shutdown handlers in order. Intercept dispatch on this runner
+// so a slow earlier handler cannot let a pending batch start a new turn.
+function observeSession(
+	host: AgentSession | undefined, initial: ExtensionRunner | undefined,
+	session: BashSession, shutdown: (event: SessionShutdownEvent) => void,
+) {
 	let active = true;
-	const observed: typeof runner.emit = event => {
-		if (active && event.type === "session_shutdown") {
+	let runner: ExtensionRunner | undefined;
+	let restoreEmit: (() => void) | undefined;
+	let restoreReload: (() => void) | undefined;
+	let restoreDispose: (() => void) | undefined;
+	if (initial) watchRunner(initial);
+	if (host) {
+		const reload = host.reload.bind(host);
+		const dispose = host.dispose.bind(host);
+		restoreReload = replaceMethod(host, "reload", async options => {
+			if (!active) return reload(options);
+			const loading = session.loading ??= { count: 0 };
+			loading.count++;
 			try {
-				shutdown(event, ctx);
-			} catch {
-				// Let pi run all handlers, including our regular one with a fresh context.
+				await reload({
+					...options,
+					beforeSessionStart() {
+						watchRunner(host.extensionRunner);
+						return options?.beforeSessionStart?.();
+					},
+				});
+				// An unbound SDK session skips both startup callbacks.
+				if (watchRunner(host.extensionRunner)) {
+					const command = host.extensionRunner.getRegisteredCommands().find(c => sdkBindings.has(c.handler));
+					if (command) sdkBindings.get(command.handler)?.(host);
+				}
+			} finally {
+				// Overlapping reloads can finish in either order, including on failure.
+				if (--loading.count === 0 && active) {
+					session.loading = undefined;
+					loading.resume?.();
+				}
 			}
-		}
-		return emit(event);
-	};
-	const restore = replaceMethod(runner, "emit", observed);
-	if (!restore) return;
-	return () => {
-		active = false;
-		restore();
-	};
-}
-
-// A new runner can receive a shutdown before our session_start. Later startup
-// handlers may still be configuring tools, so wait for the whole reload.
-function observeReload(host: AgentSession, session: BashSession, shutdown: Shutdown) {
-	const reload = host.reload.bind(host);
-	const dispose = host.dispose.bind(host);
-	let active = true;
-	let stopEarly: (() => void) | undefined;
-	const observed: typeof host.reload = async options => {
-		if (!active) return reload(options);
-		// Two reloads can start on the same runner and finish in either order.
-		const loading = session.loading ??= { count: 0 };
-		loading.count++;
-		const previous = host.extensionRunner;
-		let bound = false;
-		try {
-			await reload({
-				...options,
-				beforeSessionStart() {
-					bound = true;
-					if (active) watchReplacement(loading);
-					return options?.beforeSessionStart?.();
-				},
-			});
-			// Without bindExtensions pi skips both beforeSessionStart and session_start.
-			if (active && !bound && host.extensionRunner !== previous) {
-				watchReplacement(loading);
-				// pi renames commands on conflicts. Match the registered handler itself.
-				const command = host.extensionRunner.getRegisteredCommands().find(c => sdkBindings.has(c.handler));
-				if (command) sdkBindings.get(command.handler)?.(host);
+		});
+		// Direct SDK disposal skips session_shutdown. Install both host hooks together.
+		restoreDispose = restoreReload && replaceMethod(host, "dispose", () => {
+			try {
+				if (active) shutdown({ type: "session_shutdown", reason: "quit" });
+			} finally {
+				dispose();
 			}
-		} finally {
-			// A failed reload can leave an earlier replacement in charge.
-			if (active && --loading.count === 0) {
-				session.loading = undefined;
-				loading.resume?.();
-			}
-		}
-	};
-	const restore = replaceMethod(host, "reload", observed);
-	if (!restore) return;
-	// The SDK also supports disposing a session without emitting session_shutdown.
-	const restoreDispose = replaceMethod(host, "dispose", () => {
-		try {
-			if (active) shutdown({ type: "session_shutdown", reason: "quit" }, host.extensionRunner.createContext());
-		} finally {
-			dispose();
-		}
-	});
+		});
+	}
 	return () => {
 		if (!active) return;
 		active = false;
-		stopEarly?.();
 		session.loading = undefined;
-		restore();
+		restoreEmit?.();
+		restoreReload?.();
 		restoreDispose?.();
 	};
 
-	function watchReplacement(loading: Reloads) {
-		// Concurrent unbound reloads can both return with the same runner.
-		if (loading.runner === host.extensionRunner) return;
-		loading.runner = host.extensionRunner;
-		loading.resume = undefined;
-		stopEarly?.();
-		stopEarly = observeShutdownStart(host.extensionRunner, (event, ctx) => {
-			if (event.reason !== "reload") shutdown(event, ctx);
+	function watchRunner(next: ExtensionRunner) {
+		if (!active || next === runner) return false;
+		restoreEmit?.();
+		runner = next;
+		if (session.loading) session.loading.resume = undefined;
+		const emit = next.emit.bind(next);
+		restoreEmit = replaceMethod(next, "emit", event => {
+			if (active && runner === next && event.type === "session_shutdown") {
+				try {
+					shutdown(event);
+				} catch {
+					// pi still runs our registered handler with a fresh context.
+				}
+			}
+			return emit(event);
 		});
+		return true;
 	}
 }
 
@@ -335,19 +319,20 @@ export class AutoBgState {
 }
 
 type NoticeKind = "info" | "warning" | "error";
-type Reloads = { count: number; runner?: ExtensionRunner; resume?: () => void };
+type Notice = { text: string; kind: NoticeKind | "followUp" };
 
-// Child callbacks keep this session, never the extension instance that started them.
+// A running command keeps its original BashSession across module reloads.
+// A new module must be able to take over using the original fields and methods.
 class BashSession {
 	id?: string;
-	current: AutoBgState | undefined;
+	current?: AutoBgState;
 	tasks = new Map<string, BackgroundTask>();
 	statusWriteFails = 0;
 	statusFailAnnounced = false;
-	reloadTimer: NodeJS.Timeout | undefined;
+	loading?: { count: number; resume?: () => void };
+	reloadTimer?: NodeJS.Timeout;
 	reloadObserver?: WeakRef<() => void>;
-	loading?: Reloads;
-	held: { text: string; kind: NoticeKind | "followUp" }[] = [];
+	held: Notice[] = [];
 
 	constructor(state: AutoBgState, id?: string) {
 		this.current = state;
@@ -358,19 +343,16 @@ class BashSession {
 		return !this.current && !this.reloadTimer;
 	}
 
-	notify(text: string, kind: NoticeKind) {
-		if (this.current) safeNotify(this.current, text, kind);
+	notify(text: string, kind: Notice["kind"]) {
+		if (this.current) deliver(this.current, { text, kind });
 		else if (this.reloadTimer) this.held.push({ text, kind });
 	}
 
 	followUp(message: string) {
-		const text = stamped(message);
-		if (this.current) this.current.queueFollowUp(text);
-		else if (this.reloadTimer) this.held.push({ text, kind: "followUp" });
+		this.notify(stamped(message), "followUp");
 	}
 
 	close() {
-		// Log and status writes can still finish after polling stops.
 		clearTimeout(this.reloadTimer);
 		this.reloadTimer = undefined;
 		this.current = undefined;
@@ -378,6 +360,42 @@ class BashSession {
 		for (const task of this.tasks.values()) clearTimeout(task.refreshTimer);
 		this.tasks.clear();
 	}
+}
+
+function deliver(state: AutoBgState, { text, kind }: Notice) {
+	if (kind === "followUp") state.queueFollowUp(text);
+	else safeNotify(state, text, kind);
+}
+
+function beginHandoff(key: object, session: BashSession, pending: string[], stopObserving: () => void) {
+	for (const text of pending) session.held.push({ text, kind: "followUp" });
+	session.current = undefined;
+	// Keep observing a second shutdown without keeping the old runner alive.
+	session.reloadObserver = new WeakRef(stopObserving);
+	reloading.set(key, session);
+	const timer = setTimeout(() => {
+		if (session.reloadTimer === timer) endHandoff(key, session, "timeout");
+	}, RELOAD_WAIT_MS);
+	session.reloadTimer = timer;
+	timer.unref();
+	return timer;
+}
+
+function endHandoff(key: object, session: BashSession, reason: "resume" | "shutdown" | "timeout") {
+	const loading = session.loading;
+	// Direct SDK disposal can leave a reload in flight. Its late startup must see a closed session.
+	const cancelled = reason === "shutdown" && loading !== undefined;
+	if (!cancelled && reloading.get(key) === session) reloading.delete(key);
+	session.reloadObserver?.deref()?.();
+	session.reloadObserver = undefined;
+	if (reason === "resume") {
+		clearTimeout(session.reloadTimer);
+		session.reloadTimer = undefined;
+		return;
+	}
+	session.close();
+	// Expiry drops old tasks, but the replacement can still accept new commands.
+	if (reason === "timeout") loading?.resume?.();
 }
 
 // /reload imports a fresh module. AgentSession survives it, while an in-memory
@@ -391,58 +409,6 @@ const shared = globalThis as unknown as {
 const reloading = (shared[RELOADING] ??= new WeakMap());
 // The registered command identifies the exact plugin instance on unbound SDK runners.
 const sdkBindings = (shared[SDK_BINDINGS] ??= new WeakMap());
-
-function awaitReload(state: AutoBgState, owner: object, detach?: () => void) {
-	const session = state.bashSession;
-	for (const text of state.takeWakes()) session.held.push({ text, kind: "followUp" });
-	session.current = undefined;
-	// Keep observing overlapping shutdowns without keeping the old runner alive.
-	session.reloadObserver = detach && new WeakRef(detach);
-	reloading.set(owner, session);
-	const timer = setTimeout(() => finish(false), RELOAD_WAIT_MS);
-	session.reloadTimer = timer;
-	timer.unref();
-	return () => finish(true);
-
-	function finish(cancelled: boolean) {
-		// Each reload has its own timer, even when it reuses the same BashSession.
-		if (session.reloadTimer !== timer) return;
-		const loading = session.loading;
-		if (reloading.get(owner) === session) {
-			takePendingSession(owner);
-			// A disposed SDK session can still finish installing another runner.
-			if (cancelled && loading) reloading.set(owner, session);
-		}
-		session.close();
-		// A timeout drops old tasks without disabling an already loaded replacement.
-		if (!cancelled) loading?.resume?.();
-	}
-}
-
-function takePendingSession(owner: object) {
-	const session = reloading.get(owner);
-	if (!session) return;
-	reloading.delete(owner);
-	session.reloadObserver?.deref()?.();
-	session.reloadObserver = undefined;
-	return session;
-}
-
-function takeOver(state: AutoBgState, owner: object, id?: string) {
-	const session = takePendingSession(owner);
-	if (!session) return;
-	if (session.closed || session.id !== id) return session.close();
-	clearTimeout(session.reloadTimer);
-	session.reloadTimer = undefined;
-	session.current = state;
-	state.bashSession = session;
-	// Replay individual notices through the normal size guard, preserving their original timestamps.
-	for (const { text, kind } of session.held) {
-		if (kind === "followUp") state.queueFollowUp(text);
-		else safeNotify(state, text, kind);
-	}
-	session.held.length = 0;
-}
 
 // Keep pi's bash tool and replace only the code that runs the command.
 function registerBash(state: AutoBgState, prepare: () => void) {

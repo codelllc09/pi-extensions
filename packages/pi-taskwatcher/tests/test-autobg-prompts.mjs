@@ -157,6 +157,55 @@ for (const reason of ["quit", "new", "resume", "fork"]) {
 	});
 }
 
+test("/reload can resume a batch held by an earlier version of autobg", async t => {
+	const { runner, manager, sent, advance } = setup(t);
+	// A real reload keeps the old module's object and prototype.
+	const sessions = globalThis[Symbol.for("pi-taskwatcher.autobg.reloading")];
+	const loading = { count: 1 };
+	const previous = {
+		id: manager.getSessionId(), loading, tasks: new Map(),
+		held: [{ kind: "followUp", text: "queued before the update" }],
+		reloadTimer: setTimeout(() => assert.fail("handoff expired"), 60_000),
+		close() { this.current = undefined; },
+	};
+	sessions.set(manager, previous);
+	await runner.emit({ type: "session_start", reason: "reload" });
+	advance(200);
+	assert.deepEqual(sent, []);
+	previous.loading = undefined;
+	loading.resume();
+	advance(200);
+	assert.deepEqual(sent, ["followUp"]);
+	assert.equal(sessions.has(manager), false);
+});
+
+for (const reason of ["shutdown before startup", "changed session ID"]) {
+	test(`a reload discards the previous batch on ${reason}`, async t => {
+		const old = setup(t);
+		await old.runner.emit({ type: "session_start", reason: "startup" });
+		await old.start("slow");
+		old.advance(60_000);
+		await old.runner.emit({ type: "session_shutdown", reason: "reload" });
+
+		if (reason === "shutdown before startup") {
+			const interrupted = openRunner(t, new Map(), old.manager);
+			await interrupted.runner.emit({ type: "session_shutdown", reason: "new" });
+		} else {
+			old.manager.getSessionId = () => "different-session";
+		}
+
+		const next = openRunner(t, new Map(), old.manager);
+		await next.runner.emit({ type: "session_start", reason: "reload" });
+		next.advance(1_000);
+		assert.deepEqual(old.sent, ["steer"]);
+		assert.deepEqual(next.sent, []);
+		// The replacement must still be able to send its own notices.
+		await next.start("fresh");
+		next.advance(60_200);
+		assert.deepEqual(next.sent, ["steer", "followUp"]);
+	});
+}
+
 test("another session cannot stop a watch or flush its pending message", async (t) => {
 	const { start, advance, events, sent } = setup(t);
 	const other = {};
