@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionUIContext, ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { matchesKey } from "@earendil-works/pi-tui";
 import factory, { deadAltShiftKeys, keysFor, SHORTCUT } from "../quote-blocks";
 
@@ -226,6 +228,56 @@ describe("extension factory", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 	});
+
+	it("keeps the active shortcut's blocks when two installations reload together", async () => {
+		const { discoverAndLoadExtensions, ExtensionRunner, SessionManager } = await import("@earendil-works/pi-coding-agent");
+		const cwd = mkdtempSync(join(tmpdir(), "quote-copies-"));
+		try {
+			const paths = ["local.ts", "installed.ts"].map(name => join(cwd, name));
+			for (const file of paths) copyFileSync(join(__dirname, "../quote-blocks.ts"), file);
+			const manager = SessionManager.inMemory(cwd);
+			let draft = "";
+			let selection = "alpha";
+			const renderer = {
+				mode: "fullscreen",
+				getActiveSelectionText: () => selection,
+				clearTextSelection: () => { selection = ""; },
+				hasOverlay: () => false,
+				requestRender() {},
+			};
+			async function start(reason: "startup" | "reload") {
+				const { errors, extensions, runtime } = await discoverAndLoadExtensions(paths, cwd, cwd);
+				expect(errors).toEqual([]);
+				expect(extensions).toHaveLength(2);
+				const runner = new ExtensionRunner(extensions, runtime, cwd, manager, {} as ModelRegistry);
+				runner.setUIContext({
+					getEditorText: () => draft,
+					pasteToEditor: (text: string) => { draft += text; },
+					setWidget: (_key: string, factory: unknown) => {
+						if (typeof factory === "function") factory(renderer);
+					},
+					notify() {},
+				} as unknown as ExtensionUIContext, "tui");
+				await runner.emit({ type: "session_start", reason });
+				const shortcuts = runner.getShortcuts({});
+				const press = () => shortcuts.get(SHORTCUT)!.handler(runner.createContext());
+				return { runner, press };
+			}
+			const first = await start("startup");
+			await first.press();
+			expect(draft).toBe("[Q1]");
+			await first.runner.emit({ type: "session_shutdown", reason: "reload" });
+			const second = await start("reload");
+			selection = "bravo";
+			await second.press();
+			expect(draft).toBe("[Q1][Q2]");
+			expect(await second.runner.emitInput(draft, undefined, "interactive"))
+				.toMatchObject({ action: "transform", text: "> alpha\n\n> bravo" });
+			await second.runner.emit({ type: "session_shutdown", reason: "quit" });
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	}, 15_000);
 
 	it("keeps identically numbered blocks private across sessions and reload", async () => {
 		const a = harness(), b = harness();
