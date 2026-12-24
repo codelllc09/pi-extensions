@@ -38,9 +38,18 @@ export function resolvePath(p: string, ctx: ExtensionContext): string {
 	return path.isAbsolute(s) ? s : path.resolve(ctx.cwd, s);
 }
 
+// Pi 1.11 writes names literally. Older tools normalized spaces and removed one leading @.
+export function windowsToolInput(p: string, version: string): string {
+	const [major, minor] = version.split(".", 2).map(Number);
+	if (major === 1 && minor < 11) {
+		return p.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
+	}
+	return p;
+}
+
 // Match the Windows drive forms and file URLs accepted by Pi's write tool.
 function resolveWindowsPath(p: string, ctx: ExtensionContext): string {
-	let s = p.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
+	let s = p;
 	if (!s.includes("\\")) {
 		// Git Bash, WSL and Cygwin spell the drive as /d, /mnt/d or /cygdrive/d.
 		const drive = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(s);
@@ -104,7 +113,16 @@ export function decide(size: number, seenAt: number | undefined, cur: number | n
 
 export default function (pi: ExtensionAPI) {
 	if (process.env.PI_WRITE_GUARD === "off") return;
+	if (process.platform === "win32") {
+		// Only Windows needs the host version. Keep Linux registration synchronous.
+		return import("@earendil-works/pi-coding-agent").then(({ VERSION }) =>
+			registerHooks(pi, (p, ctx) => resolvePath(windowsToolInput(p, VERSION), ctx)),
+		);
+	}
+	registerHooks(pi, resolvePath);
+}
 
+function registerHooks(pi: ExtensionAPI, resolveToolPath: typeof resolvePath) {
 	pi.on("session_start", async () => {
 		known.clear();
 	});
@@ -114,7 +132,7 @@ export default function (pi: ExtensionAPI) {
 		const input = event.input as { path?: string };
 		if (!input?.path) return;
 
-		const abs = resolvePath(input.path, ctx);
+		const abs = resolveToolPath(input.path, ctx);
 		const size = (() => {
 			try {
 				const st = fs.statSync(abs);
@@ -133,7 +151,7 @@ export default function (pi: ExtensionAPI) {
 		if (!input?.path) return;
 
 		if (event.toolName === "read" || event.toolName === "write" || event.toolName === "edit") {
-			const abs = resolvePath(input.path, ctx);
+			const abs = resolveToolPath(input.path, ctx);
 			const m = mtimeOf(abs);
 			// read success on a not-yet-existing path is harmless: skip.
 			if (m !== null) known.set(historyKey(abs), m);

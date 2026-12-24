@@ -25,7 +25,8 @@ consecutive writes never self-block). New and empty files always pass. Blocked
 calls return an actionable reason; `edit` is never gated.
 
 On Windows the guard recognizes the same file across drive-letter and filename
-casing, `@path`, `file://` URLs and Git Bash, WSL and Cygwin drive paths.
+casing, `file://` URLs and Git Bash, WSL and Cygwin drive paths. With Pi 1.11
+or newer, a leading `@` and Unicode spaces are part of the filename.
 
 ## Install
 

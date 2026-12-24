@@ -20,10 +20,10 @@ afterEach(() => {
 	rmSync(cwd, { recursive: true, force: true });
 });
 
-function instance() {
+async function instance() {
 	type Hook = (event: object, ctx: { cwd: string }) => Promise<unknown>;
 	const hooks: Record<string, Hook> = {};
-	register({ on(name: string, hook: Hook) { hooks[name] = hook; } } as unknown as ExtensionAPI);
+	await register({ on(name: string, hook: Hook) { hooks[name] = hook; } } as unknown as ExtensionAPI);
 	return {
 		start: () => hooks.session_start({}, { cwd }),
 		gate: (path = file) => hooks.tool_call({ toolName: "write", input: { path } }, { cwd }),
@@ -32,12 +32,12 @@ function instance() {
 }
 
 it("guards the same file across pi path spellings", async () => {
-	const session = instance();
+	const session = await instance();
 	await session.start();
 	const absolute = join(cwd, file);
 	const variants = [absolute];
 	if (process.platform === "win32") {
-		variants.push("@" + file, file.replace(" ", "\u00a0"), pathToFileURL(absolute).href, cwd + "/./" + file);
+		variants.push(pathToFileURL(absolute).href, cwd + "/./" + file);
 		const slash = absolute.replaceAll("\\", "/");
 		const drive = "/" + slash[0].toLowerCase() + slash.slice(2);
 		variants.push(slash, drive, "/mnt" + drive, "/cygdrive" + drive);
@@ -47,8 +47,29 @@ it("guards the same file across pi path spellings", async () => {
 	for (const name of variants) expect(await session.gate(name), name).toBeUndefined();
 });
 
+it.runIf(process.platform === "win32")("keeps literal names distinct on Pi 1.11", async () => {
+	for (const name of ["@" + file, file.replace(" ", "\u00a0")]) {
+		writeFileSync(join(cwd, name), "separate content");
+		for (const version of ["1.10.0", "1.11.0"]) {
+			vi.doMock("@earendil-works/pi-coding-agent", () => ({ VERSION: version }));
+			try {
+				const session = await instance();
+				await session.start();
+				expect(await session.gate(name)).toMatchObject({ block: true });
+				await session.read();
+				if (version === "1.10.0") expect(await session.gate(name)).toBeUndefined();
+				else expect(await session.gate(name)).toMatchObject({ block: true });
+				await session.read(name);
+				expect(await session.gate(name)).toBeUndefined();
+			} finally {
+				vi.doUnmock("@earendil-works/pi-coding-agent");
+			}
+		}
+	}
+});
+
 it("uses the file system's casing on Windows and keeps distinct Linux paths", async () => {
-	const session = instance();
+	const session = await instance();
 	await session.start();
 	const mixed = "ReadMe.md";
 	const lower = "readme.md";

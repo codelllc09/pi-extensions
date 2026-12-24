@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { decide, resolvePath } from "../write-guard";
+import { decide, resolvePath, windowsToolInput } from "../write-guard";
 
 describe("decide", () => {
 	it("passes new, missing and empty files", () => {
@@ -26,6 +26,16 @@ describe("decide", () => {
 	});
 	it("passes when the file vanished after the read", () => {
 		expect(decide(-1, 1000, null, "f")).toBeNull();
+	});
+});
+
+describe("Windows tool input", () => {
+	it("follows the host's filename rules for @ and Unicode spaces", () => {
+		const name = "@types/a\u00a0b\u3000c.md";
+		expect(windowsToolInput(name, "1.10.0")).toBe("types/a b c.md");
+		expect(windowsToolInput("@@file", "1.10.0")).toBe("@file");
+		expect(windowsToolInput(name, "1.11.0")).toBe(name);
+		expect(windowsToolInput(name, "2.0.0")).toBe(name);
 	});
 });
 
