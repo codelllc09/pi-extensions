@@ -1,18 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.2.5 (2026-12-25)
+
+Before upgrading from 0.2.4, finish any draft that contains quotes.
+Reloading across this upgrade keeps the markers but loses their quote text.
 
 ### Changed
 
 - The quote shortcut defaults to `Alt+R` on Windows, leaving `Alt+Q`
   available to restore queued messages in Pi. Other platforms keep `Alt+Q`.
   Explicit `PI_QUOTE_KEY_QUOTE` bindings still take precedence.
+- Quotes and selections are isolated by session. Copies in the same editor
+  share a draft. On reload, quotes return only when the session, last user
+  turn and editor text still match.
 
 ### Fixed
 
-- `alt+shift+<key>` bindings no longer trigger the dead-key warning on Pi 1.10+,
-  where pi-tui matches the Kitty CSI-u form; only older hosts warn. Updated the
-  same claim in both READMEs.
+- Preserve Unicode when reading the Windows clipboard through PowerShell.
+- Skip conflicting shortcuts in hints and avoid false `alt+shift+<key>`
+  warnings on Pi 1.10+ with Kitty CSI-u.
+- Keep literal markers intact when adding quotes. Ignore stale edits and
+  clipboard reads after a session closes.
 
 ## 0.2.4 (2026-12-10)
 
