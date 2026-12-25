@@ -18,7 +18,7 @@ const { default: register } = await import("../taskwatcher.ts");
 // Pi emits a new context for each bindExtensions call on the same runner.
 function binding(t) {
 	const handlers = {};
-	const lines = [], reminders = [], notes = [];
+	const lines = [], reminders = [], notes = [], levels = [];
 	let id = "one", valid = true, tool, list;
 	const manager = { getSessionId: () => id };
 	const ctx = () => ({
@@ -29,7 +29,7 @@ function binding(t) {
 		ui: {
 			theme: { fg: (_, text) => text },
 			setStatus: (_, value) => lines.push(value),
-			notify: text => notes.push(text),
+			notify(text, level) { notes.push(text); levels.push(level); },
 		},
 	});
 	register({
@@ -43,7 +43,7 @@ function binding(t) {
 		for (const name of ["old", "later"]) await fs.rm(statusPath(name), { force: true });
 	});
 	return {
-		lines, reminders, notes,
+		lines, reminders, notes, levels,
 		bind(next = id) { id = next; handlers.session_start({}, ctx()); },
 		switchTo(next) { id = next; },
 		invalidate() { valid = false; },
@@ -212,6 +212,48 @@ for (const switched of [false, true]) {
 		assert.deepEqual(session.reminders, []);
 	});
 }
+
+function failStatusRead(t, code) {
+	const readdir = fs.readdir;
+	t.after(() => { fs.readdir = readdir; syncBuiltinESMExports(); });
+	fs.readdir = async (path, ...args) => {
+		if (path !== dir) return readdir(path, ...args);
+		throw Object.assign(new Error("cannot read directory"), { code });
+	};
+	syncBuiltinESMExports();
+}
+
+for (const state of ["unbound", "switched", "bound"]) {
+	test(`clear reports an unreadable directory without reporting success (${state})`, async t => {
+		const session = binding(t);
+		await fs.writeFile(statusPath("old"), '{"id":"old"}');
+		failStatusRead(t, "EACCES");
+		if (state !== "unbound") session.bind();
+		if (state === "switched") session.switchTo("two");
+		await session.scan("clear");
+		assert.deepEqual(session.levels, ["error"]);
+		assert.match(session.notes[0], /EACCES/);
+		assert.deepEqual(session.reminders, []);
+		assert.equal(await fs.readFile(statusPath("old"), "utf8"), '{"id":"old"}');
+	});
+}
+
+test("clear treats a missing directory as empty", async t => {
+	const session = binding(t);
+	failStatusRead(t, "ENOENT");
+	await session.scan("clear");
+	assert.deepEqual(session.notes, ["Removed 0 task status file(s)"]);
+	assert.deepEqual(session.levels, ["info"]);
+});
+
+test("clear drops a pending directory error after a session change", async t => {
+	const session = binding(t);
+	failStatusRead(t, "EACCES");
+	const pending = session.scan("clear");
+	session.switchTo("two");
+	await pending;
+	assert.deepEqual(session.notes, []);
+});
 
 test("an unbound command and tool belong to their respective sessions", async t => {
 	const session = binding(t);

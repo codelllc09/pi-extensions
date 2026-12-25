@@ -395,8 +395,15 @@ class TaskWatcher {
 					// Continue clearing other files. Report only successful removals.
 				}
 			}
-		} catch {
-			// The refresh below reports directory errors.
+		} catch (error) {
+			// A command can run before polling starts. Report its own failure.
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "ENOENT") {
+				if (this.closed) return;
+				const reason = code ?? String(error).slice(0, 120);
+				notify(ctx, `[task-status] cannot read ${STATUS_DIR} (${reason}), no tasks cleared`, "error");
+				return;
+			}
 		}
 		if (this.closed) return;
 		this.badFiles.clear();

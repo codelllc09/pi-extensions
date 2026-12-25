@@ -33,7 +33,7 @@ After 30 minutes, tasks leave the footer. Hidden tasks can still trigger reminde
 | `/task-status` | Refresh the footer and list tasks across sessions, including hidden tasks and problem files |
 | `/task-status claim <id>` | Assign an ownerless task to this session |
 | `/task-status release <id>` | Remove the owner |
-| `/task-status clear` | **Delete all JSON files in the status directory across sessions** |
+| `/task-status clear` | **Delete all JSON files in the status directory across sessions**. If the directory is unreadable, the command reports an error. |
 
 Session isolation filters the footer and reminders. Use unique IDs across
 sessions because the agent's `set` can replace another session's task.

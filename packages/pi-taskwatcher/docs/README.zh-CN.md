@@ -30,7 +30,7 @@ agent 用 `task_progress` 创建任务（`set`）、增加计数（`bump`）、�
 | `/task-status` | 刷新底栏并列出各会话的任务（含隐藏项）和问题文件 |
 | `/task-status claim <id>` | 将无主任务认领到当前会话 |
 | `/task-status release <id>` | 移除任务归属 |
-| `/task-status clear` | **删除状态目录中所有会话的 JSON 文件** |
+| `/task-status clear` | **删除状态目录中所有会话的 JSON 文件**。目录无法读取时会报错。 |
 
 会话隔离只影响底栏和提醒。请使用不同的任务 ID，避免 agent 的 `set` 覆盖其他会话的任务。
 多个会话同时认领同一无主任务时，只有一个能成功。
