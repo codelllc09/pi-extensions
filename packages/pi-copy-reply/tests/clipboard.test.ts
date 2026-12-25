@@ -58,6 +58,36 @@ it("keeps the Linux writer order and stops after success", async () => {
 	]);
 });
 
+it("falls back to xsel when wl-copy closes stdin during a reply", async () => {
+	const first = writer(1);
+	first.stdin.end.mockImplementation(() => {});
+	const second = writer(0);
+	spawn.mockReturnValueOnce(first).mockReturnValueOnce(second);
+	const copied = copyText(sample, "linux");
+	// The pipe error arrives after end() returns, outside the Promise executor.
+	first.stdin.emit("error", new Error("EPIPE"));
+	first.emit("exit", 1);
+	first.emit("close", 1);
+	expect(await copied).toBe(true);
+	expect(spawn.mock.calls.map(([cmd]) => cmd)).toEqual(["wl-copy", "xsel"]);
+	expect(second.stdin.end).toHaveBeenCalledWith(sample, "utf8");
+});
+
+it("handles a late pipe error after the last Linux writer exits", async () => {
+	const last = writer(1);
+	spawn.mockReturnValueOnce(writer(1)).mockReturnValueOnce(last);
+	expect(await copyText(sample, "linux")).toBe(false);
+	last.stdin.emit("error", new Error("EPIPE"));
+});
+
+it("does not report success when a Linux writer exits before the reply is flushed", async () => {
+	const first = writer(0);
+	first.stdin.writableFinished = false;
+	spawn.mockReturnValueOnce(first).mockReturnValueOnce(writer(1));
+	expect(await copyText(sample, "linux")).toBe(false);
+	expect(spawn).toHaveBeenCalledTimes(2);
+});
+
 it("handles a broken input pipe even if the writer exits successfully", async () => {
 	const child = writer(0);
 	child.stdin.end.mockImplementation(() => {
@@ -94,7 +124,7 @@ it("reports a failed copy after all platform writers fail", async () => {
 		ui: { notify },
 	});
 	expect(spawn).toHaveBeenCalled();
-	expect(notify).toHaveBeenCalledWith("Copy failed: no clipboard tool found", "error");
+	expect(notify).toHaveBeenCalledWith("Copy failed: could not write to the clipboard", "error");
 });
 
 it.runIf(process.platform === "win32")("round-trips long Unicode Markdown through Windows PowerShell", async () => {

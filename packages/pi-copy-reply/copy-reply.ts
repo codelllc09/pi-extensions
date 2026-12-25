@@ -112,21 +112,16 @@ export function firstLine(text: string, cap = 60): string {
 
 async function copyViaCommand(cmd: string[], text: string, windows = false): Promise<boolean> {
 	try {
-		await new Promise<void>((resolve, reject) => {
+		return await new Promise<boolean>((resolve) => {
 			const options = windows ? { cwd: process.env.SystemRoot, windowsHide: true, timeout: 5000 } : {};
 			const child = spawn(cmd[0], cmd.slice(1), { ...options, stdio: ["pipe", "ignore", "ignore"] });
-			child.on("error", reject);
-			if (windows) {
-				// PowerShell may exit before it has consumed a long Markdown reply.
-				child.stdin.on("error", reject);
-				child.on("close", code => code === 0 && child.stdin.writableFinished ? resolve() : reject());
-				child.stdin.end(text, "utf8");
-			} else {
-				child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
-				child.stdin.end(text);
-			}
+			const fail = () => resolve(false);
+			child.on("error", fail);
+			// A writer can quit mid-reply. Its stdin may emit EPIPE even after exit.
+			child.stdin.on("error", fail);
+			child.once("close", code => resolve(code === 0 && child.stdin.writableFinished));
+			child.stdin.end(text, "utf8");
 		});
-		return true;
 	} catch {
 		return false;
 	}
@@ -443,7 +438,7 @@ export default function (pi: ExtensionAPI) {
 			if (!chosen) return; // picker cancelled
 			const ok = await copyText(chosen.text);
 			ctx.ui.notify(
-				ok ? `Copied reply #${chosen.n} (${chosen.text.length} chars)` : "Copy failed: no clipboard tool found",
+				ok ? `Copied reply #${chosen.n} (${chosen.text.length} chars)` : "Copy failed: could not write to the clipboard",
 				ok ? "info" : "error",
 			);
 		},

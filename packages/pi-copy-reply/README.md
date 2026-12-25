@@ -29,6 +29,8 @@ back to a plain one-line list.
 - Copies the **original Markdown**, including code fences and lists.
 - Uses Pi's native clipboard first. If that fails, Windows uses
   `Set-Clipboard` in Windows PowerShell. Linux tries `wl-copy`, then `xsel`.
+  If a tool stops reading mid-reply, the plugin tries the next available
+  tool or reports a copy failure.
 - No extra npm dependencies or configuration required.
 
 ## Install
