@@ -36,9 +36,9 @@ export default function artifacts(pi: ExtensionAPI) {
 		return { entries: [...event.entries, { type: "custom", customType: entryType, data: files }] };
 	});
 
-	pi.registerEntryRenderer(entryType, (entry, _options, theme) => {
+	pi.registerEntryRenderer(entryType, (entry, options, theme) => {
 		const files = readFiles(entry.data);
-		return files.length ? card(files, theme) : undefined;
+		return files.length ? card(files, theme, options) : undefined;
 	});
 
 	pi.registerCommand("artifacts", {

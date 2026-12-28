@@ -3,7 +3,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import type { EntryRenderOptions, Theme } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, hyperlink, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import type { Artifact } from "./declarations.ts";
 
@@ -16,8 +16,12 @@ export function fileSize(path: string): number | undefined {
 	}
 }
 
-export function card(files: Artifact[], theme: Theme): Component {
-	const rows = files.map(({ path, label }) => {
+export function card(files: Artifact[], theme: Theme, options?: EntryRenderOptions): Component {
+	const key = options?.keyText("app.tools.expand");
+	const shown = key && !options?.expanded ? files.slice(0, 3) : files;
+	const hidden = files.length - shown.length;
+	const more = hidden ? "▸ " + hidden + " more  ·  " + key + " to expand" : "";
+	const rows = shown.map(({ path, label }) => {
 		const name = basename(path);
 		const ext = extname(name);
 		const stem = basename(name, ext);
@@ -34,9 +38,13 @@ export function card(files: Artifact[], theme: Theme): Component {
 		invalidate() {},
 		render(width) {
 			const w = Math.min(width, 80);
-			if (w < 18) return rows.map(row => truncateToWidth(basename(row.path), w));
+			if (w < 18) {
+				const compact = rows.map(row => truncateToWidth(row.name, w));
+				if (hidden) compact.push(truncateToWidth(more, w));
+				return compact;
+			}
 			const inner = w - 4;
-			const title = "Files · " + rows.length;
+			const title = "Files · " + files.length;
 			const hint = w >= 32 ? " /artifacts " : "";
 			const rule = "─".repeat(Math.max(0, w - title.length - hint.length - 5));
 			const lines = [dim("╭─ ") + theme.bold(accent(title)) + dim(" " + rule + hint + "╮")];
@@ -65,6 +73,7 @@ export function card(files: Artifact[], theme: Theme): Component {
 					: "";
 				lines.push(row(indent + description + directory));
 			}
+			if (hidden) lines.push(row(dim(more)));
 			lines.push(dim("╰" + "─".repeat(w - 2) + "╯"));
 			return lines;
 		},

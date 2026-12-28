@@ -76,3 +76,19 @@ it("keeps a label that adds information", () => {
 	const lines = card([{ label: "客戶版，含講者備註", path }], theme).render(80);
 	expect(stripTerminalSequences(lines[2])).toContain("客戶版，含講者備註  ·  ");
 });
+
+it("folds after three files only with a configured expansion key", () => {
+	const files = [1, 2, 3, 4, 5].map(i => ({ path: join(dir, i + ".pdf"), label: "" }));
+	function render(expanded: boolean, key: string, width = 80) {
+		const options = { expanded, keyText: () => key, keyHint: () => "" };
+		return card(files, theme, options).render(width).map(stripTerminalSequences).join("\n");
+	}
+	const collapsed = render(false, "alt+e");
+	expect(collapsed).toContain("Files · 5");
+	expect(collapsed).toContain("2 more  ·  alt+e");
+	expect(collapsed).toContain("3.pdf");
+	expect(collapsed).not.toContain("4.pdf");
+	expect(render(true, "alt+e")).toContain("5.pdf");
+	expect(render(false, "")).toContain("5.pdf");
+	expect(render(false, "alt+e", 15)).toContain("2 more");
+});
