@@ -1,0 +1,26 @@
+{
+  "name": "pi-artifacts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Show explicitly declared deliverables as file cards in Pi",
+  "license": "MIT",
+  "keywords": ["pi-package", "pi-extension"],
+  "type": "module",
+  "pi": {
+    "extensions": ["./artifacts.ts"]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --maxWorkers=1 --minWorkers=1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.10.0 <2",
+    "@earendil-works/pi-tui": ">=1.10.0 <2"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

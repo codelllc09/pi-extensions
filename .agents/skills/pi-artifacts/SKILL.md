@@ -1,0 +1,10 @@
+---
+name: pi-artifacts
+description: Maintain and test explicit file delivery cards in packages/pi-artifacts.
+---
+
+- Keep the prompt, parser and assistant-only display transform in sync. Never infer outputs from ordinary paths, edits or tool logs.
+- Only interactive Pi sessions get the instruction. Persist cards as custom entries and read actions from the current branch.
+- Run `npm run typecheck -w pi-artifacts` and `npm test -w pi-artifacts`.
+- In an isolated HOME, use an offline fixture provider and stub the OS opener. Check file and directory link targets, clipboard, narrow widths, replay, missing files and two independent sessions.
+- Before merging, test the same commit on Linux and Windows with real terminals, non-ASCII paths and spaces.

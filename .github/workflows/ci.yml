@@ -25,6 +25,7 @@ jobs:
         -w packages/pi-session-topics
         -w packages/pi-stderr-guard
         -w packages/pi-write-guard
+        -w packages/pi-artifacts
         -w packages/pi-audio-input
         -w packages/pi-taskwatcher
     steps:
@@ -53,6 +54,8 @@ jobs:
       - run: npm test -w packages/pi-stderr-guard
         if: *installed
       - run: npm test -w packages/pi-write-guard
+        if: *installed
+      - run: npm test -w packages/pi-artifacts
         if: *installed
       - run: npm test -w packages/pi-audio-input
         if: *installed

@@ -6,6 +6,7 @@
 
 | 包 | 功能 |
 |---|---|
+| [`pi-artifacts`](../packages/pi-artifacts/docs/README.zh-CN.md) | 在回复末尾展示交付文件，用 `/artifacts` 打开文件或复制路径 |
 | [`pi-audio-input`](../packages/pi-audio-input/docs/README.zh-CN.md) | 录音或导入音频、试听波形、本地或可选云端转写 |
 | [`pi-copy-reply`](../packages/pi-copy-reply) | 把任意一个历史回合的最终回复复制到剪贴板（`/copy-reply` 选择器、最近一条、倒数第 N 条） |
 | [`pi-img-paste`](../packages/pi-img-paste) | 贴图：`[figN]` 标签、图片 chip、缩略图、终端内查看器 |
