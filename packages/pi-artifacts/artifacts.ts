@@ -1,13 +1,16 @@
-// Pi owns the transcript and routes file links. Only declared outputs get a card.
+// One Pi extension owns the reply, both cards and the active run's observations.
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
-import { copyToClipboard, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { copyToClipboard, type ExtensionAPI, type ExtensionContext, type SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { card, fileSize, shorten, type Clicks } from "./card.ts";
-import { readFiles, type Artifact } from "./declarations.ts";
-import { branchFiles, declarations, entryType, Transcript } from "./history.ts";
+import { changeCard } from "./change-card.ts";
+import { ChangeRun } from "./changes.ts";
+import { readFiles } from "./declarations.ts";
+import { branchFiles, changeEntryType, declarations, entryType, Transcript } from "./history.ts";
+import { supportLegacyRenderer } from "./legacy.ts";
 
 const instructions = [
 	"For files the user should open or use, put all declarations together at the end of the final reply, one per line:",
@@ -25,32 +28,25 @@ export default function artifacts(pi: ExtensionAPI) {
 	let tui: TUI | undefined;
 	const transcript = new Transcript();
 	let clicks: Clicks = {};
-	let unsubscribe: (() => void) | undefined;
+	let run: ChangeRun | undefined;
+	let detachLegacy: (() => void) | undefined;
 	let pendingReply: string | undefined;
 	const folds = new WeakMap<object, { expanded: boolean }>();
-	pi.on("session_start", (_event, ctx) => {
-		unsubscribe?.();
+
+	function reset(ctx?: ExtensionContext) {
+		detachLegacy?.();
+		detachLegacy = undefined;
+		run = undefined;
 		pendingReply = undefined;
-		if (ctx.mode !== "tui") return;
-		const session = ctx.sessionManager;
-		transcript.reset(session);
+		tui = undefined;
 		clicks = {};
-		// A historical Changes entry can repeat both saved and recovered files.
-		const offPaths = pi.events.on("pi-artifacts:card-paths", request => {
-			if (!request || typeof request !== "object" || !("sessionId" in request) ||
-				request.sessionId !== session.getSessionId() || !("cardId" in request) ||
-				typeof request.cardId !== "string" || !("paths" in request) || !(request.paths instanceof Set)) return;
-			const entry = session.getEntry(request.cardId);
-			if (entry?.type !== "custom" || entry.customType !== entryType) return;
-			for (const file of transcript.savedCard(request.cardId) ?? []) request.paths.add(file.path);
-		});
-		const offToggle = pi.events.on("pi-changes:toggle", event => {
-			if (!event || typeof event !== "object" || !("sessionId" in event) ||
-				event.sessionId !== session.getSessionId() || !("x" in event) || !("y" in event) ||
-				typeof event.x !== "number" || typeof event.y !== "number") return;
-			clicks.last = { x: event.x, y: event.y, time: Date.now() };
-		});
-		unsubscribe = () => { offPaths(); offToggle(); };
+		transcript.reset(ctx?.mode === "tui" ? ctx.sessionManager : undefined);
+	}
+
+	pi.on("session_start", (_event, ctx) => {
+		reset(ctx);
+		if (ctx.mode !== "tui") return;
+		detachLegacy = supportLegacyRenderer(pi.events, ctx.sessionManager, transcript, clicks);
 		const key = entryType + "-tui-mode";
 		ctx.ui.setWidget(key, ui => {
 			tui = ui;
@@ -59,41 +55,39 @@ export default function artifacts(pi: ExtensionAPI) {
 		ctx.ui.setWidget(key, undefined);
 	});
 
-	pi.on("before_agent_start", (event, ctx) => {
-		if (ctx.mode === "tui") event.systemPromptOptions.sections.pi_artifacts = instructions;
-	});
+	pi.on("session_shutdown", () => reset());
 
-	pi.on("session_shutdown", () => {
-		unsubscribe?.();
-		unsubscribe = undefined;
-		pendingReply = undefined;
-		transcript.reset();
+	pi.on("before_agent_start", (event, ctx) => {
+		run = ctx.mode === "tui" ? new ChangeRun(ctx) : undefined;
+		if (run) event.systemPromptOptions.sections.pi_artifacts = instructions;
 	});
+	pi.on("tool_call", event => run?.begin(event));
+	pi.on("tool_result", event => run?.result(event));
+	pi.on("tool_execution_end", event => run?.end(event));
+
 	let finish = transcript.bind(pi);
 	pi.on("message_start", ({ message }, ctx) => {
-		if (ctx.mode === "tui" && message.role === "assistant") finish = transcript.bind(pi);
+		if (ctx.mode !== "tui" || message.role !== "assistant") return;
+		run?.nextReply();
+		finish = transcript.bind(pi);
 	});
 	pi.on("message_end", ({ message }) => {
 		if (message.role === "assistant") finish(message);
 	});
 
-	// Ask the optional observer once per card. Never infer an action from the model's label.
-	function addStatuses(files: Artifact[], ctx: ExtensionContext) {
-		const statuses = new Map<string, unknown>(files.map(file => [file.path, undefined]));
-		pi.events.emit("pi-changes:status", { session: ctx.sessionManager, statuses });
-		for (const file of files) {
-			const status = statuses.get(file.path);
-			if (status === "new" || status === "modified") file.status = status;
-		}
+	// The normal proposal and the fallback must use the same tool evidence.
+	function delivery(message: SessionMessageEntry["message"], ctx: ExtensionContext) {
+		const files = readFiles(declarations(message));
+		if (run && run.session === ctx.sessionManager) run.annotate(files);
+		return files;
 	}
 
 	pi.on("turn_end", (event, ctx) => {
 		pendingReply = undefined;
 		const message = event.message;
 		if (ctx.mode !== "tui" || event.outcome !== "completed" || event.toolResults.length) return;
-		const files = readFiles(declarations(message));
+		const files = delivery(message, ctx);
 		if (!files.length || event.entries.some(entry => entry.type === "custom" && entry.customType === entryType)) return;
-		addStatuses(files, ctx);
 		pendingReply = event.messageEntryId;
 		return { entries: [...event.entries, { type: "custom", customType: entryType, data: files }] };
 	});
@@ -108,19 +102,35 @@ export default function artifacts(pi: ExtensionAPI) {
 		const last = ctx.sessionManager.getBranch().findLast(entry =>
 			entry.type === "message" || (entry.type === "custom" && entry.customType === entryType));
 		if (last?.type !== "message" || last.id !== id) return;
-		const files = readFiles(declarations(last.message));
+		const files = delivery(last.message, ctx);
 		if (!files.length) return;
-		addStatuses(files, ctx);
 		pi.appendEntry(entryType, files);
 	}
 
-	pi.registerEntryRenderer(entryType, (entry, _options, theme) => {
-		// Pi rebuilds the component on tool expansion. Keep this card's state on its own.
+	// A before-settle hook may still continue the run. Publish once, after all deliveries.
+	pi.on("agent_settled", (event, ctx) => {
+		const finished = run;
+		run = undefined;
+		if (!finished || event.aborted || finished.session !== ctx.sessionManager) return;
+		const data = finished.summary();
+		if (data?.length) pi.appendEntry(changeEntryType, data);
+	});
+
+	// Pi rebuilds components on tool expansion. Fold each entry independently.
+	function foldFor(entry: object) {
+		if (tui?.mode !== "fullscreen") return;
 		const fold = folds.get(entry) ?? { expanded: false };
 		folds.set(entry, fold);
+		return fold;
+	}
+
+	pi.registerEntryRenderer(entryType, (entry, _options, theme) => {
 		const files = transcript.savedCard(entry.id) ?? readFiles(entry.data);
-		if (!files.length) return;
-		return card(files, theme, tui?.mode === "fullscreen" ? fold : undefined, clicks);
+		if (files.length) return card(files, theme, foldFor(entry), clicks);
+	});
+	pi.registerEntryRenderer(changeEntryType, (entry, _options, theme) => {
+		const rows = transcript.changeRows(entry.parentId, entry.data);
+		return changeCard(rows, theme, foldFor(entry), clicks);
 	});
 
 	pi.registerCommand("artifacts", {

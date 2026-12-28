@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const packages = resolve(here, "../../packages");
+const extension = resolve(here, "../../packages/pi-artifacts");
 
 export function cliPath(args) {
 	if (args.length === 2 && args[0] === "--cli") return realpathSync(args[1]);
@@ -48,14 +48,19 @@ export function sandbox(cli) {
 	};
 	let active = false;
 
-	function start({ session, plugins = ["pi-artifacts", "pi-changes"], mode = "fullscreen" } = {}) {
+	function install() {
+		execFileSync(process.execPath, [cli, "install", extension, "--no-approve"], options);
+		return JSON.parse(readFileSync(join(agent, "settings.json"), "utf8")).packages;
+	}
+
+	function start({ session, installed = false, mode = "fullscreen" } = {}) {
 		stop();
 		tui("run", "--cols", "112", "--rows", "104", "--cwd", cwd, "--",
 			process.execPath, "--import", pathToFileURL(join(here, "opener.mjs")).href, cli,
-			"--offline", "--no-approve", "--no-extensions", "--no-context-files", "--no-mcp",
+			"--offline", "--no-approve", "--no-context-files", "--no-mcp",
 			"--no-skills", "--no-prompt-templates", "--no-themes", "--tui-mode", mode,
 			"--tools", "write,edit,codemode", "-e", "builtin:codemode", "--session-dir", logs,
-			...plugins.flatMap(plugin => ["-e", join(packages, plugin)]),
+			...(installed ? [] : ["--no-extensions", "-e", extension]),
 			"-e", join(here, "provider.ts"), "--model", "local-cards/cards-fixture",
 			...(session ? ["--session", session] : []));
 		active = true;
@@ -88,7 +93,7 @@ export function sandbox(cli) {
 	}
 
 	return {
-		home, cwd, logs, start, stop, tui, idle, text, expectText, click, key, log, until,
+		home, cwd, logs, install, start, stop, tui, idle, text, expectText, click, key, log, until,
 		versions: () => [execFileSync(process.execPath, [cli, "--version"], options).trim(), tui("--version").trim()],
 		dispose() {
 			try { stop(); } finally { rmSync(home, { recursive: true, force: true }); }

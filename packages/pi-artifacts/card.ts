@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { getCapabilities, hyperlink, sliceByColumn, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { getCapabilities, hyperlink, sliceByColumn, truncateToWidth, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { pathKey, type Artifact } from "./declarations.ts";
 
 export function fileSize(path: string): number | undefined {
@@ -18,6 +18,10 @@ export function fileSize(path: string): number | undefined {
 
 // The next press can land in a different card after the transcript reflows.
 export type Clicks = { last?: { x: number; y: number; time: number } };
+
+export function recordToggle(clicks: Clicks, event: TuiMouseEvent) {
+	clicks.last = { x: event.screenX, y: event.screenY, time: Date.now() };
+}
 
 export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean }, clicks: Clicks = {}): Component {
 	const firstDir = files.length > 1 ? dirname(files[0].path) : "";
@@ -55,7 +59,7 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 			// Pi sends a click only when the press was handled and the pointer did not drag.
 			if (event.type === "press") return { handled: true, render: false };
 			if (event.type !== "click") return;
-			clicks.last = { x: event.screenX, y: event.screenY, time: Date.now() };
+			recordToggle(clicks, event);
 			toggle.expanded = !toggle.expanded;
 			return { handled: true, render: true };
 		},

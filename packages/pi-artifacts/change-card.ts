@@ -1,10 +1,11 @@
 // Show observed statuses alongside plain paths and counts. Keep totals independent of the visible rows.
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { sliceByColumn, truncateToWidth, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { sliceByColumn, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { recordToggle, type Clicks } from "./card.ts";
 import type { Change } from "./stats.ts";
 
 export function changeCard(
-	data: unknown, theme: Theme, fold?: { expanded: boolean }, onToggle?: (event: TuiMouseEvent) => void,
+	data: unknown, theme: Theme, fold?: { expanded: boolean }, clicks: Clicks = {},
 ): Component | undefined {
 	if (!Array.isArray(data)) return;
 	const files = data.filter(validChange);
@@ -39,7 +40,7 @@ export function changeCard(
 			if (event.type === "press") return { handled: true, render: false };
 			if (event.type !== "click") return;
 			toggle.expanded = !toggle.expanded;
-			onToggle?.(event);
+			recordToggle(clicks, event);
 			return { handled: true, render: true };
 		},
 		render(width) {

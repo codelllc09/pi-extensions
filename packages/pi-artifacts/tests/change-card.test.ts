@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
-import { expect, it, vi } from "vitest";
-import { changeCard } from "../card.ts";
+import { expect, it } from "vitest";
+import { changeCard } from "../change-card.ts";
 
 const theme = { fg: (_key: string, text: string) => text, bold: (text: string) => text } as Theme;
 const files = Array.from({ length: 7 }, (_, i) => ({
@@ -15,8 +15,8 @@ function render(data: unknown, expanded = false, width = 80) {
 
 it.each([15, 80])("toggles only on an unmodified left click on the control at %i columns", width => {
 	const fold = { expanded: false };
-	const toggled = vi.fn();
-	const panel = changeCard(files, theme, fold, toggled)!;
+	const clicks = {};
+	const panel = changeCard(files, theme, fold, clicks)!;
 	const lines = panel.render(width);
 	const y = lines.findIndex(line => line.includes("4 more"));
 	expect(y).toBeGreaterThan(0);
@@ -33,8 +33,7 @@ it.each([15, 80])("toggles only on an unmodified left click on the control at %i
 	expect(panel.handleMouse!({ ...click, type: "press" })?.handled).toBe(true);
 	expect(fold.expanded).toBe(false);
 	expect(panel.handleMouse!(click)?.render).toBe(true);
-	expect(toggled).toHaveBeenCalledTimes(1);
-	expect(toggled).toHaveBeenCalledWith(click);
+	expect(clicks).toEqual({ last: { x: click.screenX, y: click.screenY, time: expect.any(Number) } });
 	const expanded = panel.render(80);
 	expect(expanded.join("")).toContain("6.ts");
 	const less = expanded.findIndex(line => line.includes("Show less"));

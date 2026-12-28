@@ -4,10 +4,10 @@ import { homedir } from "node:os";
 import { posix, relative, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateDiffString, VERSION } from "@earendil-works/pi-coding-agent";
+import { pathKey, type FileStatus } from "./declarations.ts";
 
 type Counts = { added: number; removed: number };
-type Status = "new" | "modified";
-export type Change = { path: string; counts: Counts | null; status?: Status };
+export type Change = { path: string; counts: Counts | null; status?: FileStatus };
 // null means verified missing. Undefined means the observation was inconclusive.
 type Snapshot = { size: number; bytes?: Buffer; stamp: string } | null | undefined;
 type TextSnapshot = string | null | undefined;
@@ -94,7 +94,7 @@ export class Changes {
 	}
 
 	summary(delivered: string[] = []): Change[] {
-		const excluded = new Set(delivered.map(pathKey));
+		const excluded = new Set(delivered.map(path => pathKey(path)));
 		const changes: Change[] = [];
 		for (const [key, file] of this.files) {
 			if (excluded.has(key)) continue;
@@ -147,7 +147,7 @@ function continuous(a: Snapshot, b: Snapshot) {
 	return a.stamp === b.stamp && a.size === b.size;
 }
 
-function fileStatus({ before, after, editCounts }: FileState): Status | undefined {
+function fileStatus({ before, after, editCounts }: FileState): FileStatus | undefined {
 	if (!after || before === undefined) return;
 	if (before === null) return "new";
 	if (before.bytes && after.bytes) return sameBytes(before, after) ? undefined : "modified";
@@ -163,10 +163,6 @@ function text(snapshot: Snapshot): TextSnapshot {
 	} catch {
 		// Binary data can still establish a change without a line count.
 	}
-}
-
-export function pathKey(path: string) {
-	return process.platform === "win32" ? path.toLowerCase() : path;
 }
 
 const unicodeSpaces = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g;

@@ -30,6 +30,8 @@ it("binds retries to separate Pi components and recovers links when branching be
 		});
 		const session = SessionManager.inMemory(dir);
 		const runner = new ExtensionRunner(extensions, runtime, dir, session, new ModelRegistry(models));
+		const onError = vi.fn();
+		runner.onError(onError);
 		runner.setUIContext(undefined, "tui");
 		await runner.emit({ type: "session_start", reason: "startup" });
 		initTheme("dark", false);
@@ -82,18 +84,35 @@ it("binds retries to separate Pi components and recovers links when branching be
 		const interleaved = text + '\n:artifact{path="' + second + '"}';
 		const earlier = session.appendMessage({ ...message, content: [{ type: "text", text: interleaved }] });
 		const cardId = session.appendCustomEntry("pi-artifacts", [{ path: second, label: "" }]);
-		const ask = (sessionId: string, id = cardId) => {
+		const changes = runner.getEntryRenderer("pi-changes")!;
+		const rows = [path, second].map(path => ({ path, counts: { added: 1, removed: 0 } }));
+		const summary = (parentId: string) => {
+			const view = changes({
+				id: "summary", type: "custom", customType: "pi-changes", parentId, data: rows, timestamp: "",
+			}, { expanded: false, keyText: () => "", keyHint: () => "" }, runner.getUIContext().theme);
+			return view?.render(92).map(stripTerminalSequences).join("\n");
+		};
+		// A leftover, earlier pi-changes installation may still own its renderer.
+		const legacyPaths = (sessionId: string, id = cardId) => {
 			const paths = new Set<string>();
 			eventBus.emit("pi-artifacts:card-paths", { sessionId, cardId: id, paths });
 			return [...paths];
 		};
-		expect(ask(session.getSessionId())).toEqual([path, second]);
-		expect(ask(session.getSessionId(), earlier)).toEqual([]);
-		expect(ask("unrelated")).toEqual([]);
+		expect(legacyPaths(session.getSessionId())).toEqual([path, second]);
+		expect(legacyPaths(session.getSessionId(), earlier)).toEqual([]);
+		expect(legacyPaths("unrelated")).toEqual([]);
+		expect(summary(cardId)).toBeUndefined(); // Both saved and recovered paths.
+		expect(summary(earlier)).toContain("Changes · 2");
 		session.branch(earlier);
-		expect(ask(session.getSessionId())).toEqual([]);
+		expect(legacyPaths(session.getSessionId())).toEqual([]);
+		expect(summary(cardId)).toContain("Changes · 2");
 		const complete = session.appendCustomEntry("pi-artifacts", [{ path, label: "" }, { path: second, label: "" }]);
-		expect(ask(session.getSessionId(), complete)).toEqual([path, second]);
+		expect(summary(complete)).toBeUndefined();
+		expect(legacyPaths(session.getSessionId(), complete)).toEqual([path, second]);
+		await runner.emit({ type: "session_shutdown", reason: "quit" });
+		expect(summary(complete)).toContain("Changes · 2");
+		expect(legacyPaths(session.getSessionId(), complete)).toEqual([]);
+		expect(onError).not.toHaveBeenCalled();
 	} finally {
 		vi.unstubAllEnvs();
 		rmSync(dir, { recursive: true, force: true });

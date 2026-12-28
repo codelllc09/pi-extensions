@@ -1,4 +1,4 @@
-// End-to-end tests for the two independent extensions, using real Pi sessions and file tools.
+// Exercise the single extension with real Pi sessions, file tools and terminal input.
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { cliPath, sandbox } from "./terminal.mjs";
 
 const cli = cliPath(process.argv.slice(2));
-for (const test of [threeReplies, separateCards, historicalCards, interruption, standalone, queuedFollowUp, independentSessions]) {
+for (const test of [threeReplies, separateCards, historicalCards, interruption, regularMode, queuedFollowUp, independentSessions, installedPackage]) {
 	const t = sandbox(cli);
 	try {
 		if (test === threeReplies) console.log("Pi " + t.versions().join(" / "));
@@ -92,7 +92,7 @@ async function threeReplies(t) {
 	const file = sessionFile(t);
 	const original = readFileSync(file);
 	const requests = t.log("events");
-	t.start({ session: file, plugins: ["pi-changes", "pi-artifacts"] });
+	t.start({ session: file });
 	t.click("▸ 7 more", "--match", "last");
 	t.expectText("Show less", "--after-text", "以上是本轮的文件。", "--after-match", "last");
 	const panel = filesPanel(t);
@@ -103,7 +103,7 @@ async function threeReplies(t) {
 	t.expectText("Files · newest first");
 	t.key("Escape");
 	t.stop();
-	t.start({ session: file, plugins: ["pi-artifacts"], mode: "regular" });
+	t.start({ session: file, mode: "regular" });
 	t.expectText("MOD  HTML");
 	const restored = filesPanel(t);
 	assert.deepEqual(restored.rows, panel.rows);
@@ -122,7 +122,7 @@ async function separateCards(t) {
 	const aux = ["source.md", "style.css", "config.json", "extra.txt", "updated.js"].map(n => join(t.cwd, n));
 	writeFileSync(aux[4], "old\n");
 	const labels = ["项目简介（docx）", "新建：项目简报", "已修改：原始笔记", "手册", "价格"];
-	t.start({ plugins: ["pi-changes", "pi-artifacts"] });
+	t.start();
 	await submit(t, {
 		question: "整理五个交付文件，另修改项目文件。",
 		tools: [
@@ -309,17 +309,17 @@ async function interruption(t) {
 	assert.deepEqual(t.log("opened"), []);
 }
 
-// Each package can be installed alone. Regular mode has no mouse folding.
-async function standalone(t) {
+// Regular mode shows all rows. A second run knows only its own mutations.
+async function regularMode(t) {
 	const paths = ["one.md", "two.md", "three.md", "four.md", "five.md"].map(n => join(t.cwd, n));
 	writeFileSync(paths[4], "old\n");
-	t.start({ plugins: ["pi-changes"], mode: "regular" });
+	t.start({ mode: "regular" });
 	await submit(t, {
 		question: "修改一份文件，再生成四份。",
 		tools: [...paths.slice(0, 4).map(p => write(p, "plain\n")), edit(paths[4], "old", "new"),
 			edit(join(t.cwd, "missing.md"), "absent", "later")],
 		reply: "五份文件已准备好。",
-	}, { observerOnly: true });
+	});
 	const summary = filesPanel(t, "Changes");
 	assert.equal(summary.rows.length, 5);
 	assert.equal(summary.rows.filter(r => r.includes("NEW ")).length, 4);
@@ -328,7 +328,7 @@ async function standalone(t) {
 	assert.doesNotMatch(summary.text, /missing\.md|more|Show less/);
 	assert.doesNotMatch(t.text(), /╭─ Files/);
 	t.stop();
-	t.start({ plugins: ["pi-artifacts"], mode: "regular" });
+	t.start({ mode: "regular" });
 	await submit(t, {
 		question: "交付这五份文件。",
 		tools: [edit(paths[0], "plain", "latest")],
@@ -336,7 +336,9 @@ async function standalone(t) {
 	});
 	const files = filesPanel(t);
 	assert.equal(files.rows.length, 5);
-	assert.doesNotMatch(files.text, /NEW |MOD |新建|more|Show less/);
+	assert.match(files.rows[0], /MOD +MD +one\.md/);
+	assert.doesNotMatch(files.rows.slice(1).join(""), /MOD /);
+	assert.doesNotMatch(files.text, /NEW |新建|more|Show less/);
 	assert.doesNotMatch(t.text(), /:artifact|╭─ Changes/);
 	assert.equal(readFileSync(paths[0], "utf8"), "latest\n");
 }
@@ -442,7 +444,46 @@ async function independentSessions(t) {
 	}
 }
 
-async function submit(t, step, { observerOnly = false } = {}) {
+// Install in an empty user profile. No explicit extension path should be needed after a reload.
+async function installedPackage(t) {
+	const sources = t.install();
+	assert.equal(sources.length, 1);
+	assert.equal(basename(sources[0]), "pi-artifacts");
+	const files = ["第一份.txt", "第二份.md", "三.csv", "四.txt"].map(n => join(t.cwd, n));
+	const source = join(t.cwd, "index.js");
+	t.start({ installed: true });
+	await submit(t, {
+		question: "生成四份文档并调整源码。",
+		tools: [...files.map(path => write(path, "draft\n")), write(source, "first\n")],
+		reply: files.map(path => declaration(path)).join("\n"),
+	});
+	const validate = () => {
+		t.expectText("Changes · 1");
+		assert.match(filesPanel(t).rows[0], /NEW +TXT +第一份\.txt/);
+		assert.match(filesPanel(t, "Changes").text, /NEW +index\.js/);
+		assert.doesNotMatch(t.text(), /:artifact|artifacts:[12]/);
+	};
+	validate();
+	t.tui("submit", "/reload");
+	t.expectText("Reloaded keybindings");
+	validate();
+	t.click("▸ 1 more");
+	assert.equal(filesPanel(t).rows.length, 4);
+	t.tui("submit", "/artifacts");
+	t.expectText("Files · newest first");
+	t.key("Escape");
+	await submit(t, {
+		question: "修改第一份，其他文件不动。",
+		tools: [edit(files[0], "draft", "final")],
+		reply: declaration(files[0]),
+	});
+	assert.match(filesPanel(t).rows[0], /MOD +TXT +第一份\.txt/);
+	const custom = entries(sessionFile(t)).map(e => e.customType).filter(type => ["pi-artifacts", "pi-changes"].includes(type));
+	assert.deepEqual(custom, ["pi-artifacts", "pi-changes", "pi-artifacts"]);
+	assert.deepEqual(t.log("opened"), []);
+}
+
+async function submit(t, step) {
 	const offset = t.log("events").length;
 	writeFileSync(join(t.home, "step.json"), JSON.stringify(step));
 	const events = () => t.log("events").slice(offset);
@@ -457,7 +498,7 @@ async function submit(t, step, { observerOnly = false } = {}) {
 	t.idle();
 	const expected = [];
 	for (const part of [step, step.followUp].filter(Boolean)) {
-		const call = { input: part.question, declarations: !observerOnly, status: !observerOnly };
+		const call = { input: part.question, declarations: true, status: true };
 		expected.push(call);
 		if (part.tools?.length) expected.push(call);
 	}

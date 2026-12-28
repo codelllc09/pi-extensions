@@ -3,10 +3,12 @@ import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { Marked } from "@earendil-works/pi-tui";
 
+export type FileStatus = "new" | "modified";
+
 export interface Artifact {
 	label: string;
 	path: string;
-	status?: "new" | "modified";
+	status?: FileStatus;
 }
 
 const marker = /^:artifact(?:\[([^\r\n]*)\])?\{path="([^"]+)"\}$/;

@@ -32,14 +32,15 @@ function load() {
 		end: hook("turn_end"),
 		transform: registerMarkdownTransformer.mock.calls[0],
 		command: registerCommand.mock.calls[0][1].handler,
-		render: registerEntryRenderer.mock.calls[0][1],
+		renderers: registerEntryRenderer.mock.calls.map(([name]) => name),
+		render: registerEntryRenderer.mock.calls.find(([name]) => name === "pi-artifacts")![1],
 	};
 }
 const file = join(tmpdir(), "one.mp4");
 const text = 'Ready\n:artifact[Demo]{path="' + file + '"}';
 const message = { role: "assistant", stopReason: "stop", content: [{ type: "text", text }] };
 const turn = { message, outcome: "completed", toolResults: [], entries: [] };
-const ui = { mode: "tui" };
+const ui = { mode: "tui", cwd: tmpdir(), sessionManager: { getLeafId: () => null } };
 
 it("injects one TUI rule without replacing other sections or exposing it to print mode", () => {
 	const { before, transform } = load();
@@ -54,24 +55,12 @@ it("injects one TUI rule without replacing other sections or exposing it to prin
 	expect(transform[0](text, { isStreaming: false })).toBe("Ready");
 });
 
-it("asks the same session about declared files only and restores status after a dropped draft", () => {
-	const { end, finish, events, appendEntry } = load();
-	const reply = { type: "message", id: "reply", message };
-	const ctx = { ...ui, sessionManager: { getBranch: () => [reply] } };
-	const event = { ...turn, messageEntryId: "reply" };
-	events.emit.mockImplementation((name, request) => {
-		expect(name).toBe("pi-changes:status");
-		expect(request.session).toBe(ctx.sessionManager);
-		expect([...request.statuses.keys()]).toEqual([file]);
-		request.statuses.set(file, "modified");
-		request.statuses.set(join(tmpdir(), "other.txt"), "new");
-	});
-	const data = [{ path: file, label: "Demo", status: "modified" }];
-	expect(end(event, ctx).entries[0].data).toEqual(data);
-	finish({}, ctx);
-	expect(appendEntry).toHaveBeenCalledWith("pi-artifacts", data);
-	events.emit.mockImplementation((_name, request) => request.statuses.set(file, "unknown"));
-	expect(end(event, ctx).entries[0].data).toEqual([{ path: file, label: "Demo" }]);
+it("loads both entry types once without asking another plugin for file status", () => {
+	const { before, end, events, renderers } = load();
+	before({ systemPromptOptions: { sections: {} } }, ui);
+	expect(renderers.sort()).toEqual(["pi-artifacts", "pi-changes"]);
+	expect(end(turn, ui).entries[0].data).toEqual([{ path: file, label: "Demo" }]);
+	expect(events.emit).not.toHaveBeenCalled();
 });
 
 it("adds one deduplicated card after earlier proposals, leaving the reply intact", () => {

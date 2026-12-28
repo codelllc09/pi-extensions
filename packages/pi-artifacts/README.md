@@ -2,25 +2,44 @@
 
 # pi-artifacts
 
-Show the files Pi delivers in a card below its reply. Ordinary paths and Markdown links keep their usual behavior.
+Open files directly from Pi's reply. **Files** lists the deliverables. **Changes** shows the other files Pi edited and how many lines changed.
 
-From the repository root, try it for one interactive session:
+> Prepare five launch files for Atlas and update the signup code.
 
-```sh
-pi -e ./packages/pi-artifacts
-```
+![Pi shows three of five launch files and the three other files it changed](./docs/images/overview.png)
 
-Ask Pi to produce a file. The extension asks the model to mark final deliverables. If it omits the declaration, no card appears.
+The five launch files appear only in **Files**. The **+9 −1** total covers the three code files.
 
-- Load `pi -e ./packages/pi-artifacts -e ./packages/pi-changes` for **NEW** and **MOD** badges. They reflect observed creations and edits. Unverified files have no badge.
-- Saved badges reflect the delivery. Reopening a session never infers them from descriptions or current file sizes.
-- In fullscreen mode, click **▸ N more** or **▴ Show less** to toggle this card. Regular mode shows all files.
-- When space allows, files in one folder share a directory link in the header and take one row each.
-- The card hides descriptions that repeat a filename, even without its numeric prefix, and trims common action prefixes and trailing format labels.
-- In terminals supporting local links, open a file by its name or its folder by the directory link.
-- Run `/artifacts` to open a file or folder or copy the absolute path. The picker lists this branch’s files, newest replies first.
-- Reopening a session restores saved cards. Expanding or collapsing refreshes sizes and availability. Missing files show **Unavailable** or **!** in very narrow windows.
+## Install
 
-The model marks each file on its own line, e.g. `:artifact[Demo video]{path="~/Videos/demo.mp4"}`. Pi collects all valid declarations in one card, even when paragraphs separate them. Explanations, code examples and interrupted replies stay visible.
+From the root of this repository, run `pi install ./packages/pi-artifacts`. In an open Pi session, run `/reload`.
 
-On replay, Pi fills in incomplete cards. If a card is missing, its files appear as inline links and in `/artifacts`. Saved replies stay unchanged.
+To try it for one session, run `pi -e ./packages/pi-artifacts` instead.
+
+## Open a file
+
+In a terminal that supports local links, click a filename to open it or the directory in the header to open the folder. In fullscreen mode, click **▸ 2 more** to see the entire kit and **▴ Show less** to collapse it. Each card expands independently. Regular mode shows every row.
+
+![Expanded Files card with five linked filenames, descriptions, sizes and a shared folder](./docs/images/expanded.png)
+
+Use `/artifacts` to find earlier files or open them without clickable links. The picker shows the current branch, newest replies first. With one file, it skips straight to step 2. Open the file, open its folder or copy the absolute path.
+
+| 1. Select a file | 2. Choose an action |
+| --- | --- |
+| ![File picker with preview.html selected](./docs/images/picker.png) | ![Actions for preview.html with Open folder selected](./docs/images/actions.png) |
+
+## Read the cards
+
+- **NEW** marks a file Pi created. **MOD** marks a file it changed. Pi leaves the badge blank if the contents stayed the same or it cannot verify the action. Narrow windows may hide the column.
+- **Files** lists files the model marks for delivery. The extension asks it to do this in interactive sessions. Unmarked edits can still appear in **Changes**. Ordinary paths, Markdown links, code examples and interrupted replies stay intact.
+- **Changes** tracks successful local `write` and `edit` calls. It appears once after queued follow-ups finish, if changes remain. It skips shell commands, aborted runs and files restored to their original contents. A dash means a count or total is unavailable.
+
+A declaration looks like `:artifact[Landing page]{path="~/project/launch/preview.html"}`. Pi groups all valid declarations from a reply into one card, even with text between them. Pi trims redundant filenames, action prefixes and format labels from descriptions.
+
+Pi compares size-limited snapshots. Concurrent writes from other processes can affect the result. Badges reflect the action at delivery time. A follow-up that delivers the same file can have a different badge.
+
+## Reopen a session
+
+Pi restores saved badges and fills in incomplete Files cards. Missing cards fall back to inline links and `/artifacts`. In the original working directory, Changes omits files recovered in the adjacent Files card. Forks keep their saved summaries. The extension leaves saved replies untouched.
+
+Expanding or collapsing a card refreshes file sizes and availability. A missing file shows **Unavailable** or **!** in a narrow window.

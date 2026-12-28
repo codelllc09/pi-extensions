@@ -1,10 +1,13 @@
 // Match saved cards to replies on the active branch. Never write to historical sessions.
+import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ExtensionAPI, ExtensionContext, SessionEntry, SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 import { shorten } from "./card.ts";
 import { localPath, parseReply, pathKey, readFiles, type Artifact } from "./declarations.ts";
 
+// Keep both persisted types so existing sessions need no migration.
 export const entryType = "pi-artifacts";
+export const changeEntryType = "pi-changes";
 type Session = ExtensionContext["sessionManager"];
 
 // A provider can report "stop" alongside tool calls. Old sessions may lack valid content.
@@ -108,6 +111,32 @@ export class Transcript {
 			this.leaf = leaf;
 		}
 		return this.saved.get(id);
+	}
+
+	// Filter only files from the adjacent card on this branch, including recovered rows.
+	changeRows(id: string | null, data: unknown) {
+		const session = this.session;
+		if (!session || !Array.isArray(data)) return data;
+		const seen = new Set<string>();
+		while (id && !seen.has(id)) {
+			seen.add(id);
+			const entry = session.getEntry(id);
+			if (!entry || entry.type === "message" || entry.type === "branch_summary") break;
+			id = entry.parentId;
+			if (entry.type !== "custom") continue;
+			if (entry.customType === changeEntryType) break;
+			if (entry.customType !== entryType) continue;
+			if (typeof entry.id !== "string") break;
+			const files = this.savedCard(entry.id);
+			if (!files?.length) break;
+			const delivered = new Set(files.map(file => pathKey(file.path)));
+			const cwd = session.getCwd();
+			const header = session.getHeader();
+			// Forks rewrite the header cwd without rebasing the saved relative paths.
+			if (header?.parentSession || !header?.cwd || pathKey(resolve(header.cwd)) !== pathKey(resolve(cwd))) break;
+			return data.filter(row => typeof row?.path === "string" && !delivered.has(pathKey(resolve(cwd, row.path))));
+		}
+		return data;
 	}
 }
 

@@ -2,7 +2,7 @@
   "name": "pi-artifacts",
   "version": "0.1.0",
   "private": true,
-  "description": "Show explicitly declared deliverables as file cards in Pi",
+  "description": "Show delivered files and summarize other local edits in Pi",
   "license": "MIT",
   "keywords": ["pi-package", "pi-extension"],
   "type": "module",

@@ -6,9 +6,8 @@ Monorepo for [Pi](https://pi.dev) extensions.
 
 | Package | What |
 |---|---|
-| [`pi-artifacts`](packages/pi-artifacts) | show delivered files below replies and open them or copy their paths with `/artifacts` |
+| [`pi-artifacts`](packages/pi-artifacts) | open delivered files with `/artifacts` and see other edits with line counts |
 | [`pi-audio-input`](packages/pi-audio-input) | record or attach audio, preview the waveform, transcribe locally or via optional cloud ASR |
-| [`pi-changes`](packages/pi-changes) | summarize files and line counts from Pi’s local edit and write calls |
 | [`pi-copy-reply`](packages/pi-copy-reply) | copy any past assistant reply to the clipboard (`/copy-reply` picker, last, or Nth-newest) |
 | [`pi-img-paste`](packages/pi-img-paste) | image paste: `[figN]` labels, figure chips, thumbnails, in-terminal viewer |
 | [`pi-quote-blocks`](packages/pi-quote-blocks) | Codex-style quote blocks: select a passage, get a block card above the editor |
