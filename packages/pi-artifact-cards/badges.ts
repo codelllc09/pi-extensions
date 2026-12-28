@@ -10,9 +10,9 @@ import { pathKey, type Artifact, type FileStatus } from "./declarations.ts";
 type Tool = "write" | "edit";
 // null means confirmed absent. Undefined means the observation was inconclusive.
 type Snapshot = { size: number; stamp: string; digest?: string } | null | undefined;
-type FileState = { before: Snapshot; after: Snapshot; singleEdit: boolean; rejected?: string };
+type FileState = { before: Snapshot; after: Snapshot; singleEdit: boolean; rejected?: Snapshot };
 type Observation = { before: Snapshot; order: number };
-type Batch = { active: number; prior?: FileState; first?: Observation; created?: boolean; rejected?: string };
+type Batch = { active: number; prior?: FileState; first?: Observation; created?: boolean; rejected?: Snapshot };
 type Pending = Observation & { path: string; tool: Tool; batch: Batch; confirmed?: boolean; after?: Snapshot };
 
 export class FileBadges {
@@ -72,8 +72,8 @@ export class FileBadges {
 			const last = this.files.get(key);
 			// A cancelled call may have changed the file. Keep the original baseline
 			// but never credit these bytes to a delayed success on the same path.
-			if (call.after && call.after.stamp !== last?.after?.stamp) {
-				batch.rejected = call.after.stamp;
+			if (call.after && !sameSnapshot(call.after, last?.after)) {
+				batch.rejected = call.after;
 				if (last) last.rejected = batch.rejected;
 			}
 			return;
@@ -87,11 +87,11 @@ export class FileBadges {
 		if (prior) {
 			// Withhold a badge if another writer intervened between tool calls.
 			const known = continuous(prior.after, before) || continuous(prior.before, before) ||
-				(before && before.stamp === prior.rejected);
+				Boolean(before && prior.rejected && sameSnapshot(before, prior.rejected));
 			before = known ? prior.before : undefined;
 		}
-		const stamp = metadata(path)?.stamp;
-		const after = call.after?.stamp === stamp ? call.after : this.files.get(key)?.after;
+		const current = this.snapshot(path);
+		const after = sameSnapshot(call.after, current) ? call.after : this.files.get(key)?.after;
 		this.files.set(key, { before, after, rejected: batch.rejected, singleEdit: !first && !prior && tool === "edit" });
 	}
 
@@ -108,7 +108,8 @@ export class FileBadges {
 		const file = this.files.get(key);
 		if (!file || this.batches.has(key)) return;
 		const { before, after, singleEdit } = file;
-		if (!after || before === undefined || after.stamp === file.rejected || metadata(path)?.stamp !== after.stamp) return;
+		if (!after || before === undefined || sameSnapshot(after, file.rejected) ||
+			!sameSnapshot(after, this.snapshot(path))) return;
 		if (before === null) return "new";
 		if (before.size !== after.size) return "modified";
 		if (before.digest && after.digest) return before.digest === after.digest ? undefined : "modified";
@@ -147,10 +148,15 @@ function metadata(path: string): Snapshot {
 	}
 }
 
-function continuous(a: Snapshot, b: Snapshot) {
-	if (!a || !b) return a === null && b === null;
+function sameSnapshot(a: Snapshot, b: Snapshot) {
+	if (!a || !b) return !a && !b;
 	if (a.digest && b.digest) return a.digest === b.digest;
 	return a.stamp === b.stamp;
+}
+
+function continuous(a: Snapshot, b: Snapshot) {
+	if (!a || !b) return a === null && b === null;
+	return sameSnapshot(a, b);
 }
 
 const unicodeSpaces = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g;
