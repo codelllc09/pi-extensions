@@ -11,6 +11,7 @@ const instructions = [
 	"When delivering files for the user to open or use, end the final reply with one standalone line per file:",
 	':artifact[Short description]{path="ABSOLUTE_PATH"}',
 	"Use verified absolute local paths, forward slashes on Windows and labels in the user's language.",
+	"Omit [Short description] when it would only repeat the filename or format.",
 	"Keep these lines outside lists and code blocks. Do not repeat the paths in prose.",
 	"Skip source references, routine code edits, temporary and intermediate files.",
 	"Omit the declarations when there are no deliverables.",

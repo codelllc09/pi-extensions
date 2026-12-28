@@ -17,7 +17,14 @@ export function fileSize(path: string): number | undefined {
 }
 
 export function card(files: Artifact[], theme: Theme): Component {
-	const rows = files.map(file => ({ ...file, size: fileSize(file.path) }));
+	const rows = files.map(({ path, label }) => {
+		const name = basename(path);
+		const ext = extname(name);
+		const stem = basename(name, ext);
+		const key = labelKey(label);
+		const redundant = !key || key === labelKey(stem) || key === labelKey(name) || key === labelKey(ext);
+		return { path, name, ext, size: fileSize(path), label: redundant ? "" : label };
+	});
 	const dim = (s: string) => theme.fg("dim", s);
 	const accent = (s: string) => theme.fg("accent", s);
 	const link = (text: string, path: string) => getCapabilities().hyperlinks
@@ -41,16 +48,15 @@ export function card(files: Artifact[], theme: Theme): Component {
 			}
 			for (const [i, file] of rows.entries()) {
 				if (i) lines.push(dim("├" + "─".repeat(w - 2) + "┤"));
-				const name = basename(file.path);
+				const { name, label, ext } = file;
 				const folder = dirname(file.path);
-				const kind = extname(name).slice(1).toUpperCase() || "FILE";
+				const kind = ext.slice(1).toUpperCase() || "FILE";
 				const badge = w >= 42 ? accent(truncateToWidth(kind, 5, "…", true)) + "  " : "";
 				const indent = " ".repeat(visibleWidth(badge));
 				const missing = file.size === undefined;
 				const size = file.size === undefined ? theme.fg("warning", "Unavailable") : dim(formatSize(file.size));
 				const filename = missing ? dim(name) : link(theme.bold(theme.fg("text", name)), file.path);
 				lines.push(row(badge + filename, w >= 32 ? "  " + size : ""));
-				const label = file.label !== name ? file.label : "";
 				const directory = missing ? dim(shorten(folder)) : link(dim(shorten(folder)), folder);
 				if (w < 32) lines.push(row(size));
 				const room = inner - indent.length;
@@ -63,6 +69,11 @@ export function card(files: Artifact[], theme: Theme): Component {
 			return lines;
 		},
 	};
+}
+
+// Ignore common filename separators and formatting only when comparing labels.
+function labelKey(text: string): string {
+	return text.normalize("NFKC").toLowerCase().replace(/[\s._()–—-]+/gu, "");
 }
 
 export function shorten(path: string): string {

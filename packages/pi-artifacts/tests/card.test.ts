@@ -55,3 +55,24 @@ it("identifies missing files and directories without misleading links", () => {
 	expect(text).not.toContain("\x1b]8;");
 	expect([0, 1536, 239408].map(formatSize)).toEqual(["0 B", "1.5 KiB", "234 KiB"]);
 });
+
+it.each([
+	["日日熱食-專案簡介.docx", "日日熱食專案簡介 (docx)"],
+	["日日熱食-專案簡報.pptx", "日日熱食專案簡報（PPTX）"],
+	["demo_video.mp4", "Demo video"],
+	["demo.pdf", "PDF"],
+	["notes.md", "notes.md"],
+])("omits the repeated label and separator for %s", (name, label) => {
+	const path = join(dir, name);
+	writeFileSync(path, "");
+	const lines = card([{ label, path }], theme).render(80);
+	expect(stripTerminalSequences(lines[1])).toContain(name);
+	expect(stripTerminalSequences(lines[2])).not.toContain(" · ");
+	expect(getOsc8LinkAtColumn(lines[2], 9)).toBe(pathToFileURL(dir).href);
+});
+
+it("keeps a label that adds information", () => {
+	const path = join(dir, "日日熱食-專案簡報.pptx");
+	const lines = card([{ label: "客戶版，含講者備註", path }], theme).render(80);
+	expect(stripTerminalSequences(lines[2])).toContain("客戶版，含講者備註  ·  ");
+});
