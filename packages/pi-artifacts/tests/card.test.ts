@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { getOsc8LinkAtColumn, resetCapabilitiesCache, setCapabilities, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { type TuiMouseEvent, getOsc8LinkAtColumn, resetCapabilitiesCache, setCapabilities, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { card, fileSize, formatSize, shorten } from "../card.ts";
 
@@ -115,25 +115,45 @@ it("keeps short rows readable beside long linked names and missing files", () =>
 
 it("checks hidden files before sharing the folder", () => {
 	const files = ["a", "b", "c", join("other", "d")].map(name => ({ path: join(dir, name), label: "" }));
-	const options = { expanded: false, keyText: () => "alt+e", keyHint: () => "" };
+	const options = { expanded: false };
 	const lines = card(files, theme, options).render(80).map(stripTerminalSequences);
 	expect(lines[1]).toContain("Unavailable");
 	expect(lines[2]).toContain(shorten(dir).slice(0, 8));
 	expect(lines[3]).toContain("├");
 });
 
-it("folds after three files only with a configured expansion key", () => {
+it.each([15, 80])("toggles only on an unmodified left click on the control at %i columns", width => {
 	const files = [1, 2, 3, 4, 5].map(i => ({ path: join(dir, i + ".pdf"), label: "" }));
-	function render(expanded: boolean, key: string, width = 80) {
-		const options = { expanded, keyText: () => key, keyHint: () => "" };
-		return card(files, theme, options).render(width).map(stripTerminalSequences).join("\n");
+	const fold = { expanded: false };
+	const panel = card(files, theme, fold)!;
+	const lines = panel.render(width);
+	const y = lines.findIndex(line => line.includes("2 more"));
+	expect(y).toBeGreaterThan(0);
+	expect(lines.join("")).not.toContain("4.pdf");
+	expect(lines.join("")).not.toContain("expand");
+	const click: TuiMouseEvent = {
+		type: "click", button: "left", x: 3, y, screenX: 3, screenY: y,
+		width, height: lines.length, alt: false, shift: false, ctrl: false,
+	};
+	for (const patch of [{ x: width - 1 }, { y: y - 1 }, { shift: true }, { button: "right" }, { type: "drag" }] as const) {
+		expect(panel.handleMouse!({ ...click, ...patch })).toBeUndefined();
 	}
-	const collapsed = render(false, "alt+e");
-	expect(collapsed).toContain("Files · 5");
-	expect(collapsed).toContain("2 more  ·  alt+e");
-	expect(collapsed).toContain("3.pdf");
-	expect(collapsed).not.toContain("4.pdf");
-	expect(render(true, "alt+e")).toContain("5.pdf");
-	expect(render(false, "")).toContain("5.pdf");
-	expect(render(false, "alt+e", 15)).toContain("2 more");
+	expect(panel.handleMouse!({ ...click, type: "press" })?.handled).toBe(true);
+	expect(fold.expanded).toBe(false);
+	expect(panel.handleMouse!(click)?.render).toBe(true);
+	const expanded = panel.render(80);
+	expect(expanded.join("")).toContain("5.pdf");
+	const less = expanded.findIndex(line => line.includes("Show less"));
+	expect(less).toBeGreaterThan(y);
+	panel.handleMouse!({ ...click, y: less });
+	expect(panel.render(width)).toEqual(lines);
+});
+
+it("shows the whole list without a mouse and omits controls on short cards", () => {
+	const files = [1, 2, 3, 4, 5].map(i => ({ path: join(dir, i + ".pdf"), label: "" }));
+	const all = card(files, theme)!.render(80).join("");
+	expect(all).toContain("5.pdf");
+	expect(all).not.toContain("more");
+	const short = card(files.slice(0, 3), theme, { expanded: false })!.render(80).join("");
+	expect(short).not.toContain("more");
 });

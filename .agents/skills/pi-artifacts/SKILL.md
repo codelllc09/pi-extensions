@@ -4,7 +4,7 @@ description: Maintain and test explicit file delivery cards in packages/pi-artif
 ---
 
 - Keep the prompt, parser and assistant-only display transform in sync. Never infer outputs from ordinary paths, edits or tool logs.
-- Use Pi’s tool expansion state and binding. Keep all entries available in the picker.
+- Test per-entry mouse toggles across tool expansion and resize. Show all rows in regular mode. Keep all entries available in the picker.
 - Check all files, including folded ones, before sharing a folder link. Test long names alongside short ones.
 - Suppress redundant labels at render time. Keep saved labels and link targets intact.
 - Only interactive Pi sessions get the instruction. Persist cards as custom entries and read actions from the current branch.

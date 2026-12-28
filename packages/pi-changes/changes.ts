@@ -1,12 +1,26 @@
 // Collect only successful Pi mutations. Keep all transient state local to this instance.
 import { isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { TUI } from "@earendil-works/pi-tui";
 import { changeCard } from "./card.ts";
 import { Changes } from "./stats.ts";
 
 const entryType = "pi-changes";
 
 export default function changes(pi: ExtensionAPI) {
+	// Entry renderers lack the TUI mode. Capture Pi's live reference without leaving a widget.
+	let tui: TUI | undefined;
+	const folds = new WeakMap<object, { expanded: boolean }>();
+	pi.on("session_start", (_event, ctx) => {
+		if (ctx.mode !== "tui") return;
+		const key = entryType + "-tui-mode";
+		ctx.ui.setWidget(key, ui => {
+			tui = ui;
+			return { render: () => [], invalidate() {} };
+		});
+		ctx.ui.setWidget(key, undefined);
+	});
+
 	let run: { changes: Changes; start: string | null } | undefined;
 	pi.on("before_agent_start", (_event, ctx) => {
 		run = ctx.mode === "tui" ? { changes: new Changes(ctx.cwd), start: ctx.sessionManager.getLeafId() } : undefined;
@@ -36,7 +50,12 @@ export default function changes(pi: ExtensionAPI) {
 	const clear = () => { run = undefined; };
 	pi.on("agent_settled", clear);
 	pi.on("session_shutdown", clear);
-	pi.registerEntryRenderer(entryType, (entry, options, theme) => changeCard(entry.data, options, theme));
+	pi.registerEntryRenderer(entryType, (entry, _options, theme) => {
+		// Pi rebuilds the component on tool expansion. Keep this card's state on its own.
+		const fold = folds.get(entry) ?? { expanded: false };
+		folds.set(entry, fold);
+		return changeCard(entry.data, theme, tui?.mode === "fullscreen" ? fold : undefined);
+	});
 }
 
 // turn_end commits delivery cards before agent_before_settle. Stop at this run's original leaf.

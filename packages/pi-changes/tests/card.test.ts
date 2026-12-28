@@ -1,5 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
 import { changeCard } from "../card.ts";
 
@@ -8,24 +8,49 @@ const files = Array.from({ length: 7 }, (_, i) => ({
 	path: "很長的專案名稱 ".repeat(2) + i + ".ts", counts: { added: i, removed: 1 },
 }));
 
-function render(data: unknown, expanded = false, key = "alt+e", width = 80) {
-	return changeCard(data, { expanded, keyText: () => key, keyHint: () => "" }, theme)?.render(width);
+function render(data: unknown, expanded = false, width = 80) {
+	return changeCard(data, theme, { expanded })?.render(width);
 }
 
-it("counts hidden items, shows three rows and uses the configured Pi key", () => {
-	const lines = render(files)!;
+it.each([15, 80])("toggles only on an unmodified left click on the control at %i columns", width => {
+	const fold = { expanded: false };
+	const panel = changeCard(files, theme, fold)!;
+	const lines = panel.render(width);
+	const y = lines.findIndex(line => line.includes("4 more"));
+	expect(y).toBeGreaterThan(0);
+	expect(lines.join("")).not.toContain("6.ts");
 	expect(lines[0]).toContain("Changes · 7");
-	expect(lines[0]).toContain("+21 −7");
-	expect(lines[3]).toContain("2.ts");
-	expect(lines[4]).toContain("4 more  ·  alt+e");
-	expect(render(files, true)?.join("")).toContain("6.ts");
-	expect(render(files, false, "")?.join("")).toContain("6.ts");
+	if (width === 80) expect(lines[0]).toContain("+21 −7");
+	const click: TuiMouseEvent = {
+		type: "click", button: "left", x: 3, y, screenX: 3, screenY: y,
+		width, height: lines.length, alt: false, shift: false, ctrl: false,
+	};
+	for (const patch of [{ x: width - 1 }, { y: y - 1 }, { shift: true }, { button: "right" }, { type: "drag" }] as const) {
+		expect(panel.handleMouse!({ ...click, ...patch })).toBeUndefined();
+	}
+	expect(panel.handleMouse!({ ...click, type: "press" })?.handled).toBe(true);
+	expect(fold.expanded).toBe(false);
+	expect(panel.handleMouse!(click)?.render).toBe(true);
+	const expanded = panel.render(80);
+	expect(expanded.join("")).toContain("6.ts");
+	const less = expanded.findIndex(line => line.includes("Show less"));
+	expect(less).toBeGreaterThan(y);
+	panel.handleMouse!({ ...click, y: less });
+	expect(panel.render(width)).toEqual(lines);
+});
+
+it("shows the whole list without a mouse and omits controls on short cards", () => {
+	const all = changeCard(files, theme)!.render(80).join("");
+	expect(all).toContain("6.ts");
+	expect(all).not.toContain("more");
+	const short = changeCard(files.slice(0, 3), theme, { expanded: false })!.render(80).join("");
+	expect(short).not.toContain("more");
 });
 
 it("keeps both folded and expanded cards inside the viewport", () => {
 	for (const expanded of [true, false]) {
 		for (let w = 1; w <= 95; w++) {
-			for (const line of render(files, expanded, "alt+e", w)!) {
+			for (const line of render(files, expanded, w)!) {
 				expect(visibleWidth(line)).toBeLessThanOrEqual(w);
 			}
 		}

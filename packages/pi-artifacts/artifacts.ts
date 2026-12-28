@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { copyToClipboard, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { TUI } from "@earendil-works/pi-tui";
 import { card, fileSize, shorten } from "./card.ts";
 import { parseReply, readFiles } from "./declarations.ts";
 
@@ -18,6 +19,19 @@ const instructions = [
 ].join("\n");
 
 export default function artifacts(pi: ExtensionAPI) {
+	// Entry renderers lack the TUI mode. Capture Pi's live reference without leaving a widget.
+	let tui: TUI | undefined;
+	const folds = new WeakMap<object, { expanded: boolean }>();
+	pi.on("session_start", (_event, ctx) => {
+		if (ctx.mode !== "tui") return;
+		const key = entryType + "-tui-mode";
+		ctx.ui.setWidget(key, ui => {
+			tui = ui;
+			return { render: () => [], invalidate() {} };
+		});
+		ctx.ui.setWidget(key, undefined);
+	});
+
 	pi.on("before_agent_start", (event, ctx) => {
 		if (ctx.mode === "tui") event.systemPromptOptions.sections.pi_artifacts = instructions;
 	});
@@ -36,9 +50,13 @@ export default function artifacts(pi: ExtensionAPI) {
 		return { entries: [...event.entries, { type: "custom", customType: entryType, data: files }] };
 	});
 
-	pi.registerEntryRenderer(entryType, (entry, options, theme) => {
+	pi.registerEntryRenderer(entryType, (entry, _options, theme) => {
+		// Pi rebuilds the component on tool expansion. Keep this card's state on its own.
+		const fold = folds.get(entry) ?? { expanded: false };
+		folds.set(entry, fold);
 		const files = readFiles(entry.data);
-		return files.length ? card(files, theme, options) : undefined;
+		if (!files.length) return;
+		return card(files, theme, tui?.mode === "fullscreen" ? fold : undefined);
 	});
 
 	pi.registerCommand("artifacts", {

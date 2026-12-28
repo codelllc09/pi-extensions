@@ -1,9 +1,9 @@
-// Build the file metadata once per card, outside Pi's render loop.
+// Cache file metadata per card. Read folded files only on first expansion.
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { EntryRenderOptions, Theme } from "@earendil-works/pi-coding-agent";
+import type { Theme } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, hyperlink, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import type { Artifact } from "./declarations.ts";
 
@@ -16,14 +16,10 @@ export function fileSize(path: string): number | undefined {
 	}
 }
 
-export function card(files: Artifact[], theme: Theme, options?: EntryRenderOptions): Component {
-	const key = options?.keyText("app.tools.expand");
-	const shown = key && !options?.expanded ? files.slice(0, 3) : files;
-	const hidden = files.length - shown.length;
-	const more = hidden ? "▸ " + hidden + " more  ·  " + key + " to expand" : "";
+export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean }): Component {
 	const firstDir = files.length > 1 ? dirname(files[0].path) : "";
 	const shared = firstDir && files.every(file => dirname(file.path) === firstDir) ? firstDir : "";
-	const rows = shown.map(({ path, label }) => {
+	function metadata({ path, label }: Artifact) {
 		const name = basename(path);
 		const ext = extname(name);
 		const stem = basename(name, ext);
@@ -31,20 +27,38 @@ export function card(files: Artifact[], theme: Theme, options?: EntryRenderOptio
 		const key = labelKey(description);
 		const redundant = !key || key === labelKey(stem) || key === labelKey(name) || key === labelKey(ext);
 		return { path, name, ext, size: fileSize(path), label: redundant ? "" : description };
-	});
-	const nameWidth = rows.reduce((max, file) => Math.max(max, visibleWidth(file.name)), 0);
+	}
+	const preview = files.slice(0, 3).map(metadata);
+	let all: typeof preview | undefined;
 	const dim = (s: string) => theme.fg("dim", s);
 	const accent = (s: string) => theme.fg("accent", s);
 	const link = (text: string, path: string) => getCapabilities().hyperlinks
 		? hyperlink(theme.underline(text), pathToFileURL(path).href)
 		: text;
+	const toggle = fold && files.length > 3 ? fold : undefined;
+	let button: { row: number; start: number; end: number } | undefined;
 	return {
 		invalidate() {},
+		handleMouse(event) {
+			if (!toggle || !button || event.button !== "left" || event.shift || event.alt || event.ctrl) return;
+			if (event.y !== button.row || event.x < button.start || event.x >= button.end) return;
+			// Pi sends a click only when the press was handled and the pointer did not drag.
+			if (event.type === "press") return { handled: true, render: false };
+			if (event.type !== "click") return;
+			toggle.expanded = !toggle.expanded;
+			return { handled: true, render: true };
+		},
 		render(width) {
+			const more = toggle?.expanded ? "▴ Show less" : "▸ " + (files.length - 3) + " more";
+			const rows = toggle && !toggle.expanded ? preview : (all ??= preview.concat(files.slice(3).map(metadata)));
+			const nameWidth = rows.reduce((max, file) => Math.max(max, visibleWidth(file.name)), 0);
 			const w = Math.min(width, 80);
 			if (w < 18) {
 				const names = rows.map(row => truncateToWidth(row.name, w));
-				if (hidden) names.push(truncateToWidth(more, w));
+				if (toggle) {
+					button = { row: names.length, start: 0, end: Math.min(w, visibleWidth(more)) };
+					names.push(truncateToWidth(accent(more), w));
+				}
 				return names;
 			}
 			const inner = w - 4;
@@ -94,7 +108,10 @@ export function card(files: Artifact[], theme: Theme, options?: EntryRenderOptio
 					: "";
 				lines.push(row(indent + description + directory));
 			}
-			if (hidden) lines.push(row(dim(more)));
+			if (toggle) {
+				button = { row: lines.length, start: 2, end: 2 + Math.min(inner, visibleWidth(more)) };
+				lines.push(row(accent(more)));
+			}
 			lines.push(dim("╰" + "─".repeat(w - 2) + "╯"));
 			return lines;
 		},

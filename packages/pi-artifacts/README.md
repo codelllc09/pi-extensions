@@ -12,7 +12,7 @@ pi -e ./packages/pi-artifacts
 
 Ask Pi to produce a file. The extension asks the model to mark final deliverables. If it omits the declaration, no card appears.
 
-- For more than three files, use Pi’s toggle tool output key to expand or collapse the list. The card shows your configured key.
+- In fullscreen mode, click **▸ N more** or **▴ Show less** to toggle this card. Regular mode shows all files.
 - When space allows, files in one folder share a directory link in the header and take one row each.
 - The card hides repeated names and format suffixes in descriptions.
 - In terminals supporting local links, open a file by its name or its folder by the directory link.
