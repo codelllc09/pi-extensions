@@ -1,0 +1,10 @@
+---
+name: pi-changes
+description: Maintain and test the local edit and write summary card in packages/pi-changes.
+---
+
+- Observe successful Pi edit and write calls per run. Never scan the worktree, inject a prompt, or save file contents in the card.
+- Keep bounded snapshots, skip unknown totals and use Pi’s configured tool expansion key.
+- Run `npm run typecheck -w pi-changes` and `npm test -w pi-changes`.
+- Exercise edits, overwrites, reversions, failed tools, interleaved sessions and shutdown. Use isolated HOME and a fixture provider for folding and replay.
+- Verify the same commit on Linux and Windows before merge.
