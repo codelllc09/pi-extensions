@@ -14,9 +14,11 @@ Ask Pi to produce a file. The extension asks the model to mark final deliverable
 
 - In fullscreen mode, click **▸ N more** or **▴ Show less** to toggle this card. Regular mode shows all files.
 - When space allows, files in one folder share a directory link in the header and take one row each.
-- The card hides repeated names and format suffixes in descriptions.
+- The card hides descriptions that repeat a filename, even without its numeric prefix, and trims trailing format labels.
 - In terminals supporting local links, open a file by its name or its folder by the directory link.
 - Run `/artifacts` to open a file or folder or copy the absolute path. The picker lists this branch’s files, newest replies first.
-- Reopening a session with the extension reloads the cards. Missing files show **Unavailable**.
+- Reopening a session restores saved cards. Missing files show **Unavailable** or **!** in very narrow windows.
 
-The model writes a standalone line such as `:artifact[Demo video]{path="~/Videos/demo.mp4"}` at the end of its reply. A closing note can follow the declarations. The TUI hides the last group of declarations and keeps the note. For older replies without a saved card, use `/artifacts` to access declared files.
+The model marks each file on its own line, e.g. `:artifact[Demo video]{path="~/Videos/demo.mp4"}`. The TUI displays the last group of valid declarations as a card and keeps any closing note. Code examples and interrupted replies stay visible.
+
+Older replies missing a card show the declared files as links. They also appear in `/artifacts`. The saved reply stays unchanged.

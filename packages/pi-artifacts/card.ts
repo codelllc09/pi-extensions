@@ -4,8 +4,8 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { getCapabilities, hyperlink, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import type { Artifact } from "./declarations.ts";
+import { getCapabilities, hyperlink, sliceByColumn, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { pathKey, type Artifact } from "./declarations.ts";
 
 export function fileSize(path: string): number | undefined {
 	try {
@@ -18,14 +18,16 @@ export function fileSize(path: string): number | undefined {
 
 export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean }): Component {
 	const firstDir = files.length > 1 ? dirname(files[0].path) : "";
-	const shared = firstDir && files.every(file => dirname(file.path) === firstDir) ? firstDir : "";
+	const directoryKey = pathKey(firstDir);
+	const shared = firstDir && files.every(file => pathKey(dirname(file.path)) === directoryKey) ? firstDir : "";
 	function metadata({ path, label }: Artifact) {
 		const name = basename(path);
 		const ext = extname(name);
 		const stem = basename(name, ext);
 		const description = trimFormat(label, ext);
 		const key = labelKey(description);
-		const redundant = !key || key === labelKey(stem) || key === labelKey(name) || key === labelKey(ext);
+		const unnumbered = stem.replace(/^\d{1,3}[\s._–—-]+/u, "");
+		const redundant = !key || [stem, unnumbered, name, ext].some(part => key === labelKey(part));
 		return { path, name, ext, size: fileSize(path), label: redundant ? "" : description };
 	}
 	const preview = files.slice(0, 3).map(metadata);
@@ -54,7 +56,11 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 			const nameWidth = rows.reduce((max, file) => Math.max(max, visibleWidth(file.name)), 0);
 			const w = Math.min(width, 80);
 			if (w < 18) {
-				const names = rows.map(row => truncateToWidth(row.name, w));
+				const names = rows.map(file => {
+					if (file.size === undefined) return theme.fg("warning", truncateToWidth("! " + file.name, w));
+					if (w < 2) return truncateToWidth(file.name, w);
+					return link(fit(file.name, w - 1), file.path);
+				});
 				if (toggle) {
 					button = { row: names.length, start: 0, end: Math.min(w, visibleWidth(more)) };
 					names.push(truncateToWidth(accent(more), w));
@@ -69,7 +75,7 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 			const column = Math.min(nameWidth, Math.floor(inner / 2));
 			let header = dim("╭─ ") + theme.bold(accent(title)) + dim(" ");
 			if (compact) {
-				const directory = dim(truncateToWidth(shorten(shared), headerRoom - 5, "…"));
+				const directory = dim(fit(shorten(shared), headerRoom - 5));
 				header += dim("── ") + (rows.some(file => file.size !== undefined) ? link(directory, shared) : directory) + " ";
 			}
 			const rule = "─".repeat(Math.max(0, w - visibleWidth(header) - hint.length - 1));
@@ -88,25 +94,27 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 				const indent = " ".repeat(visibleWidth(badge));
 				const missing = file.size === undefined;
 				const size = file.size === undefined ? theme.fg("warning", "Unavailable") : dim(formatSize(file.size));
-				const filename = missing ? dim(name) : link(theme.bold(theme.fg("text", name)), file.path);
+				const right = w >= 32 ? "  " + size : "";
+				const display = fit(name, inner - indent.length - visibleWidth(right));
+				const filename = missing ? dim(display) : link(theme.bold(theme.fg("text", display)), file.path);
 				if (compact) {
 					const space = inner - indent.length - column - visibleWidth(size) - 4;
 					const pad = column - visibleWidth(name);
 					const description = label && pad >= 0 && space >= 4
 						? " ".repeat(pad + 2) + theme.fg("muted", truncateToWidth(label, space, "…"))
 						: "";
-					lines.push(row(badge + filename + description, "  " + size));
+					lines.push(row(badge + filename + description, right));
 					continue;
 				}
 				const folder = dirname(file.path);
-				lines.push(row(badge + filename, w >= 32 ? "  " + size : ""));
-				const directory = missing ? dim(shorten(folder)) : link(dim(shorten(folder)), folder);
+				lines.push(row(badge + filename, right));
 				if (w < 32) lines.push(row(size));
 				const room = inner - indent.length;
 				const description = label && room >= 18
 					? theme.fg("muted", truncateToWidth(label, room - 14, "…")) + dim("  ·  ")
 					: "";
-				lines.push(row(indent + description + directory));
+				const location = dim(fit(shorten(folder), room - visibleWidth(description)));
+				lines.push(row(indent + description + (missing ? location : link(location, folder))));
 			}
 			if (toggle) {
 				button = { row: lines.length, start: 2, end: 2 + Math.min(inner, visibleWidth(more)) };
@@ -116,6 +124,15 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 			return lines;
 		},
 	};
+}
+
+// Keep the start and the distinguishing suffix, cutting only at terminal cell boundaries.
+function fit(text: string, width: number) {
+	const total = visibleWidth(text);
+	if (total <= width) return text;
+	const head = sliceByColumn(text, 0, Math.floor(width / 3), true);
+	const tail = width - visibleWidth(head) - 1;
+	return head + "…" + sliceByColumn(text, total - tail, tail, true);
 }
 
 // Strip a standalone format suffix only. Keep words like "JSON" inside a description.
@@ -132,7 +149,9 @@ function labelKey(text: string): string {
 
 export function shorten(path: string): string {
 	const home = homedir();
-	return path === home || path.startsWith(home + sep) ? "~" + path.slice(home.length) : path;
+	const key = pathKey(path);
+	const root = pathKey(home);
+	return key === root || key.startsWith(root + sep) ? "~" + path.slice(home.length) : path;
 }
 
 export function formatSize(bytes: number): string {

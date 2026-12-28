@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -46,6 +46,32 @@ it("respects terminal width and closes truncated links", () => {
 	}
 });
 
+it("keeps the distinguishing directory and filename suffixes clickable", () => {
+	const root = join(dir, "工作資料夾".repeat(4));
+	const files = ["第一版", "修訂版"].map(folder => {
+		const parent = join(root, folder);
+		mkdirSync(parent, { recursive: true });
+		const path = join(parent, "年度報告".repeat(6) + "-2026.pdf");
+		writeFileSync(path, "text");
+		return { path, label: "" };
+	});
+	const lines = card(files, theme).render(42);
+	expect(stripTerminalSequences(lines[1])).toContain("2026.pdf");
+	expect(stripTerminalSequences(lines[2])).toContain("第一版");
+	expect(stripTerminalSequences(lines[5])).toContain("修訂版");
+	expect(getOsc8LinkAtColumn(lines[1], 10)).toBe(pathToFileURL(files[0].path).href);
+	expect(getOsc8LinkAtColumn(lines[5], 10)).toBe(pathToFileURL(join(root, "修訂版")).href);
+});
+
+it("preserves file links and flags missing files in a narrow window", () => {
+	const path = join(dir, "資料檔案.txt");
+	writeFileSync(path, "text");
+	const lines = card([{ path, label: "" }, { path: join(dir, "gone"), label: "" }], theme).render(17);
+	expect(getOsc8LinkAtColumn(lines[0], 1)).toBe(pathToFileURL(path).href);
+	expect(stripTerminalSequences(lines[1])).toContain("!");
+	expect(lines[1]).not.toContain("\x1b]8;");
+});
+
 it("identifies missing files and directories without misleading links", () => {
 	const path = join(dir, "missing.pdf");
 	expect(fileSize(path)).toBeUndefined();
@@ -62,6 +88,7 @@ it.each([
 	["demo_video.mp4", "Demo video"],
 	["demo.pdf", "PDF"],
 	["notes.md", "notes.md"],
+	["01-工作計劃.txt", "工作計劃"],
 ])("omits the repeated label and separator for %s", (name, label) => {
 	const path = join(dir, name);
 	writeFileSync(path, "");

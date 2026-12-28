@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
@@ -55,6 +56,14 @@ it("keeps both folded and expanded cards inside the viewport", () => {
 			}
 		}
 	}
+});
+
+it.each([17, 52, 80])("keeps distinct path suffixes at %i columns", width => {
+	const path = "測試專案".repeat(12);
+	const changes = ["a.ts", "b.ts"].map(name => ({ path: join(path, name), counts: { added: 1, removed: 0 } }));
+	const lines = render(changes, false, width)!;
+	expect(lines[1]).toContain("a.ts");
+	expect(lines[2]).toContain("b.ts");
 });
 
 it("rejects unsafe replay data and does not present partial totals", () => {

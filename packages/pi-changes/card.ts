@@ -1,6 +1,6 @@
 // Render plain paths and counts only. Keep totals independent of the visible rows.
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { sliceByColumn, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import type { Change } from "./stats.ts";
 
 export function changeCard(data: unknown, theme: Theme, fold?: { expanded: boolean }): Component | undefined {
@@ -40,7 +40,10 @@ export function changeCard(data: unknown, theme: Theme, fold?: { expanded: boole
 			const w = Math.min(width, 80);
 			const inner = w - 4;
 			if (inner < visibleWidth(title) + visibleWidth(summary) + 3) {
-				const lines = [title + " " + summary, ...shown.map(file => numbers(file.counts) + " " + file.path)];
+				const lines = [title + " " + summary, ...shown.map(file => {
+					const counts = numbers(file.counts);
+					return counts + " " + fitPath(file.path, w - visibleWidth(counts) - 1);
+				})];
 				if (toggle) {
 					button = { row: lines.length, start: 0, end: Math.min(w, visibleWidth(more)) };
 					lines.push(theme.fg("accent", more));
@@ -51,7 +54,8 @@ export function changeCard(data: unknown, theme: Theme, fold?: { expanded: boole
 			const lines = [dim("╭─ ") + title + dim(" " + rule + " ") + summary + dim(" ╮")];
 			for (const file of shown) {
 				const counts = truncateToWidth(numbers(file.counts), inner - 3, "…");
-				const path = truncateToWidth(file.path, inner - visibleWidth(counts) - 1, "…", true);
+				const room = inner - visibleWidth(counts) - 1;
+				const path = truncateToWidth(fitPath(file.path, room), room, "…", true);
 				lines.push(dim("│ ") + path + " " + counts + dim(" │"));
 			}
 			if (toggle) {
@@ -62,6 +66,12 @@ export function changeCard(data: unknown, theme: Theme, fold?: { expanded: boole
 			return lines;
 		},
 	};
+}
+
+function fitPath(path: string, width: number) {
+	if (width < 1) return "";
+	const total = visibleWidth(path);
+	return total <= width ? path : "…" + sliceByColumn(path, total - width + 1, width - 1, true);
 }
 
 function validChange(value: unknown): value is Change {
