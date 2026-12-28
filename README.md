@@ -14,7 +14,6 @@ Monorepo for [Pi](https://pi.dev) extensions.
 | [`pi-session-topics`](packages/pi-session-topics) | session topic + rolling Last-3 summary chips for the footer |
 | [`pi-stderr-guard`](packages/pi-stderr-guard) | flags read-only shell checks that discard stderr, so an empty output is not mistaken for absent |
 | [`pi-taskwatcher`](packages/pi-taskwatcher) | progress chips for background tasks, auto-detached bash, hung-tool watchdog, wake-ups |
-| [`pi-write-guard`](packages/pi-write-guard) | read-before-write for the `write` tool: no overwriting an unseen or changed file |
 
 ## Recommended third-party packages
 

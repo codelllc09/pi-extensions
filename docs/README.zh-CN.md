@@ -14,7 +14,6 @@
 | [`pi-session-topics`](../packages/pi-session-topics) | 底栏的会话主题 + 滚动的最近 3 条摘要 chip |
 | [`pi-stderr-guard`](../packages/pi-stderr-guard) | 只读检查命令丢弃 stderr 时提醒，避免把空输出当成不存在 |
 | [`pi-taskwatcher`](../packages/pi-taskwatcher) | 后台任务进度 chip、bash 自动转后台、卡死工具看门狗、唤醒 |
-| [`pi-write-guard`](../packages/pi-write-guard) | `write` 工具先读后写：不许覆盖没读过或读后变过的文件 |
 
 ## 推荐安装的第三方包
 

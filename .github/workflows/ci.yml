@@ -24,7 +24,6 @@ jobs:
         -w packages/pi-quote-blocks
         -w packages/pi-session-topics
         -w packages/pi-stderr-guard
-        -w packages/pi-write-guard
         -w packages/pi-artifact-cards
         -w packages/pi-audio-input
         -w packages/pi-taskwatcher
@@ -52,8 +51,6 @@ jobs:
       - run: npm test -w packages/pi-session-topics
         if: *installed
       - run: npm test -w packages/pi-stderr-guard
-        if: *installed
-      - run: npm test -w packages/pi-write-guard
         if: *installed
       - run: npm test -w packages/pi-artifact-cards
         if: *installed
