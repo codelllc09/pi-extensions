@@ -7,13 +7,32 @@ const path = join(tmpdir(), "交付 (1) #1.mp4");
 const marker = ':artifact[錄影]{path="' + path + '"}';
 
 describe("output declarations", () => {
-	it("accepts only a trailing group, preserving the body", () => {
+	it("accepts the last group and preserves earlier examples", () => {
 		const body = "Intro\n\n" + marker + "\n\nMore text";
 		expect(parseReply(body + "\n\n" + marker + '\n\n:artifact{path="~/example.gif"}\n')).toEqual({
 			body,
 			files: [{ path, label: "錄影" }, { path: join(homedir(), "example.gif"), label: "" }],
 		});
 		expect(parseReply("Done\r\n" + marker).body).toBe("Done");
+	});
+
+	it("keeps prose after a declaration, even when streaming", () => {
+		const body = "生成完成。\n\n" + marker + "\n\n補充說明。\n第二行。";
+		for (const streaming of [false, true]) {
+			expect(parseReply(body, streaming)).toEqual({
+				body: "生成完成。\n\n補充說明。\n第二行。",
+				files: [{ path, label: "錄影" }],
+			});
+		}
+		expect(parseReply(marker + "\r\nNote").body).toBe("Note");
+		expect(parseReply("Done\n" + marker + "\nNote").body).toBe("Done\nNote");
+	});
+
+	it("ignores declarations inside fenced examples following real files", () => {
+		const example = "~~~md\n:artifact{path=\"~/example.gif\"}\n~~~";
+		const text = marker + "\n\nExample\n" + example;
+		expect(parseReply(text)).toEqual({ body: "Example\n" + example, files: [{ path, label: "錄影" }] });
+		expect(parseReply(example + "\n\nNote").files).toEqual([]);
 	});
 
 	it.each([

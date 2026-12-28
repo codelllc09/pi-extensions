@@ -44,8 +44,7 @@ export default function artifacts(pi: ExtensionAPI) {
 		const message = event.message;
 		if (ctx.mode !== "tui" || event.outcome !== "completed" || event.toolResults.length ||
 			message.role !== "assistant" || message.stopReason !== "stop") return;
-		const files = readFiles(message.content.flatMap(block =>
-			block.type === "text" ? parseReply(block.text.trim()).files : []));
+		const files = readFiles(declarations(message.content));
 		if (!files.length) return;
 		return { entries: [...event.entries, { type: "custom", customType: entryType, data: files }] };
 	});
@@ -65,10 +64,21 @@ export default function artifacts(pi: ExtensionAPI) {
 	});
 }
 
+function declarations(content: { type: string; text?: string }[]) {
+	return content.flatMap(block =>
+		block.type === "text" && block.text ? parseReply(block.text.trim()).files : []);
+}
+
 async function chooseFile(ctx: ExtensionContext) {
 	if (ctx.mode !== "tui") return;
-	const files = readFiles(ctx.sessionManager.getBranch().toReversed().flatMap(entry =>
-		entry.type === "custom" && entry.customType === entryType && Array.isArray(entry.data) ? entry.data : []));
+	// Older replies can contain declarations without a saved card. Recover them on demand.
+	const files = readFiles(ctx.sessionManager.getBranch().toReversed().flatMap(entry => {
+		if (entry.type === "custom" && entry.customType === entryType && Array.isArray(entry.data)) return entry.data;
+		if (entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "stop") {
+			return declarations(entry.message.content);
+		}
+		return [];
+	}));
 	if (!files.length) return ctx.ui.notify("No files in this branch.", "info");
 
 	const choices = files.map(file => shorten(file.path));

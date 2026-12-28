@@ -55,6 +55,35 @@ it("adds one deduplicated card after earlier proposals, leaving the reply intact
 	expect(render({ data: [null] }, {}, {})).toBeUndefined();
 });
 
+it("renders a five-file group followed by a closing paragraph and keeps the original message", () => {
+	const { end, transform } = load();
+	const names = ["咖啡", "計劃", "讀書", "旅行", "運維"];
+	const paths = names.map(name => join(tmpdir(), name + ".md"));
+	const group = paths.map((path, i) => ':artifact[' + names[i] + ']{path="' + path + '"}').join("\n");
+	const reply = "已生成五個檔案。\n\n" + group + "\n\n可直接拿去做測試。";
+	const content = [{ type: "text", text: reply }];
+	const result = end({ ...turn, message: { ...message, content } }, ui);
+	expect(result?.entries[0].data).toEqual(paths.map((path, i) => ({ path, label: names[i] })));
+	expect(transform[0](reply, { isStreaming: false })).toBe("已生成五個檔案。\n\n可直接拿去做測試。");
+	expect(content[0].text).toBe(reply);
+});
+
+it("recovers missed deliveries from completed replies in the active branch without changing history", async () => {
+	const { command } = load();
+	const reply = { ...message, content: [{ type: "text", text: text + "\n\nNote" }] };
+	const other = { ...reply, content: [{ type: "text", text: text.replace("one.mp4", "other.mp4") }] };
+	const branch = [
+		{ type: "message", message: reply },
+		{ type: "message", message: { ...other, stopReason: "aborted" } },
+		{ type: "message", message: { ...other, role: "user" } },
+	];
+	const select = vi.fn().mockResolvedValue(undefined);
+	const notify = vi.fn();
+	await command("", { mode: "tui", sessionManager: { getBranch: () => branch }, ui: { select, notify } });
+	expect(select).toHaveBeenCalledWith(expect.stringContaining("one.mp4"), ["Open file", "Open folder", "Copy path"]);
+	expect(branch).toHaveLength(3);
+});
+
 it("skips tool turns, errors, aborted output, other modes and ordinary paths", () => {
 	const { end } = load();
 	for (const patch of [

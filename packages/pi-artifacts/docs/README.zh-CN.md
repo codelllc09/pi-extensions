@@ -19,4 +19,4 @@ pi -e ./packages/pi-artifacts
 - 输入 `/artifacts` 打开文件、打开目录或复制绝对路径。列表按回复从新到旧展示当前会话分支的文件。
 - 加载插件后重开会话可恢复卡片。文件失效时显示 **Unavailable**。
 
-模型在回复末尾单独写一行，如 `:artifact[演示视频]{path="~/Videos/demo.mp4"}`。终端界面隐藏标记，原始回复保留。
+模型在回复末尾单独写一行，如 `:artifact[演示视频]{path="~/Videos/demo.mp4"}`。标记后可附说明。终端界面隐藏最后一组标记，保留说明。旧回复没保存卡片时，可用 `/artifacts` 访问已标记的文件。

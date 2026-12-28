@@ -19,4 +19,4 @@ Ask Pi to produce a file. The extension asks the model to mark final deliverable
 - Run `/artifacts` to open a file or folder or copy the absolute path. The picker lists this branch’s files, newest replies first.
 - Reopening a session with the extension reloads the cards. Missing files show **Unavailable**.
 
-The model writes a standalone line such as `:artifact[Demo video]{path="~/Videos/demo.mp4"}` at the end of its reply. The TUI hides the declaration. The original reply retains it.
+The model writes a standalone line such as `:artifact[Demo video]{path="~/Videos/demo.mp4"}` at the end of its reply. A closing note can follow the declarations. The TUI hides the last group of declarations and keeps the note. For older replies without a saved card, use `/artifacts` to access declared files.
