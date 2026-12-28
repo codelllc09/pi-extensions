@@ -16,10 +16,6 @@ Monorepo for [Pi](https://pi.dev) extensions.
 | [`pi-taskwatcher`](packages/pi-taskwatcher) | progress chips for background tasks, auto-detached bash, hung-tool watchdog, wake-ups |
 | [`pi-write-guard`](packages/pi-write-guard) | read-before-write for the `write` tool: no overwriting an unseen or changed file |
 
-## Unmaintained packages
-
-- [`pi-transcribe`](packages/pi-transcribe) turns speech into timestamped text. [Install it separately](packages/pi-transcribe#install).
-
 ## Recommended third-party packages
 
 Not maintained here; install with `pi install npm:<name>`.

@@ -15,7 +15,7 @@ source "$PWD/install-common.sh"
 usage() {
 	cat <<EOF
 usage: $0 [--checkout] [-n]
-  Installs maintained packages only. Skips pi-transcribe in both modes.
+  Installs maintained packages only.
   (default)   published packages from npm, private ones from ./packages/<name>
   --checkout  install maintained packages from this checkout
   -n          print the commands without running them
@@ -38,7 +38,6 @@ total=0
 for dir in packages/*; do
 	[[ -f "$dir/package.json" ]] || continue
 	name=${dir##*/}
-	[[ $name == pi-transcribe ]] && continue
 	if [[ $mode == npm ]] && ! grep -q '"private": *true' "$dir/package.json"; then
 		src="npm:$name"
 	else

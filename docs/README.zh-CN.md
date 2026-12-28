@@ -16,10 +16,6 @@
 | [`pi-taskwatcher`](../packages/pi-taskwatcher) | 后台任务进度 chip、bash 自动转后台、卡死工具看门狗、唤醒 |
 | [`pi-write-guard`](../packages/pi-write-guard) | `write` 工具先读后写：不许覆盖没读过或读后变过的文件 |
 
-## 已停止维护的包
-
-- [`pi-transcribe`](../packages/pi-transcribe) 把语音转成带时间戳的文本。可[单独安装](../packages/pi-transcribe/docs/README.zh-CN.md#安装)。
-
 ## 推荐安装的第三方包
 
 不在本仓维护；用 `pi install npm:<name>` 安装。

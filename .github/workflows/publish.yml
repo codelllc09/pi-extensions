@@ -24,10 +24,6 @@ jobs:
         with:
           node-version: 24 # trusted publishing needs npm>=11.5.1 / node>=22.14
           registry-url: https://registry.npmjs.org
-      # pi-transcribe's prepublishOnly runs Python.
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.14"
       - name: Resolve the package directory from the tag or the input
         id: pkg
         run: |
