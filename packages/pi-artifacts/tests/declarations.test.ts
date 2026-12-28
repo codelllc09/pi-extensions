@@ -247,6 +247,17 @@ describe("output declarations", () => {
 		expect(pathKey("Reports", "linux")).not.toBe(pathKey("reports", "linux"));
 	});
 
+	it("accepts only known status values from saved entries and none from the model", () => {
+		const data = { label: "NEW: report", path };
+		for (const status of ["new", "modified"]) {
+			expect(readFiles([{ ...data, status }])).toEqual([{ ...data, status }]);
+		}
+		for (const status of ["", null, "\x1b[32mNEW", "NEW", "created", {}]) {
+			expect(readFiles([{ ...data, status }])).toEqual([data]);
+		}
+		expect(parseReply(marker.replace("錄影", data.label)).files).toEqual([data]);
+	});
+
 	it("deduplicates and validates replayed entries", () => {
 		const file = { label: "first", path };
 		expect(readFiles([null, {}, file, { ...file, label: "duplicate" },

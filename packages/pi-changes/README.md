@@ -10,6 +10,8 @@ From the repository root:
 pi -e ./packages/pi-changes
 ```
 
+- **NEW** means a path was absent before a successful write. **MOD** means an existing file changed. An unchanged or unverified file has no badge. Narrow windows may hide the column.
+- With `pi-artifacts`, a delivered file shows its badge on the Files card. A queued follow-up starts fresh for that file.
 - Files delivered by `pi-artifacts` in the same run are excluded from the list and totals. An empty list hides the card.
 - On replay, `pi-artifacts` can recover missed files. They drop out of the summary in the original session and working directory. Forks retain the saved summary.
 - Each file appears once. Counts compare the original and final text when available. Restored text drops out.
@@ -18,4 +20,4 @@ pi -e ./packages/pi-changes
 - The card appears once after all follow-ups finish. Aborted runs have no card.
 - Only the final tool status counts. Shell commands and other tools are outside the summary.
 
-The extension reads bounded local snapshots in memory. Its session entry stores only paths and line counts.
+The extension compares bounded snapshots per path. Concurrent writes by other processes between observations can affect the result. Session entries store only paths, statuses and line counts.

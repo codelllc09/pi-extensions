@@ -6,6 +6,7 @@ import { Marked } from "@earendil-works/pi-tui";
 export interface Artifact {
 	label: string;
 	path: string;
+	status?: "new" | "modified";
 }
 
 const marker = /^:artifact(?:\[([^\r\n]*)\])?\{path="([^"]+)"\}$/;
@@ -158,7 +159,10 @@ export function readFiles(data: unknown): Artifact[] {
 		const path = localPath(item.path);
 		if (!path) continue;
 		const key = pathKey(path);
-		if (!files.has(key)) files.set(key, { path, label: item.label });
+		if (files.has(key)) continue;
+		const file: Artifact = { path, label: item.label };
+		if (item.status === "new" || item.status === "modified") file.status = item.status;
+		files.set(key, file);
 	}
 	return [...files.values()];
 }

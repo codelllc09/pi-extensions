@@ -23,15 +23,15 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 	const firstDir = files.length > 1 ? dirname(files[0].path) : "";
 	const directoryKey = pathKey(firstDir);
 	const shared = firstDir && files.every(file => pathKey(dirname(file.path)) === directoryKey) ? firstDir : "";
-	function metadata({ path, label }: Artifact) {
+	function metadata({ path, label, status }: Artifact) {
 		const name = basename(path);
 		const ext = extname(name);
 		const stem = basename(name, ext);
-		const description = trimFormat(label, ext);
+		const description = trimFormat(trimAction(label), ext);
 		const key = labelKey(description);
 		const unnumbered = stem.replace(/^\d{1,3}[\s._–—-]+/u, "");
 		const redundant = !key || [stem, unnumbered, name, ext].some(part => key === labelKey(part));
-		return { path, name, ext, size: fileSize(path), label: redundant ? "" : description };
+		return { path, name, ext, status, size: fileSize(path), label: redundant ? "" : description };
 	}
 	const dim = (s: string) => theme.fg("dim", s);
 	const accent = (s: string) => theme.fg("accent", s);
@@ -39,8 +39,8 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 		? hyperlink(theme.underline(text), pathToFileURL(path).href)
 		: text;
 	const toggle = fold && files.length > 3 ? fold : undefined;
-	const readRows = () => (toggle && !toggle.expanded ? files.slice(0, 3) : files).map(metadata);
-	let rows = readRows();
+	const preview = files.slice(0, 3);
+	let rows: ReturnType<typeof metadata>[] = [];
 	let button: { row: number; start: number; end: number } | undefined;
 	return {
 		invalidate() {},
@@ -57,11 +57,14 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 			if (event.type !== "click") return;
 			clicks.last = { x: event.screenX, y: event.screenY, time: Date.now() };
 			toggle.expanded = !toggle.expanded;
-			rows = readRows();
 			return { handled: true, render: true };
 		},
 		render(width) {
+			// A click can reach another component for this same entry during a Pi rebuild.
+			const shown = toggle && !toggle.expanded ? preview : files;
+			if (rows.length !== shown.length) rows = shown.map(metadata);
 			const more = toggle?.expanded ? "▴ Show less" : "▸ " + (files.length - 3) + " more";
+			const showStatus = rows.some(file => file.status === "new" || file.status === "modified");
 			const fileLabel = clipper(rows.map(file => file.name));
 			const folderLabel = clipper(rows.map(file => shorten(dirname(file.path))));
 			const nameWidth = rows.reduce((max, file) => Math.max(max, visibleWidth(file.name)), 0);
@@ -113,7 +116,12 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 				if (i && !compact) lines.push(dim("├" + "─".repeat(w - 2) + "┤"));
 				const { name, label, ext } = file;
 				const kind = ext.slice(1).toUpperCase() || "FILE";
-				const badge = w >= 42 ? accent(truncateToWidth(kind, 5, "…", true)) + "  " : "";
+				const status = file.status === "new" ? theme.fg("success", "NEW")
+					: file.status === "modified" ? theme.fg("warning", "MOD") : "   ";
+				const type = w >= 42 ? accent(truncateToWidth(kind, 5, "…", true)) + "  " : "";
+				const state = showStatus ? status + "  " : "";
+				const besideSize = w >= 20 && w < 32;
+				const badge = (besideSize ? "" : state) + type;
 				const indent = " ".repeat(visibleWidth(badge));
 				const missing = file.size === undefined;
 				const size = file.size === undefined ? theme.fg("warning", "Unavailable") : dim(formatSize(file.size));
@@ -131,7 +139,7 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 				}
 				const folder = dirname(file.path);
 				lines.push(row(badge + filename, right));
-				if (w < 32) lines.push(row(size));
+				if (w < 32) lines.push(row((besideSize ? state : "") + size));
 				const room = inner - indent.length;
 				const description = label && room >= 18
 					? theme.fg("muted", truncateToWidth(label, room - 14, "…")) + dim("  ·  ")
@@ -176,7 +184,9 @@ function clipper(values: string[]) {
 				group.sort();
 				for (const [i, text] of group.entries()) {
 					const similar = Math.max(sharedWidth(text, group[i - 1]), sharedWidth(text, group[i + 1]));
-					const offset = Math.max(1, similar - Math.floor(width / 6));
+					// Reserve two cells in the clipped head for the first differing glyph.
+					const context = Math.min(Math.floor(width / 6), Math.floor((width - 1) / 3) - 2);
+					const offset = Math.max(0, similar - context);
 					const start = Math.min(offset, Math.max(0, visibleWidth(text) - width + 1));
 					const rest = sliceByColumn(text, start, visibleWidth(text), true);
 					labels.set(text, "…" + fit(rest, width - 1));
@@ -188,10 +198,14 @@ function clipper(values: string[]) {
 	};
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function sharedWidth(text: string, other = "") {
 	let i = 0;
 	while (i < text.length && text[i] === other[i]) i++;
-	return visibleWidth(text.slice(0, i));
+	// The first differing code unit can be inside one visible character.
+	const start = graphemes.segment(text).containing(i)?.index ?? i;
+	return visibleWidth(text.slice(0, start));
 }
 
 function fit(text: string, width: number) {
@@ -200,6 +214,14 @@ function fit(text: string, width: number) {
 	const head = sliceByColumn(text, 0, Math.floor(width / 3), true);
 	const tail = width - visibleWidth(head) - 1;
 	return head + "…" + sliceByColumn(text, total - tail, tail, true);
+}
+
+// Suppress action prefixes in descriptions, including those saved by older versions.
+function trimAction(label: string) {
+	return label
+		.replace(/^\[(?:new|mod|modified|created)\]\s*/i, "")
+		.replace(/^已?(?:新建|新增|[创創]建|建立|修改|更新)(?:\s*[:：]|\s+|$)\s*/, "")
+		.replace(/^(?:new|mod|added|created|modified|updated)\s*(?:[:：]|[-–—]\s|$)\s*/i, "");
 }
 
 // Strip a standalone format suffix only. Keep words like "JSON" inside a description.

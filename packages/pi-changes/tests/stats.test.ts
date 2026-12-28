@@ -19,6 +19,132 @@ function write(path: string, text: string) {
 	run.finish("id", path);
 }
 
+it("classifies from the first and last contents rather than the operation or line totals", () => {
+	writeFileSync(join(cwd, "existing"), "");
+	write("existing", "filled");
+	write("created", "");
+	write("created", "filled");
+	write("empty", "");
+	expect(run.summary().map(({ path, status }) => [path, status])).toEqual([
+		["existing", "modified"], ["created", "new"], ["empty", "new"],
+	]);
+	expect(run.status(join(cwd, "existing"))).toBe("modified");
+	expect(run.status(join(cwd, "created"))).toBe("new");
+	expect(run.status(join(cwd, "untouched"))).toBeUndefined();
+	write("existing", "");
+	expect(run.status(join(cwd, "existing"))).toBeUndefined();
+	expect(run.summary().map(file => file.path)).toEqual(["created", "empty"]);
+});
+
+it("keeps presence and byte evidence even when line counts are unavailable", () => {
+	writeFileSync(join(cwd, "same"), "a".repeat(300000));
+	writeFileSync(join(cwd, "resized"), "a".repeat(300000));
+	writeFileSync(join(cwd, "binary"), "\0original");
+	write("new", "b".repeat(300000));
+	write("same", "b".repeat(300000));
+	write("resized", "b".repeat(300001));
+	write("binary", "\0modified");
+	expect(run.summary().map(file => [file.path, file.status, file.counts])).toEqual([
+		["new", "new", null], ["same", undefined, null], ["resized", "modified", null], ["binary", "modified", null],
+	]);
+	write("binary", "\0original");
+	expect(run.status(join(cwd, "binary"))).toBeUndefined();
+	expect(run.summary().some(file => file.path === "binary")).toBe(false);
+});
+
+it("never infers new from an edit or a target that disappeared", () => {
+	run.begin("a", "edited");
+	writeFileSync(join(cwd, "edited"), "data");
+	run.finish("a", "edited", undefined, "edit");
+	expect(run.status(join(cwd, "edited"))).toBeUndefined();
+	const missing = join(cwd, "missing");
+	writeFileSync(missing, "data");
+	run.begin("b", missing);
+	rmSync(missing);
+	run.finish("b", missing);
+	expect(run.status(missing)).toBeUndefined();
+});
+
+it.each([false, true])("keeps the baseline when an overlapping edit finishes first (%s)", existing => {
+	const path = join(cwd, "doc");
+	if (existing) writeFileSync(path, "prior\n");
+	run.begin("w", path);
+	writeFileSync(path, "first\n");
+	run.begin("e", path);
+	writeFileSync(path, "second\nthird\n");
+	run.finish("e", path, { diff: "-1 first\n+1 second\n+2 third" }, "edit");
+	run.finish("w", path);
+	expect(run.summary()).toEqual([{
+		path: "doc", status: existing ? "modified" : "new", counts: { added: 2, removed: existing ? 1 : 0 },
+	}]);
+});
+
+it("keeps a confirmed creation when write and edit both start before the file exists", () => {
+	const path = join(cwd, "doc");
+	run.begin("w", path);
+	run.begin("e", path);
+	writeFileSync(path, "first\n");
+	run.finish("w", path);
+	writeFileSync(path, "second\nthird\n");
+	run.finish("e", path, { diff: "-1 first\n+1 second\n+2 third" }, "edit");
+	expect(run.summary()).toEqual([{ path: "doc", status: "new", counts: { added: 2, removed: 0 } }]);
+});
+
+it.each([false, true])("keeps a saved baseline across a later out-of-order batch (%s)", existing => {
+	const path = join(cwd, "doc");
+	if (existing) writeFileSync(path, "prior\n");
+	write("doc", "temp\n");
+	run.begin("b", path);
+	writeFileSync(path, "second\n");
+	run.begin("c", path);
+	writeFileSync(path, "final\nsecond\n");
+	run.finish("c", path);
+	run.finish("b", path);
+	expect(run.summary()).toEqual([{
+		path: "doc", status: existing ? "modified" : "new", counts: { added: 2, removed: existing ? 1 : 0 },
+	}]);
+});
+
+it.each([false, true])("keeps the earliest successful observation through overlapping batches (%s)", restore => {
+	const path = join(cwd, "doc");
+	if (restore) writeFileSync(path, "original");
+	run.begin("a", path);
+	writeFileSync(path, "temp");
+	run.begin("b", path);
+	run.finish("a", path);
+	writeFileSync(path, "second");
+	run.begin("c", path);
+	writeFileSync(path, restore ? "original" : "final\nsecond\n");
+	run.finish("c", path);
+	run.finish("b", path);
+	expect(run.summary()).toEqual(restore ? [] : [{ path: "doc", status: "new", counts: { added: 2, removed: 0 } }]);
+});
+
+it("releases failed observations without marking the next write as a creation", () => {
+	const path = join(cwd, "doc");
+	run.begin("failed", path);
+	writeFileSync(path, "external");
+	run.begin("success", path);
+	run.discard("failed");
+	writeFileSync(path, "edited");
+	run.finish("success", path);
+	expect(run.summary()).toEqual([{ path: "doc", status: "modified", counts: { added: 1, removed: 1 } }]);
+});
+
+it("keeps the original presence when the read budget runs out between writes", () => {
+	// The first three observations cost 32 bytes. Each of the next 32 costs 256 KiB minus one.
+	write("doc", "a".repeat(17));
+	writeFileSync(join(cwd, "existing"), "original");
+	write("existing", "temp");
+	const chunk = "a".repeat(256 * 1024 - 2);
+	for (let i = 0; i < 17; i++) write("large", chunk);
+	write("doc", "last");
+	write("existing", "last");
+	expect(run.status(join(cwd, "doc"))).toBe("new");
+	expect(run.status(join(cwd, "existing"))).toBe("modified");
+	expect(run.summary().find(file => file.path === "doc")?.counts).toBeNull();
+});
+
 it("counts only net changes and drops restored and unchanged files", () => {
 	writeFileSync(join(cwd, "one"), "header\noriginal\n");
 	write("one", "header\ntemp\ntemp\n");
@@ -26,8 +152,8 @@ it("counts only net changes and drops restored and unchanged files", () => {
 	write("two", "test");
 	write("two", "new\nlines");
 	expect(run.summary()).toEqual([
-		{ path: "one", counts: { added: 1, removed: 1 } },
-		{ path: "two", counts: { added: 2, removed: 0 } },
+		{ path: "one", status: "modified", counts: { added: 1, removed: 1 } },
+		{ path: "two", status: "new", counts: { added: 2, removed: 0 } },
 	]);
 	write("one", "header\noriginal\n");
 	write("one", "header\noriginal\n");
@@ -43,7 +169,7 @@ it("tracks parallel calls by id, ignoring failed, blocked and redirected calls",
 	writeFileSync(join(cwd, "two"), "data\n");
 	run.finish("b", "two");
 	run.finish("a", "different");
-	expect(run.summary()).toEqual([{ path: "two", counts: { added: 1, removed: 0 } }]);
+	expect(run.summary()).toEqual([{ path: "two", status: "new", counts: { added: 1, removed: 0 } }]);
 });
 
 it("does not count two parallel writes to the same path twice", () => {
@@ -55,7 +181,7 @@ it("does not count two parallel writes to the same path twice", () => {
 	run.finish("a", "one");
 	writeFileSync(path, "v3\nv4\n");
 	run.finish("b", path);
-	expect(run.summary()).toEqual([{ path: "one", counts: { added: 2, removed: 1 } }]);
+	expect(run.summary()).toEqual([{ path: "one", status: "modified", counts: { added: 2, removed: 1 } }]);
 });
 
 it("keeps the original snapshot across parallel writes that briefly restore it", () => {
@@ -69,7 +195,7 @@ it("keeps the original snapshot across parallel writes that briefly restore it",
 	expect(run.summary()).toEqual([]);
 	writeFileSync(path, "next");
 	run.finish("b", "one");
-	expect(run.summary()).toEqual([{ path: "one", counts: { added: 1, removed: 1 } }]);
+	expect(run.summary()).toEqual([{ path: "one", status: "modified", counts: { added: 1, removed: 1 } }]);
 });
 
 it("keeps net counts across a second parallel batch for a new file", () => {
@@ -80,7 +206,7 @@ it("keeps net counts across a second parallel batch for a new file", () => {
 	run.finish("a", "one");
 	writeFileSync(join(cwd, "one"), "final\nversion");
 	run.finish("b", "one");
-	expect(run.summary()).toEqual([{ path: "one", counts: { added: 2, removed: 0 } }]);
+	expect(run.summary()).toEqual([{ path: "one", status: "new", counts: { added: 2, removed: 0 } }]);
 });
 
 it("avoids attributing another writer's intervening lines to Pi", () => {
@@ -92,7 +218,7 @@ it("avoids attributing another writer's intervening lines to Pi", () => {
 
 it("distinguishes a new empty file from an unchanged file", () => {
 	write("empty", "");
-	expect(run.summary()).toEqual([{ path: "empty", counts: { added: 0, removed: 0 } }]);
+	expect(run.summary()).toEqual([{ path: "empty", status: "new", counts: { added: 0, removed: 0 } }]);
 });
 
 it("uses Pi's edit counts for a single large edit, skips unknown counts and stores no text", () => {
@@ -102,8 +228,8 @@ it("uses Pi's edit counts for a single large edit, skips unknown counts and stor
 	run.finish("id", path, { diff: "-1 before\n+1 after\n+2 more" });
 	write("binary", "\0opaque");
 	expect(run.summary()).toEqual([
-		{ path: "large", counts: { added: 2, removed: 1 } },
-		{ path: "binary", counts: null },
+		{ path: "large", status: "modified", counts: { added: 2, removed: 1 } },
+		{ path: "binary", status: "new", counts: null },
 	]);
 });
 

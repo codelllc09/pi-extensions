@@ -43,6 +43,62 @@ it.each([15, 80])("toggles only on an unmodified left click on the control at %i
 	expect(panel.render(width)).toEqual(lines);
 });
 
+it("aligns known statuses, leaves unknown ones blank and keeps totals and width", () => {
+	const data = [
+		{ ...files[0], path: "a.ts", status: "new" },
+		{ ...files[1], path: "b.ts", status: "modified" },
+		{ ...files[2], path: "c.ts", status: "invalid" },
+		{ ...files[3], path: "d.ts" },
+	];
+	const lines = render(data, true)!;
+	expect(lines[0]).toContain("+6 −4");
+	expect(lines[1]).toMatch(/^│ NEW +a\.ts/);
+	expect(lines[2]).toMatch(/^│ MOD +b\.ts/);
+	expect(lines[3].indexOf("c.ts")).toBe(lines[1].indexOf("a.ts"));
+	expect(lines[4].indexOf("d.ts")).toBe(lines[1].indexOf("a.ts"));
+	expect(lines.join("\n")).not.toContain("invalid");
+	for (let w = 1; w <= 95; w++) {
+		for (const line of render(data, true, w)!) expect(visibleWidth(line)).toBeLessThanOrEqual(w);
+	}
+});
+
+it("keeps hidden statuses from taking space in a folded card", () => {
+	const suffix = join("src", "components", "product-gallery", "controls", "filter-bar", "index.test.tsx");
+	const rows = ["web", "app"].map(dir => ({ path: join(dir, suffix), counts: { added: 1, removed: 1 } }));
+	const data = [...rows, { path: "foo", counts: null }, { path: "bar", counts: null, status: "modified" }];
+	for (const expanded of [false, true]) {
+		const lines = render(data, expanded, 80)!;
+		expect(lines[1]).toContain("web");
+		expect(lines[2]).toContain("app");
+	}
+});
+
+it.each([
+	["src", "module", "index.ts"],
+	["src", "components", "product", "module-gallery", "controls", "filter-bar", "index.test.tsx"],
+])("distinguishes a clipped path in the middle of %s (%#)", (...parts) => {
+	const data = ["a", "b"].map(suffix => ({
+		path: join(...parts.map(s => s === "module" || s === "product" ? s + "-" + suffix : s)),
+		status: "modified", counts: { added: 2, removed: 0 },
+	}));
+	for (let width = 18; width <= 80; width++) {
+		const lines = render(data, true, width)!;
+		expect(lines[1], String(width)).not.toBe(lines[2]);
+		const name = lines[1].split("…").join("");
+		expect(name).not.toMatch(/gallery.+gallery|indindex/);
+	}
+});
+
+it("does not hide the only distinguishing directory behind a badge", () => {
+	const data = ["a", "b"].map(dir => ({
+		path: join(dir, "index.ts"), status: "new", counts: { added: 2, removed: 0 },
+	}));
+	for (let width = 16; width <= 38; width++) {
+		const lines = render(data, true, width)!;
+		expect(lines[1], String(width)).not.toBe(lines[2]);
+	}
+});
+
 it("shows the whole list without a mouse and omits controls on short cards", () => {
 	const all = changeCard(files, theme)!.render(80).join("");
 	expect(all).toContain("6.ts");

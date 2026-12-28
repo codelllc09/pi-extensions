@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
 import changes from "../changes.ts";
 
@@ -10,29 +10,37 @@ afterEach(() => {
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function fixture(mode = "tui") {
+function fixture(mode = "tui", events = createEventBus()) {
 	const cwd = mkdtempSync(join(tmpdir(), "changes-test-"));
 	dirs.push(cwd);
 	const on = vi.fn();
 	const appendEntry = vi.fn();
-	changes({ on, appendEntry, registerEntryRenderer: vi.fn() } as unknown as ExtensionAPI);
+	changes({ on, appendEntry, events, registerEntryRenderer: vi.fn() } as unknown as ExtensionAPI);
 	const hook = (name: string) => on.mock.calls.find(([key]) => key === name)?.[1];
 	const entries = new Map<string, unknown>();
 	let leaf: string | null = null;
 	const sessionManager = { getLeafId: () => leaf, getEntry: (id: string) => entries.get(id) };
 	const start = () => hook("before_agent_start")({}, { mode, cwd, sessionManager });
+	const init = () => hook("session_start")({}, { mode, sessionManager, ui: { setWidget: vi.fn() } });
+	init();
 	start();
 	return {
-		start, appendEntry, cwd,
+		init, start, appendEntry, cwd,
+		next: () => hook("message_start")({ message: { role: "assistant" } }, { sessionManager }),
+		status(path: string) {
+			const statuses = new Map([[path, undefined]]);
+			events.emit("pi-changes:status", { session: sessionManager, statuses });
+			return statuses.get(path);
+		},
 		append(data: unknown, customType = "pi-artifacts") {
 			const id = String(entries.size);
 			entries.set(id, { type: "custom", customType, data, parentId: leaf });
 			leaf = id;
 		},
-		write(path: string, toolName = "write", isError = false, finalError = isError) {
+		write(path: string, toolName = "write", isError = false, finalError = isError, text = "fixture\n") {
 			const event = { toolName, toolCallId: "a", input: { path }, isError };
 			hook("tool_call")(event);
-			writeFileSync(join(cwd, path), "fixture\n");
+			writeFileSync(join(cwd, path), text);
 			hook("tool_result")(event);
 			hook("tool_execution_end")({ toolName, toolCallId: "a", isError: finalError, result: {} });
 		},
@@ -46,6 +54,56 @@ function fixture(mode = "tui") {
 	};
 }
 
+it("scopes status requests to the active session and successful tools", () => {
+	const bus = createEventBus();
+	const a = fixture("tui", bus), b = fixture("tui", bus);
+	a.write("first");
+	const path = join(a.cwd, "first");
+	expect(a.status(path)).toBe("new");
+	expect(b.status(path)).toBeUndefined();
+	a.write("other", "bash");
+	a.write("failed", "write", false, true);
+	for (const name of ["other", "failed", "unknown"]) expect(a.status(join(a.cwd, name))).toBeUndefined();
+	b.write("second");
+	a.init();
+	expect(a.status(path)).toBeUndefined();
+	a.start();
+	a.write("first", "edit", false, false, "overwritten");
+	expect(a.status(path)).toBe("modified");
+	a.finish();
+	expect(a.status(path)).toBeUndefined();
+	a.start();
+	a.write("third");
+	a.close();
+	expect(a.status(join(a.cwd, "third"))).toBeUndefined();
+	expect(b.status(join(b.cwd, "second"))).toBe("new");
+	b.close();
+});
+
+it("resets committed deliveries only, even with extra queries and queued follow-ups", () => {
+	const a = fixture();
+	const path = join(a.cwd, "file");
+	a.write("file");
+	a.write("other");
+	expect(a.status(path)).toBe("new");
+	a.next(); // A proposal that never committed cannot erase the observation.
+	expect(a.status(path)).toBe("new");
+	a.append([{ path, label: "" }]);
+	expect(a.status(path)).toBe("new");
+	a.next();
+	a.write("file", "write", false, false, "overwritten");
+	expect(a.status(path)).toBe("modified");
+	a.append([{ path, label: "" }]);
+	expect(a.status(path)).toBe("modified");
+	a.next();
+	expect(a.status(path)).toBeUndefined();
+	expect(a.status(join(a.cwd, "other"))).toBe("new");
+	a.finish();
+	expect(a.appendEntry).toHaveBeenCalledWith("pi-changes", [
+		{ path: "other", status: "new", counts: { added: 1, removed: 0 } },
+	]);
+});
+
 it("isolates overlapping sessions, restarts and shutdowns", () => {
 	const a = fixture(), b = fixture();
 	a.write("first");
@@ -54,7 +112,7 @@ it("isolates overlapping sessions, restarts and shutdowns", () => {
 	a.finish();
 	expect(a.appendEntry).not.toHaveBeenCalled();
 	b.finish();
-	expect(b.appendEntry).toHaveBeenCalledWith("pi-changes", [{ path: "second", counts: { added: 1, removed: 0 } }]);
+	expect(b.appendEntry).toHaveBeenCalledWith("pi-changes", [{ path: "second", status: "new", counts: { added: 1, removed: 0 } }]);
 	b.start();
 	b.write("third");
 	b.start();
@@ -73,7 +131,7 @@ it("waits for the final settlement even if a later extension continues the agent
 	a.finish();
 	a.finish();
 	expect(a.appendEntry).toHaveBeenCalledTimes(1);
-	expect(a.appendEntry).toHaveBeenCalledWith("pi-changes", [{ path: "two", counts: { added: 1, removed: 0 } }]);
+	expect(a.appendEntry).toHaveBeenCalledWith("pi-changes", [{ path: "two", status: "new", counts: { added: 1, removed: 0 } }]);
 });
 
 it("excludes all deliveries in this run, including folded files", () => {
@@ -97,7 +155,7 @@ it("keeps prior deliveries, unrelated entries and files with the same basename e
 	a.append({});
 	a.finish();
 	expect(a.appendEntry).toHaveBeenCalledWith("pi-changes", ["prior", "other"].map(path =>
-		({ path, counts: { added: 1, removed: 0 } })));
+		({ path, status: "new", counts: { added: 1, removed: 0 } })));
 });
 
 it("does not duplicate a card already committed by another installation in the same run", () => {
@@ -117,7 +175,7 @@ it("accepts a successful final result even after another handler temporarily mar
 	a.write("restored-status", "write", true, false);
 	a.finish();
 	expect(a.appendEntry).toHaveBeenCalledWith("pi-changes", [
-		{ path: "restored-status", counts: { added: 1, removed: 0 } },
+		{ path: "restored-status", status: "new", counts: { added: 1, removed: 0 } },
 	]);
 });
 
@@ -128,7 +186,7 @@ it("filters only files recovered by the adjacent delivery card in this session",
 	const emit = vi.fn((_name: string, query: { sessionId: string; cardId: string; paths: Set<string> }) => {
 		if (query.sessionId === "s" && query.cardId === "files") query.paths.add(join(cwd, "file.md"));
 	});
-	changes({ on, registerEntryRenderer, events: { emit } } as unknown as ExtensionAPI);
+	changes({ on, registerEntryRenderer, events: { emit, on: vi.fn() } } as unknown as ExtensionAPI);
 	const entries = new Map<string, unknown>([
 		["files", { type: "custom", id: "files", customType: "pi-artifacts" }],
 		["summary", { type: "custom", customType: "summary", parentId: "files" }],

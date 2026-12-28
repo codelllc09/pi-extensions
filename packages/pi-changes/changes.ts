@@ -11,10 +11,30 @@ export default function changes(pi: ExtensionAPI) {
 	// Entry renderers lack the TUI mode. Capture Pi's live reference without leaving a widget.
 	let tui: TUI | undefined;
 	let session: ExtensionContext["sessionManager"] | undefined;
+	let unsubscribe: (() => void) | undefined;
+	let run: {
+		changes: Changes;
+		start: string | null;
+		checked: string | null;
+		paths: Map<string, unknown>;
+	} | undefined;
 	const folds = new WeakMap<object, { expanded: boolean }>();
 	pi.on("session_start", (_event, ctx) => {
+		unsubscribe?.();
+		run = undefined;
+		session = undefined;
 		if (ctx.mode !== "tui") return;
 		session = ctx.sessionManager;
+		// Only the requesting session can ask about its own live run, even on a shared bus.
+		unsubscribe = pi.events.on("pi-changes:status", request => {
+			if (!session || !run || !request || typeof request !== "object" || !("session" in request) ||
+				request.session !== session || !("statuses" in request) || !(request.statuses instanceof Map)) return;
+			for (const path of request.statuses.keys()) {
+				if (typeof path !== "string") continue;
+				const status = run.changes.status(path);
+				if (status) request.statuses.set(path, status);
+			}
+		});
 		const key = entryType + "-tui-mode";
 		ctx.ui.setWidget(key, ui => {
 			tui = ui;
@@ -23,13 +43,19 @@ export default function changes(pi: ExtensionAPI) {
 		ctx.ui.setWidget(key, undefined);
 	});
 
-	let run: { changes: Changes; start: string | null; paths: Map<string, unknown> } | undefined;
 	pi.on("before_agent_start", (_event, ctx) => {
-		run = ctx.mode === "tui" ? {
-			changes: new Changes(ctx.cwd),
-			start: ctx.sessionManager.getLeafId(),
-			paths: new Map(),
-		} : undefined;
+		run = undefined;
+		if (ctx.mode !== "tui") return;
+		const start = ctx.sessionManager.getLeafId();
+		run = { changes: new Changes(ctx.cwd), start, checked: start, paths: new Map() };
+	});
+	// A queued follow-up can deliver the same path again in this run. Reset only
+	// files in committed cards, after turn_start has had a chance to restore a lost draft.
+	pi.on("message_start", ({ message }, ctx) => {
+		if (!run || message.role !== "assistant") return;
+		const delivered = deliveries(ctx.sessionManager, run.checked);
+		run.checked = ctx.sessionManager.getLeafId();
+		if (delivered) run.changes.forget(delivered);
 	});
 	pi.on("tool_call", event => {
 		if (event.toolName === "edit" || event.toolName === "write") {
@@ -48,7 +74,7 @@ export default function changes(pi: ExtensionAPI) {
 		const path = run.paths.get(id);
 		run.paths.delete(id);
 		if (event.isError || path === undefined) return run.changes.discard(id);
-		run.changes.finish(id, path, event.toolName === "edit" ? event.result?.details : undefined);
+		run.changes.finish(id, path, event.toolName === "edit" ? event.result?.details : undefined, event.toolName);
 	});
 	// A later before-settle handler can still continue the run. Publish once all work has ended.
 	pi.on("agent_settled", (event, ctx) => {
@@ -61,6 +87,8 @@ export default function changes(pi: ExtensionAPI) {
 		if (data.length) pi.appendEntry(entryType, data);
 	});
 	pi.on("session_shutdown", () => {
+		unsubscribe?.();
+		unsubscribe = undefined;
 		run = undefined;
 		session = undefined;
 	});

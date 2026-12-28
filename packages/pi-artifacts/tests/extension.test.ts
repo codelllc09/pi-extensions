@@ -15,14 +15,14 @@ function load() {
 	const registerMarkdownTransformer = vi.fn();
 	const registerEntryRenderer = vi.fn();
 	const appendEntry = vi.fn();
-	const events = { on: vi.fn(() => vi.fn()) };
+	const events = { on: vi.fn(() => vi.fn()), emit: vi.fn() };
 	artifacts({ on, registerCommand, registerMarkdownTransformer, registerEntryRenderer, events, appendEntry } as unknown as ExtensionAPI);
 	const hook = (name: string) => on.mock.calls.find(([key]) => key === name)![1];
 	return {
 		start: hook("session_start"),
 		next: hook("turn_start"),
 		finish: hook("agent_end"),
-		appendEntry,
+		appendEntry, events,
 		begin() {
 			hook("message_start")({ message }, { mode: "tui" });
 			return registerMarkdownTransformer.mock.calls.at(-1)![0];
@@ -52,6 +52,26 @@ it("injects one TUI rule without replacing other sections or exposing it to prin
 	expect(sections).toEqual({ other: "keep", pi_artifacts: expect.stringContaining(":artifact[") });
 	expect(transform[1].messageTypes).toEqual(["assistant"]);
 	expect(transform[0](text, { isStreaming: false })).toBe("Ready");
+});
+
+it("asks the same session about declared files only and restores status after a dropped draft", () => {
+	const { end, finish, events, appendEntry } = load();
+	const reply = { type: "message", id: "reply", message };
+	const ctx = { ...ui, sessionManager: { getBranch: () => [reply] } };
+	const event = { ...turn, messageEntryId: "reply" };
+	events.emit.mockImplementation((name, request) => {
+		expect(name).toBe("pi-changes:status");
+		expect(request.session).toBe(ctx.sessionManager);
+		expect([...request.statuses.keys()]).toEqual([file]);
+		request.statuses.set(file, "modified");
+		request.statuses.set(join(tmpdir(), "other.txt"), "new");
+	});
+	const data = [{ path: file, label: "Demo", status: "modified" }];
+	expect(end(event, ctx).entries[0].data).toEqual(data);
+	finish({}, ctx);
+	expect(appendEntry).toHaveBeenCalledWith("pi-artifacts", data);
+	events.emit.mockImplementation((_name, request) => request.statuses.set(file, "unknown"));
+	expect(end(event, ctx).entries[0].data).toEqual([{ path: file, label: "Demo" }]);
 });
 
 it("adds one deduplicated card after earlier proposals, leaving the reply intact", () => {
@@ -219,14 +239,16 @@ it("rebuilds a partial card in declaration order without duplicate links or rewr
 	const raw = [text, "Next", ':artifact{path="' + other + '"}', "Done"].join("\n\n");
 	const reply = { ...message, content: [{ type: "text", text: raw }] };
 	const entry = { type: "message", id: "reply", message: reply };
-	const card = { type: "custom", customType: "pi-artifacts", id: "card", data: [{ path: other, label: "" }] };
+	const card = { type: "custom", customType: "pi-artifacts", id: "card", data: [{ path: other, label: "", status: "modified" }] };
 	const branch = [entry, { type: "custom", id: "info", customType: "summary" }, card];
 	const manager = { getEntry: () => entry, getBranch: () => branch, getLeafId: () => "card" };
 	start({}, { mode: "tui", ui: { setWidget: vi.fn() }, sessionManager: manager });
 	const body = transform[0](raw, { isStreaming: false, messageId: entry.id });
 	expect(body).toBe("Ready\n\nNext\n\nDone");
 	const theme = { fg: (_k: string, s: string) => s, bold: (s: string) => s };
-	expect(render(card, {}, theme).render(80).join("\n")).toMatch(/Files · 2[\s\S]+one.mp4[\s\S]+second.pdf/);
+	const panel = render(card, {}, theme).render(80).join("\n");
+	expect(panel).toMatch(/Files · 2[\s\S]+one.mp4[\s\S]+MOD +PDF +second.pdf/);
+	expect(panel.match(/MOD/g)).toHaveLength(1);
 	expect(card.data).toHaveLength(1);
 	expect(end({ ...turn, message: reply }, ui).entries[0].data.map((f: { path: string }) => f.path)).toEqual([file, other]);
 	const select = vi.fn().mockResolvedValue(undefined);

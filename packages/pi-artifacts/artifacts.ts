@@ -6,13 +6,14 @@ import { pathToFileURL } from "node:url";
 import { copyToClipboard, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { card, fileSize, shorten, type Clicks } from "./card.ts";
-import { readFiles } from "./declarations.ts";
+import { readFiles, type Artifact } from "./declarations.ts";
 import { branchFiles, declarations, entryType, Transcript } from "./history.ts";
 
 const instructions = [
 	"For files the user should open or use, put all declarations together at the end of the final reply, one per line:",
 	':artifact[Short description]{path="ABSOLUTE_PATH"}',
 	"Use verified absolute local paths, forward slashes on Windows and labels in the user's language.",
+	"Describe purpose only. Leave out status words like new or modified.",
 	"Omit [Short description] if it only repeats or translates the filename or format.",
 	"Keep these lines outside lists and code blocks. Do not repeat the paths in prose.",
 	"Skip source references, routine code edits, temporary and intermediate files.",
@@ -76,12 +77,23 @@ export default function artifacts(pi: ExtensionAPI) {
 		if (message.role === "assistant") finish(message);
 	});
 
+	// Ask the optional observer once per card. Never infer an action from the model's label.
+	function addStatuses(files: Artifact[], ctx: ExtensionContext) {
+		const statuses = new Map<string, unknown>(files.map(file => [file.path, undefined]));
+		pi.events.emit("pi-changes:status", { session: ctx.sessionManager, statuses });
+		for (const file of files) {
+			const status = statuses.get(file.path);
+			if (status === "new" || status === "modified") file.status = status;
+		}
+	}
+
 	pi.on("turn_end", (event, ctx) => {
 		pendingReply = undefined;
 		const message = event.message;
 		if (ctx.mode !== "tui" || event.outcome !== "completed" || event.toolResults.length) return;
 		const files = readFiles(declarations(message));
 		if (!files.length || event.entries.some(entry => entry.type === "custom" && entry.customType === entryType)) return;
+		addStatuses(files, ctx);
 		pendingReply = event.messageEntryId;
 		return { entries: [...event.entries, { type: "custom", customType: entryType, data: files }] };
 	});
@@ -97,7 +109,9 @@ export default function artifacts(pi: ExtensionAPI) {
 			entry.type === "message" || (entry.type === "custom" && entry.customType === entryType));
 		if (last?.type !== "message" || last.id !== id) return;
 		const files = readFiles(declarations(last.message));
-		if (files.length) pi.appendEntry(entryType, files);
+		if (!files.length) return;
+		addStatuses(files, ctx);
+		pi.appendEntry(entryType, files);
 	}
 
 	pi.registerEntryRenderer(entryType, (entry, _options, theme) => {

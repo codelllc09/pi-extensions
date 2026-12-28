@@ -22,6 +22,78 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
+it("displays verified states in their own column and never repeats a model's status", () => {
+	const files = [
+		{ path: join(dir, "diary.txt"), label: "新建：日記", status: "new" as const },
+		{ path: join(dir, "notes.md"), label: "新建：筆記", status: "modified" as const },
+		{ path: join(dir, "list.txt"), label: "已修改：清單" },
+		{ path: join(dir, "old.csv"), label: "Modified: old.csv", status: "new" as const },
+		{ path: join(dir, "sample.js"), label: "新建用户指南" },
+	];
+	for (const file of files) writeFileSync(file.path, "hello");
+	const colored = { ...theme, fg: (key: string, text: string) =>
+		key === "success" ? "\x1b[32m" + text + "\x1b[0m" : key === "warning" ? "\x1b[33m" + text + "\x1b[0m" : text,
+	} as Theme;
+	const panel = card(files, colored);
+	const lines = panel.render(80);
+	const plain = lines.map(stripTerminalSequences);
+	expect(lines[1]).toContain("\x1b[32mNEW");
+	expect(lines[2]).toContain("\x1b[33mMOD");
+	expect(plain[1]).toMatch(/NEW +TXT +diary\.txt +日記/);
+	expect(plain[2]).toMatch(/MOD +MD +notes\.md +筆記/);
+	expect(plain[3]).toMatch(/^│ +TXT +list\.txt +清單/);
+	expect(plain[3].indexOf("list.txt")).toBe(plain[1].indexOf("diary.txt"));
+	expect(plain[4].match(/old\.csv/g)).toHaveLength(1);
+	expect(plain[5]).toContain("新建用户指南");
+	expect(plain.join("")).not.toMatch(/新建：|已修改：|Modified:/);
+	expect(getOsc8LinkAtColumn(lines[1], 3)).toBeUndefined();
+	expect(getOsc8LinkAtColumn(lines[1], plain[1].indexOf("diary.txt"))).toBe(pathToFileURL(files[0].path).href);
+	expect(files[0].label).toBe("新建：日記");
+	for (let w = 1; w <= 100; w++) {
+		for (const line of panel.render(w)) {
+			expect(visibleWidth(line)).toBeLessThanOrEqual(w);
+			expect(getOsc8LinkAtColumn(line, w - 1)).toBeUndefined();
+		}
+	}
+});
+
+it.each([["甲", "乙"], ["👩‍🔬", "👩‍🚀"], ["🇨🇦", "🇨🇳"], ["Jose\u0301", "Jose\u0300"]])(
+	"keeps %s and %s distinct in clipped folders with badges", (first, second) => {
+		const files = [first, second].map(c => {
+			const folder = join(dir, "資料", "客戶交付版-" + c, "出貨報告");
+			mkdirSync(folder, { recursive: true });
+			const path = join(folder, "README.md");
+			writeFileSync(path, "hello");
+			return { path, label: "本月銷售額彙總報告", status: "new" as const };
+		});
+		const panel = card(files, theme);
+		for (let width = 18; width <= 80; width++) {
+			const lines = panel.render(width).map(stripTerminalSequences);
+			const folders = width < 32 ? [lines[3], lines[7]] : [lines[2], lines[5]];
+			expect(folders[0], String(width)).not.toBe(folders[1]);
+		}
+	},
+);
+
+it("keeps a historical status beside a missing file in a small card", () => {
+	const row = { path: join(dir, "missing.txt"), label: "", status: "modified" as const };
+	for (const width of [18, 19, 20, 32, 80]) {
+		const lines = card([row], theme).render(width).map(stripTerminalSequences).join("\n");
+		expect(lines).toContain("MOD");
+		expect(lines).toContain("Unavailable");
+	}
+});
+
+it.each(["[NEW] 日記", "NEW - 日記", "建立：日記", "新建 日記", "已修改：日記"])(
+	"removes a redundant or contradictory action from %s", label => {
+		const path = join(dir, "diary.txt");
+		writeFileSync(path, "hi");
+		const lines = card([{ path, label, status: "modified" }], theme).render(80).map(stripTerminalSequences);
+		expect(lines[1]).toContain("MOD");
+		expect(lines[2]).toMatch(/^│ +日記 +·/);
+	},
+);
+
 it("links to the exact file and folder, escaping URL delimiters", () => {
 	const path = join(dir, "demo (1)#%.gif");
 	writeFileSync(path, "hello");
@@ -284,6 +356,30 @@ it("keeps the second click out of a neighboring card in the same session", () =>
 	another.handleMouse!({ ...next, y: button });
 	another.handleMouse!({ ...click, y: button });
 	expect(fold.expanded).toBe(false);
+});
+
+it("keeps both component copies in sync when Pi rebuilds the same entry around a click", () => {
+	const files = Array.from({ length: 10 }, (_, i) => ({
+		path: join(dir, i + ".txt"), label: "", status: i === 9 ? "modified" as const : undefined,
+	}));
+	const fold = { expanded: false };
+	const first = card(files, theme, fold);
+	const rebuilt = card(files, theme, fold);
+	const lines = first.render(80);
+	expect(rebuilt.render(80)).toEqual(lines);
+	const y = lines.findIndex(line => line.includes("7 more"));
+	const click: TuiMouseEvent = {
+		type: "click", button: "left", x: 3, y, screenX: 3, screenY: y,
+		width: 80, height: lines.length, alt: false, shift: false, ctrl: false,
+	};
+	first.handleMouse!(click);
+	const expanded = rebuilt.render(80);
+	expect(expanded.join("")).toContain("9.txt");
+	expect(expanded.join("")).toContain("MOD");
+	expect(expanded).toEqual(first.render(80));
+	const less = expanded.findIndex(line => line.includes("Show less"));
+	rebuilt.handleMouse!({ ...click, y: less, screenY: less });
+	expect(first.render(80)).toEqual(lines);
 });
 
 it("refreshes visible file sizes and links when expanding and collapsing", () => {
