@@ -9,7 +9,8 @@
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm test --workspaces --if-present",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "test:cards": "tsc -p tests/cards && node tests/cards/run.mjs"
   },
   "engines": {
     "node": ">=22"

@@ -11,5 +11,6 @@ description: Maintain and test the local edit and write summary card in packages
 - On replay exclude saved and recovered paths only from the adjacent card. Check standalone mode, changed cwd, forks and duplicate installations.
 - Test per-entry mouse toggles across tool expansion and resize. Double-click above a file card and check that nothing opens. Show all rows in regular mode.
 - Run `npm run typecheck -w pi-changes` and `npm test -w pi-changes`.
-- Exercise edits, overwrites, reversions, failed tools, interleaved sessions and shutdown. Use isolated HOME and a fixture provider for folding and replay.
+- Exercise edits, overwrites, reversions, failed tools, interleaved sessions and shutdown.
+- Run `npm run test:cards` from the root with `tui-test` on PATH for offline terminal, folding and replay coverage. Use `-- --cli <pi-js-entry>` for another Pi version.
 - Verify the same commit on Linux and Windows before merge.

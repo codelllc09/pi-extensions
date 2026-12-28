@@ -13,5 +13,6 @@ description: Maintain and test explicit file delivery cards in packages/pi-artif
 - Exercise queued follow-ups, duplicate installations and a later turn_end hook replacing drafts. Check one card per reply live and on replay.
 - Only interactive Pi sessions get the instruction. Persist cards as custom entries and read actions from the current branch.
 - Run `npm run typecheck -w pi-artifacts` and `npm test -w pi-artifacts`.
-- In an isolated HOME, use an offline fixture provider and stub the OS opener. Check file and directory link targets, launcher failures, clipboard, narrow widths, replay, missing files and two independent sessions.
+- From the root, run `npm run test:cards` with `tui-test` on PATH. Add `-- --cli <pi-js-entry>` for another Pi version. The suite uses an isolated HOME, an offline provider and a stub opener.
+- Check file and directory link targets, launcher failures, clipboard, narrow widths, replay, missing files and two independent sessions.
 - Before merging, test the same commit on Linux and Windows with real terminals, non-ASCII paths and spaces.
