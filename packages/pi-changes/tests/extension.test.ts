@@ -100,6 +100,18 @@ it("keeps prior deliveries, unrelated entries and files with the same basename e
 		({ path, counts: { added: 1, removed: 0 } })));
 });
 
+it("does not duplicate a card already committed by another installation in the same run", () => {
+	const a = fixture();
+	a.write("foo");
+	a.append([{ path: "foo", counts: { added: 1, removed: 0 } }], "pi-changes");
+	a.finish();
+	expect(a.appendEntry).not.toHaveBeenCalled();
+	a.start();
+	a.write("bar");
+	a.finish();
+	expect(a.appendEntry).toHaveBeenCalledTimes(1);
+});
+
 it("accepts a successful final result even after another handler temporarily marked it failed", () => {
 	const a = fixture();
 	a.write("restored-status", "write", true, false);
@@ -107,6 +119,50 @@ it("accepts a successful final result even after another handler temporarily mar
 	expect(a.appendEntry).toHaveBeenCalledWith("pi-changes", [
 		{ path: "restored-status", counts: { added: 1, removed: 0 } },
 	]);
+});
+
+it("filters only files recovered by the adjacent delivery card in this session", () => {
+	const cwd = mkdtempSync(join(tmpdir(), "changes-replay-"));
+	dirs.push(cwd);
+	const on = vi.fn(), registerEntryRenderer = vi.fn();
+	const emit = vi.fn((_name: string, query: { sessionId: string; cardId: string; paths: Set<string> }) => {
+		if (query.sessionId === "s" && query.cardId === "files") query.paths.add(join(cwd, "file.md"));
+	});
+	changes({ on, registerEntryRenderer, events: { emit } } as unknown as ExtensionAPI);
+	const entries = new Map<string, unknown>([
+		["files", { type: "custom", id: "files", customType: "pi-artifacts" }],
+		["summary", { type: "custom", customType: "summary", parentId: "files" }],
+		["next", { type: "message", parentId: "summary" }],
+		["earlier", { type: "custom", customType: "pi-changes", parentId: "files" }],
+	]);
+	let original = cwd;
+	let parentSession: string | undefined;
+	const sessionManager = {
+		getCwd: () => cwd, getHeader: () => ({ cwd: original, parentSession }), getSessionId: () => "s",
+		getEntry: (id: string) => entries.get(id),
+	};
+	const hook = (name: string) => on.mock.calls.find(([key]) => key === name)?.[1];
+	hook("session_start")({}, { mode: "tui", ui: { setWidget: vi.fn() }, sessionManager });
+	const data = ["file.md", "other.ts"].map(path => ({ path, counts: { added: 1, removed: 0 } }));
+	const theme = { fg: (_k: string, s: string) => s, bold: (s: string) => s };
+	const render = (parentId: string, rows = data) =>
+		registerEntryRenderer.mock.calls[0][1]({ parentId, data: rows }, {}, theme)?.render(80).join("\n");
+	expect(render("summary")).toContain("Changes · 1");
+	expect(render("summary")).not.toContain("file.md");
+	expect(render("summary")).toContain("+1 −0");
+	expect(render("summary", data.slice(0, 1))).toBeUndefined();
+	expect(render("next")).toContain("Changes · 2");
+	expect(render("earlier")).toContain("Changes · 2");
+	original = join(cwd, "other");
+	expect(render("summary")).toContain("Changes · 2");
+	original = cwd;
+	parentSession = join(cwd, "parent.jsonl");
+	expect(render("summary")).toContain("Changes · 2");
+	parentSession = undefined;
+	emit.mockImplementation(() => {});
+	expect(render("summary")).toContain("Changes · 2");
+	hook("session_shutdown")();
+	expect(data).toHaveLength(2);
 });
 
 it("skips failed tools, late failures, shell commands, aborts and non-interactive runs", () => {

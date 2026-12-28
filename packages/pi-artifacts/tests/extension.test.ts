@@ -14,10 +14,15 @@ function load() {
 	const registerCommand = vi.fn();
 	const registerMarkdownTransformer = vi.fn();
 	const registerEntryRenderer = vi.fn();
-	artifacts({ on, registerCommand, registerMarkdownTransformer, registerEntryRenderer } as unknown as ExtensionAPI);
+	const appendEntry = vi.fn();
+	const events = { on: vi.fn(() => vi.fn()) };
+	artifacts({ on, registerCommand, registerMarkdownTransformer, registerEntryRenderer, events, appendEntry } as unknown as ExtensionAPI);
 	const hook = (name: string) => on.mock.calls.find(([key]) => key === name)![1];
 	return {
 		start: hook("session_start"),
+		next: hook("turn_start"),
+		finish: hook("agent_end"),
+		appendEntry,
 		begin() {
 			hook("message_start")({ message }, { mode: "tui" });
 			return registerMarkdownTransformer.mock.calls.at(-1)![0];
@@ -60,6 +65,28 @@ it("adds one deduplicated card after earlier proposals, leaving the reply intact
 	expect(event.entries).toEqual([other]);
 	expect(message.content[0].text).toBe(text);
 	expect(render({ data: [null] }, {}, {})).toBeUndefined();
+});
+
+it("keeps one proposal across two installations and restores a dropped proposal on the same turn", () => {
+	const { end, finish, next, appendEntry } = load();
+	const event = { ...turn, messageEntryId: "reply" };
+	const result = end(event, ui);
+	expect(end({ ...event, entries: result.entries }, ui)).toBeUndefined();
+	const reply = { type: "message", id: "reply", message };
+	const entries: object[] = [reply, { type: "custom", customType: "note" }];
+	const ctx = { ...ui, sessionManager: { getBranch: () => entries } };
+	end(event, ui);
+	next({}, ctx);
+	expect(appendEntry).toHaveBeenCalledWith("pi-artifacts", [{ path: file, label: "Demo" }]);
+	finish({}, ctx);
+	expect(appendEntry).toHaveBeenCalledTimes(1);
+	for (const entry of [result.entries[0], { ...reply, id: "next" }]) {
+		end(event, ui);
+		entries.push(entry);
+		finish({}, ctx);
+		entries.pop();
+	}
+	expect(appendEntry).toHaveBeenCalledTimes(1);
 });
 
 it("renders a five-file group followed by a closing paragraph and keeps the original message", () => {
@@ -186,22 +213,26 @@ it("keeps an indented example alongside an actual delivery on replay and live", 
 	expect(replay(text)).toContain(pathToFileURL(file).href);
 });
 
-it("keeps paths that older partial cards missed, without listing the stored ones twice", async () => {
-	const { start, transform, command } = load();
+it("rebuilds a partial card in declaration order without duplicate links or rewriting history", async () => {
+	const { start, transform, command, render, end } = load();
 	const other = join(tmpdir(), "second.pdf");
-	const raw = [text, ':artifact{path="relative"}', ':artifact{path="' + other + '"}'].join("\n");
+	const raw = [text, "Next", ':artifact{path="' + other + '"}', "Done"].join("\n\n");
 	const reply = { ...message, content: [{ type: "text", text: raw }] };
 	const entry = { type: "message", id: "reply", message: reply };
-	const branch = [entry, { type: "custom", customType: "pi-artifacts", data: [{ path: other, label: "" }] }];
+	const card = { type: "custom", customType: "pi-artifacts", id: "card", data: [{ path: other, label: "" }] };
+	const branch = [entry, { type: "custom", id: "info", customType: "summary" }, card];
 	const manager = { getEntry: () => entry, getBranch: () => branch, getLeafId: () => "card" };
 	start({}, { mode: "tui", ui: { setWidget: vi.fn() }, sessionManager: manager });
 	const body = transform[0](raw, { isStreaming: false, messageId: entry.id });
-	expect(body).toContain(pathToFileURL(file).href);
-	expect(body).not.toContain("second.pdf");
+	expect(body).toBe("Ready\n\nNext\n\nDone");
+	const theme = { fg: (_k: string, s: string) => s, bold: (s: string) => s };
+	expect(render(card, {}, theme).render(80).join("\n")).toMatch(/Files · 2[\s\S]+one.mp4[\s\S]+second.pdf/);
+	expect(card.data).toHaveLength(1);
+	expect(end({ ...turn, message: reply }, ui).entries[0].data.map((f: { path: string }) => f.path)).toEqual([file, other]);
 	const select = vi.fn().mockResolvedValue(undefined);
 	await command("", { mode: "tui", sessionManager: manager, ui: { select } });
 	expect(select).toHaveBeenCalledWith("Files · newest first", [
-		expect.stringContaining("second.pdf"), expect.stringContaining("one.mp4"),
+		expect.stringContaining("one.mp4"), expect.stringContaining("second.pdf"),
 	]);
 });
 
@@ -215,7 +246,7 @@ it("recovers a home-relative path when the card confirms the same home", async (
 	];
 	const select = vi.fn().mockResolvedValue(undefined);
 	await command("", { mode: "tui", sessionManager: { getBranch: () => branch }, ui: { select } });
-	expect(select).toHaveBeenCalledWith("Files · newest first", [join("~", "two.md"), join("~", "one.md")]);
+	expect(select).toHaveBeenCalledWith("Files · newest first", [join("~", "one.md"), join("~", "two.md")]);
 });
 
 it("ignores malformed historical text blocks instead of losing later cards", async () => {
@@ -239,6 +270,27 @@ it("preserves ambiguous markup when two differently indented blocks trim to the 
 		{ type: "text", text: raw }, { type: "text", text: "    " + raw },
 	] } });
 	expect(live(raw, { isStreaming: false })).toContain("one.mp4");
+});
+
+it("hides repeated valid declarations with harmless differences in surrounding whitespace", () => {
+	const { begin, messageEnd } = load();
+	const live = begin();
+	const raw = text.split("\n")[1];
+	messageEnd({ message: { ...message, content: [raw, "\n" + raw, " " + raw].map(text => ({ type: "text", text })) } });
+	expect(live(raw, { isStreaming: false })).toBe("");
+});
+
+it("keeps an unconfirmed old home-relative path readable without linking it to another home", () => {
+	const { start, transform } = load();
+	const raw = ':artifact{path="~/older.txt"}\n\nNext\n\n:artifact{path="' + file + '"}';
+	const entry = { type: "message", id: "reply", message: { ...message, content: [{ type: "text", text: raw }] } };
+	const card = { type: "custom", customType: "pi-artifacts", id: "files", data: [{ path: file, label: "" }] };
+	start({}, { mode: "tui", ui: { setWidget: vi.fn() }, sessionManager: {
+		getEntry: () => entry, getBranch: () => [entry, card], getLeafId: () => card.id,
+	} });
+	const body = transform[0](raw, { isStreaming: false, messageId: entry.id });
+	expect(body).toContain("~/older.txt");
+	expect(body).not.toMatch(/:artifact|file:|one\.mp4/);
 });
 
 it("skips tool turns, errors, aborted output, other modes and ordinary paths", () => {

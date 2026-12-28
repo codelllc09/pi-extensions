@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { changeCard } from "../card.ts";
 
 const theme = { fg: (_key: string, text: string) => text, bold: (text: string) => text } as Theme;
@@ -15,7 +15,8 @@ function render(data: unknown, expanded = false, width = 80) {
 
 it.each([15, 80])("toggles only on an unmodified left click on the control at %i columns", width => {
 	const fold = { expanded: false };
-	const panel = changeCard(files, theme, fold)!;
+	const toggled = vi.fn();
+	const panel = changeCard(files, theme, fold, toggled)!;
 	const lines = panel.render(width);
 	const y = lines.findIndex(line => line.includes("4 more"));
 	expect(y).toBeGreaterThan(0);
@@ -32,6 +33,8 @@ it.each([15, 80])("toggles only on an unmodified left click on the control at %i
 	expect(panel.handleMouse!({ ...click, type: "press" })?.handled).toBe(true);
 	expect(fold.expanded).toBe(false);
 	expect(panel.handleMouse!(click)?.render).toBe(true);
+	expect(toggled).toHaveBeenCalledTimes(1);
+	expect(toggled).toHaveBeenCalledWith(click);
 	const expanded = panel.render(80);
 	expect(expanded.join("")).toContain("6.ts");
 	const less = expanded.findIndex(line => line.includes("Show less"));

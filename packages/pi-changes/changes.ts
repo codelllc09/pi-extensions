@@ -1,18 +1,20 @@
 // Collect only successful Pi mutations. Keep all transient state local to this instance.
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { changeCard } from "./card.ts";
-import { Changes } from "./stats.ts";
+import { Changes, pathKey } from "./stats.ts";
 
 const entryType = "pi-changes";
 
 export default function changes(pi: ExtensionAPI) {
 	// Entry renderers lack the TUI mode. Capture Pi's live reference without leaving a widget.
 	let tui: TUI | undefined;
+	let session: ExtensionContext["sessionManager"] | undefined;
 	const folds = new WeakMap<object, { expanded: boolean }>();
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
+		session = ctx.sessionManager;
 		const key = entryType + "-tui-mode";
 		ctx.ui.setWidget(key, ui => {
 			tui = ui;
@@ -53,20 +55,55 @@ export default function changes(pi: ExtensionAPI) {
 		const finished = run;
 		run = undefined;
 		if (!finished || event.aborted) return;
-		const data = finished.changes.summary(deliveries(ctx.sessionManager, finished.start));
+		const delivered = deliveries(ctx.sessionManager, finished.start);
+		if (!delivered) return;
+		const data = finished.changes.summary(delivered);
 		if (data.length) pi.appendEntry(entryType, data);
 	});
-	pi.on("session_shutdown", () => { run = undefined; });
+	pi.on("session_shutdown", () => {
+		run = undefined;
+		session = undefined;
+	});
 	pi.registerEntryRenderer(entryType, (entry, _options, theme) => {
 		// Pi rebuilds the component on tool expansion. Keep this card's state on its own.
 		const fold = folds.get(entry) ?? { expanded: false };
 		folds.set(entry, fold);
-		return changeCard(entry.data, theme, tui?.mode === "fullscreen" ? fold : undefined);
+		const rows = session ? replayRows(pi, session, entry.parentId, entry.data) : entry.data;
+		return changeCard(rows, theme, tui?.mode === "fullscreen" ? fold : undefined, event => {
+			// A fold may put a file link in another card under the next press.
+			pi.events.emit("pi-changes:toggle", { sessionId: session?.getSessionId(), x: event.screenX, y: event.screenY });
+		});
 	});
 }
 
-// Read delivery cards committed by turn_end, stopping at this run’s original leaf.
-function deliveries(session: ExtensionContext["sessionManager"], start: string | null): string[] {
+// Ask only about the adjacent card. Never drop a row based on a previous reply or a plain path.
+function replayRows(pi: ExtensionAPI, session: ExtensionContext["sessionManager"], id: string | null, data: unknown) {
+	if (!Array.isArray(data)) return data;
+	const seen = new Set<string>();
+	while (id && !seen.has(id)) {
+		seen.add(id);
+		const entry = session.getEntry(id);
+		if (!entry || entry.type === "message" || entry.type === "branch_summary") break;
+		id = entry.parentId;
+		if (entry.type !== "custom") continue;
+		if (entry.customType === entryType) break;
+		if (entry.customType !== "pi-artifacts") continue;
+		// Pi dispatches event handlers synchronously. With no listener the original rows stand.
+		const paths = new Set<string>();
+		pi.events.emit("pi-artifacts:card-paths", { sessionId: session.getSessionId(), cardId: entry.id, paths });
+		if (!paths.size) break;
+		const delivered = new Set(Array.from(paths, pathKey));
+		const cwd = session.getCwd();
+		const header = session.getHeader();
+		// Forks rewrite the header cwd without rebasing the saved relative paths.
+		if (header?.parentSession || !header?.cwd || pathKey(resolve(header.cwd)) !== pathKey(resolve(cwd))) break;
+		return data.filter(row => typeof row?.path === "string" && !delivered.has(pathKey(resolve(cwd, row.path))));
+	}
+	return data;
+}
+
+// Stop at this run's original leaf. A second installation can have committed the summary already.
+function deliveries(session: ExtensionContext["sessionManager"], start: string | null): string[] | undefined {
 	const paths: string[] = [];
 	const seen = new Set<string>();
 	let id = session.getLeafId();
@@ -76,6 +113,7 @@ function deliveries(session: ExtensionContext["sessionManager"], start: string |
 		const entry = session.getEntry(id);
 		if (!entry) return [];
 		id = entry.parentId;
+		if (entry.type === "custom" && entry.customType === entryType) return;
 		if (entry.type !== "custom" || entry.customType !== "pi-artifacts" || !Array.isArray(entry.data)) continue;
 		for (const item of entry.data) {
 			if (typeof item?.path === "string" && isAbsolute(item.path) && typeof item.label === "string") {

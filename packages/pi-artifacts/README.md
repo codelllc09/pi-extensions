@@ -17,8 +17,8 @@ Ask Pi to produce a file. The extension asks the model to mark final deliverable
 - The card hides descriptions that repeat a filename, even without its numeric prefix, and trims trailing format labels.
 - In terminals supporting local links, open a file by its name or its folder by the directory link.
 - Run `/artifacts` to open a file or folder or copy the absolute path. The picker lists this branch’s files, newest replies first.
-- Reopening a session restores saved cards. Missing files show **Unavailable** or **!** in very narrow windows.
+- Reopening a session restores saved cards. Expanding or collapsing refreshes sizes and availability. Missing files show **Unavailable** or **!** in very narrow windows.
 
-The model marks each file on its own line, e.g. `:artifact[Demo video]{path="~/Videos/demo.mp4"}`. The TUI displays the last group of valid declarations as a card and keeps any closing note. Code examples and interrupted replies stay visible.
+The model marks each file on its own line, e.g. `:artifact[Demo video]{path="~/Videos/demo.mp4"}`. Pi collects all valid declarations in one card, even when paragraphs separate them. Explanations, code examples and interrupted replies stay visible.
 
-Older replies missing a card show file links in place of the declarations. They also appear in `/artifacts`. The saved reply stays unchanged.
+On replay, Pi fills in incomplete cards. If a card is missing, its files appear as inline links and in `/artifacts`. Saved replies stay unchanged.

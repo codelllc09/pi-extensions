@@ -20,45 +20,55 @@ export function declarations(message: SessionMessageEntry["message"]) {
 }
 
 export function branchFiles(branch: SessionEntry[]) {
-	const saved = cardOwners(branch);
+	const cards = cardIndex(branch);
 	return readFiles(branch.toReversed().flatMap(entry => {
-		if (entry.type === "custom" && entry.customType === entryType && Array.isArray(entry.data)) return entry.data;
-		if (entry.type === "message" && entry.message.role === "assistant") {
-			return missingFiles(declarations(entry.message), saved.get(entry.id));
+		if (entry.type === "custom" && entry.customType === entryType) return cards.get(entry.id)?.files ?? readFiles(entry.data);
+		if (entry.type === "message" && entry.message.role === "assistant" && !cards.has(entry.id)) {
+			return declarations(entry.message);
 		}
 		return [];
 	}));
 }
 
-// Resolve an old ~/ spelling only if the saved paths confirm the same home.
-function missingFiles(files: Artifact[], saved?: Artifact[]) {
-	if (!saved) return readFiles(files);
-	const paths = new Set(saved.map(file => pathKey(file.path)));
+type SavedCard = { files: Artifact[]; recovered: string[] };
+
+// Older cards saved only the last group. Preserve stored paths and labels in declaration order.
+function completeCard(files: Artifact[], saved: Artifact[]) {
+	const byPath = new Map(saved.map(file => [pathKey(file.path), file]));
 	const sameHome = files.some(file => {
 		const path = file.path.startsWith("~/") && localPath(file.path);
-		return path && paths.has(pathKey(path));
+		return path && byPath.has(pathKey(path));
 	});
 	const candidates = sameHome ? files : files.filter(file => !file.path.startsWith("~/"));
-	return readFiles(candidates).filter(file => !paths.has(pathKey(file.path)));
+	const ordered = readFiles(candidates).map(file => byPath.get(pathKey(file.path)) ?? file);
+	const recovered = ordered.filter(file => !byPath.has(pathKey(file.path))).map(file => file.path);
+	return { files: readFiles([...ordered, ...saved]), recovered };
 }
 
-// Pi can insert other custom entries between an assistant reply and its card.
-function cardOwners(branch: SessionEntry[]) {
-	const owners = new Map<string, Artifact[]>();
-	let reply: string | undefined;
+// Index both ends of each pair so the body, card and picker agree. No session entries are modified.
+function cardIndex(branch: SessionEntry[], previous?: Map<string, SavedCard>) {
+	const cards = new Map<string, SavedCard>();
+	let reply: SessionMessageEntry | undefined;
 	for (const entry of branch) {
-		if (entry.type === "message") reply = entry.message.role === "assistant" ? entry.id : undefined;
-		if (reply && entry.type === "custom" && entry.customType === entryType && Array.isArray(entry.data)) {
-			owners.set(reply, readFiles(entry.data));
+		if (entry.type === "message") reply = entry.message.role === "assistant" ? entry : undefined;
+		if (!reply || entry.type !== "custom" || entry.customType !== entryType) continue;
+		let card = previous?.get(entry.id);
+		if (!card) {
+			const saved = readFiles(entry.data);
+			if (!saved.length) continue;
+			card = completeCard(declarations(reply.message), saved);
 		}
+		cards.set(reply.id, card);
+		cards.set(entry.id, card);
+		reply = undefined;
 	}
-	return owners;
+	return cards;
 }
 
 export class Transcript {
 	private session?: Session;
 	private leaf?: string | null;
-	private saved = new Map<string, Artifact[]>();
+	private saved = new Map<string, SavedCard>();
 
 	reset(session?: Session) {
 		this.session = session;
@@ -81,22 +91,23 @@ export class Transcript {
 
 			// Pi trims the text before transformation, but leading spaces can indicate code.
 			const blocks = content.filter(raw => raw.trim() === text);
-			if (blocks.some(raw => raw !== blocks[0])) return text;
 			const source = blocks[0] ?? text;
-			const restore = id
-				? (files: Artifact[]) => fallbackLinks(missingFiles(files, this.savedFiles(id)))
-				: undefined;
+			const saved = id ? this.savedCard(id) : undefined;
+			const restore = id ? (files: Artifact[]) => fallbackLinks(files, saved) : undefined;
 			const { body, files } = parseReply(source, false, restore);
-			return files.length ? body : text;
+			if (!files.length) return text;
+			// The host supplies no block index. Keep genuine code if only its indentation differs.
+			if (blocks.some(raw => raw !== source && parseReply(raw, false, restore).body.trim() !== body.trim())) return text;
+			return body;
 		}, { messageTypes: ["assistant"] });
 		return (message: SessionMessageEntry["message"]) => { live = message; };
 	}
 
-	private savedFiles(id: string) {
+	savedCard(id: string) {
 		if (!this.session) return;
 		const leaf = this.session.getLeafId();
 		if (this.leaf !== leaf) {
-			this.saved = cardOwners(this.session.getBranch());
+			this.saved = cardIndex(this.session.getBranch(), this.saved);
 			this.leaf = leaf;
 		}
 		return this.saved.get(id);
@@ -104,9 +115,17 @@ export class Transcript {
 }
 
 // A branch can end at a reply before the card, or predate the renderer.
-function fallbackLinks(files: Artifact[]) {
-	return files.map(({ path }) => {
-		const label = shorten(path).replace(/[\\\[\]\x60*_<>!&~]/g, "\\$&");
-		return "- [" + label + "](<" + pathToFileURL(path).href + ">)";
-	}).join("\n");
+function fallbackLinks(files: Artifact[], saved?: SavedCard) {
+	const escape = (s: string) => s.replace(/[\\\[\]\x60*_<>!&~$]/g, "\\$&");
+	if (saved) {
+		// The same ~/ path can point to a different file on another machine.
+		return files.filter(file => {
+			if (!file.path.startsWith("~/")) return false;
+			const path = localPath(file.path);
+			return path && !saved.files.some(item => pathKey(item.path) === pathKey(path));
+		}).map(file => "- " + escape(file.path)).join("\n");
+	}
+	return readFiles(files).map(({ path }) =>
+		"- [" + escape(shorten(path)) + "](<" + pathToFileURL(path).href + ">)",
+	).join("\n");
 }

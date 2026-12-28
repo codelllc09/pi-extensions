@@ -103,7 +103,7 @@ export class Changes {
 	}
 }
 
-function pathKey(path: string) {
+export function pathKey(path: string) {
 	return process.platform === "win32" ? path.toLowerCase() : path;
 }
 

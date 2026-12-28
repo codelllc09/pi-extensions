@@ -1,4 +1,4 @@
-// Cache file metadata per card. Read folded files only on first expansion.
+// Refresh visible metadata on a fold change, never on every terminal frame.
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, sep } from "node:path";
@@ -16,7 +16,10 @@ export function fileSize(path: string): number | undefined {
 	}
 }
 
-export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean }): Component {
+// The next press can land in a different card after the transcript reflows.
+export type Clicks = { last?: { x: number; y: number; time: number } };
+
+export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean }, clicks: Clicks = {}): Component {
 	const firstDir = files.length > 1 ? dirname(files[0].path) : "";
 	const directoryKey = pathKey(firstDir);
 	const shared = firstDir && files.every(file => pathKey(dirname(file.path)) === directoryKey) ? firstDir : "";
@@ -30,37 +33,57 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 		const redundant = !key || [stem, unnumbered, name, ext].some(part => key === labelKey(part));
 		return { path, name, ext, size: fileSize(path), label: redundant ? "" : description };
 	}
-	const preview = files.slice(0, 3).map(metadata);
-	let all: typeof preview | undefined;
 	const dim = (s: string) => theme.fg("dim", s);
 	const accent = (s: string) => theme.fg("accent", s);
 	const link = (text: string, path: string) => getCapabilities().hyperlinks
 		? hyperlink(theme.underline(text), pathToFileURL(path).href)
 		: text;
 	const toggle = fold && files.length > 3 ? fold : undefined;
+	const readRows = () => (toggle && !toggle.expanded ? files.slice(0, 3) : files).map(metadata);
+	let rows = readRows();
 	let button: { row: number; start: number; end: number } | undefined;
 	return {
 		invalidate() {},
 		handleMouse(event) {
-			if (!toggle || !button || event.button !== "left" || event.shift || event.alt || event.ctrl) return;
-			if (event.y !== button.row || event.x < button.start || event.x >= button.end) return;
+			if (event.button !== "left" || event.shift || event.alt || event.ctrl) return;
+			// A link or a different fold may have moved under the pointer.
+			const last = clicks.last;
+			if (last?.x === event.screenX && last.y === event.screenY && Date.now() - last.time <= 500) {
+				return { handled: true, render: false };
+			}
+			if (!toggle || !button || event.y !== button.row || event.x < button.start || event.x >= button.end) return;
 			// Pi sends a click only when the press was handled and the pointer did not drag.
 			if (event.type === "press") return { handled: true, render: false };
 			if (event.type !== "click") return;
+			clicks.last = { x: event.screenX, y: event.screenY, time: Date.now() };
 			toggle.expanded = !toggle.expanded;
+			rows = readRows();
 			return { handled: true, render: true };
 		},
 		render(width) {
 			const more = toggle?.expanded ? "▴ Show less" : "▸ " + (files.length - 3) + " more";
-			const rows = toggle && !toggle.expanded ? preview : (all ??= preview.concat(files.slice(3).map(metadata)));
+			const fileLabel = clipper(rows.map(file => file.name));
+			const folderLabel = clipper(rows.map(file => shorten(dirname(file.path))));
 			const nameWidth = rows.reduce((max, file) => Math.max(max, visibleWidth(file.name)), 0);
 			const w = Math.min(width, 80);
 			if (w < 18) {
-				const names = rows.map(file => {
-					if (file.size === undefined) return theme.fg("warning", truncateToWidth("! " + file.name, w));
-					if (w < 2) return truncateToWidth(file.name, w);
-					return link(fit(file.name, w - 1), file.path);
-				});
+				const seen = new Set<string>();
+				const repeated = new Set<string>();
+				for (const { name } of rows) {
+					if (seen.has(name)) repeated.add(name);
+					seen.add(name);
+				}
+				const names: string[] = [];
+				for (const file of rows) {
+					const missing = file.size === undefined;
+					if (missing) names.push(theme.fg("warning", truncateToWidth("! " + file.name, w)));
+					else if (w < 2) names.push(truncateToWidth(file.name, w));
+					else names.push(link(fileLabel(file.name, w - 1), file.path));
+					if (w < 2 || !repeated.has(file.name)) continue;
+					const folder = dirname(file.path);
+					const label = dim(folderLabel(shorten(folder), w - 1));
+					names.push(missing ? label : link(label, folder));
+				}
 				if (toggle) {
 					button = { row: names.length, start: 0, end: Math.min(w, visibleWidth(more)) };
 					names.push(truncateToWidth(accent(more), w));
@@ -95,7 +118,7 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 				const missing = file.size === undefined;
 				const size = file.size === undefined ? theme.fg("warning", "Unavailable") : dim(formatSize(file.size));
 				const right = w >= 32 ? "  " + size : "";
-				const display = fit(name, inner - indent.length - visibleWidth(right));
+				const display = fileLabel(name, inner - indent.length - visibleWidth(right));
 				const filename = missing ? dim(display) : link(theme.bold(theme.fg("text", display)), file.path);
 				if (compact) {
 					const space = inner - indent.length - column - visibleWidth(size) - 4;
@@ -113,7 +136,9 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 				const description = label && room >= 18
 					? theme.fg("muted", truncateToWidth(label, room - 14, "…")) + dim("  ·  ")
 					: "";
-				const location = dim(fit(shorten(folder), room - visibleWidth(description)));
+				const space = room - visibleWidth(description);
+				const path = shorten(folder);
+				const location = dim(folderLabel(path, space));
 				lines.push(row(indent + description + (missing ? location : link(location, folder))));
 			}
 			if (toggle) {
@@ -126,7 +151,49 @@ export function card(files: Artifact[], theme: Theme, fold?: { expanded: boolean
 	};
 }
 
-// Keep the start and the distinguishing suffix, cutting only at terminal cell boundaries.
+// Compare only labels that would look identical at this width. Shift the clipped window
+// to include their first difference while keeping the extension or last folder.
+function clipper(values: string[]) {
+	const unique = [...new Set(values)];
+	const widths = new Map<number, Map<string, string>>();
+	return (value: string, width: number) => {
+		if (width < 8 || unique.length < 2 || visibleWidth(value) <= width) return fit(value, width);
+		let labels = widths.get(width);
+		if (!labels) {
+			labels = new Map();
+			const groups = new Map<string, string[]>();
+			for (const text of unique) {
+				const label = fit(text, width);
+				const group = groups.get(label) ?? [];
+				group.push(text);
+				groups.set(label, group);
+			}
+			for (const [label, group] of groups) {
+				if (group.length === 1) {
+					labels.set(group[0], label);
+					continue;
+				}
+				group.sort();
+				for (const [i, text] of group.entries()) {
+					const similar = Math.max(sharedWidth(text, group[i - 1]), sharedWidth(text, group[i + 1]));
+					const offset = Math.max(1, similar - Math.floor(width / 6));
+					const start = Math.min(offset, Math.max(0, visibleWidth(text) - width + 1));
+					const rest = sliceByColumn(text, start, visibleWidth(text), true);
+					labels.set(text, "…" + fit(rest, width - 1));
+				}
+			}
+			widths.set(width, labels);
+		}
+		return labels.get(value)!;
+	};
+}
+
+function sharedWidth(text: string, other = "") {
+	let i = 0;
+	while (i < text.length && text[i] === other[i]) i++;
+	return visibleWidth(text.slice(0, i));
+}
+
 function fit(text: string, width: number) {
 	const total = visibleWidth(text);
 	if (total <= width) return text;

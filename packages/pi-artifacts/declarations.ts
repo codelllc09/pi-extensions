@@ -8,7 +8,7 @@ export interface Artifact {
 	path: string;
 }
 
-const marker = /^:artifact(?:\[([^\]\r\n]*)\])?\{path="([^"]+)"\}$/;
+const marker = /^:artifact(?:\[([^\r\n]*)\])?\{path="([^"]+)"\}$/;
 const unsafe = /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u;
 
 const markdown = new Marked();
@@ -17,92 +17,118 @@ export function parseReply(
 	text: string, streaming = false, renderFiles?: (files: Artifact[]) => string,
 ): { body: string; files: Artifact[] } {
 	const unchanged = { body: text, files: [] };
-	if (!text.includes(":artifact") && !(streaming && /(?:^|\n) {0,3}:[a-z]{0,7}\s*$/.test(text))) return unchanged;
+	if (!text.includes(":artifact") && !(streaming && /(?:^|[\r\n])[ \u00a0\u3000]{0,3}:[a-z]{0,7}\s*$/.test(text))) return unchanged;
 	const lines = text.trimEnd().split(/\r\n?|\n/);
-	const eligible = declarationLines(lines.join("\n"));
-	const hidden = new Set<number>();
+	const eligible = declarationLines(lines);
+	const hidden = new Map<number, Artifact | undefined>();
 	const files: Artifact[] = [];
-	let separate = true;
 	for (const [i, raw] of lines.entries()) {
-		if (!raw.trim()) continue;
+		if (!eligible.has(i)) continue;
 		const line = raw.trim();
 		const final = streaming && i === lines.length - 1;
-		const prefix = final && ":artifact".startsWith(line);
-		if (!eligible.has(i) || (!prefix && !/^:artifact[\[{]/.test(line))) {
-			separate = true;
-			continue;
-		}
+		if (!/^:artifact[\[{]/.test(line) && !(final && ":artifact".startsWith(line))) continue;
 		const match = marker.exec(line);
-		if (!match || unsafe.test(line) || !localPath(match[2])) {
-			if (final && !match) hidden.add(i);
+		if (!match || !balancedLabel(match[1]) || unsafe.test(line) || !localPath(match[2])) {
+			if (final && !match) hidden.set(i, undefined);
 			continue;
 		}
 
-		// Keep the last group, leaving malformed lines visible without losing adjacent files.
-		if (separate) {
-			hidden.clear();
-			files.length = 0;
-			separate = false;
-		}
-		// Keep the spelling until readFiles resolves it. A saved card may come from another home.
-		files.push({ label: match[1]?.trim() ?? "", path: match[2] });
-		hidden.add(i);
+		// Collect across paragraphs. Keep the spelling until a saved card can confirm the home.
+		const file = { label: match[1]?.trim() ?? "", path: match[2] };
+		files.push(file);
+		hidden.set(i, file);
 	}
 	if (!hidden.size) return unchanged;
-	return { body: renderBody(lines, hidden, renderFiles?.(files)), files };
+	return { body: renderBody(lines, hidden, renderFiles), files };
 }
 
-// Pi's Markdown lexer handles fenced examples, HTML and code spans, including nested markup.
-// A flush-left declaration can immediately follow a list or table without a blank line.
-function declarationLines(source: string) {
+// Marked may rewrite lists and quotes. Tag source rows in a copy so neither repeated text
+// nor Markdown punctuation in filenames can change which lines are hidden.
+function declarationLines(lines: string[]) {
+	const tagged = lines.map((line, i) => {
+		const prefix = /^([ \u00a0\u3000]{0,3}):(?:artifact[\[{]|[a-z]{0,8}$)/.exec(line);
+		if (prefix) return " ".repeat(prefix[1].length) + ":\0" + i + "\0";
+		return line.replaceAll("\0", " ");
+	});
 	const allowed = new Set<number>();
-	let cursor = 0;
-	let row = 0;
-	for (const block of markdown.lexer(source)) {
-		const start = source.indexOf(block.raw, cursor);
-		if (start < 0) break;
-		row += source.slice(cursor, start).split("\n").length - 1;
-		const rows = block.raw.split("\n").length;
-		const prose = block.type === "paragraph" || block.type === "heading";
-		if (prose || block.type === "list" || block.type === "table" || block.type === "blockquote") {
-			let plain = block.raw;
-			if (block.raw.includes("`")) {
-				markdown.walkTokens([block], token => {
-					if (token.type === "codespan" && token.raw.includes("\n")) {
-						plain = plain.replace(token.raw, () => token.raw.replace(/:/g, " "));
-					}
-				});
+	const tag = /:\0(\d+)\0/g;
+	const probe = tagged.map(markdownLine).join("\n");
+	// Treat table rows as prose here. A table can split a later code span across cells.
+	for (const block of markdown.lexer(probe, { gfm: false })) {
+		if (!block.raw.includes("\0") || block.type === "code" || block.type === "html") continue;
+		const nested = block.type === "list" || block.type === "blockquote";
+		for (const match of block.raw.matchAll(tag)) {
+			const i = Number(match[1]);
+			if (!nested || lines[i].startsWith(":")) allowed.add(i);
+		}
+		markdown.walkTokens([block], token => {
+			if (token.type === "code" || token.type === "codespan" || token.type === "html" ||
+				(token.type === "text" && token.escaped)) {
+				for (const match of token.raw.matchAll(tag)) allowed.delete(Number(match[1]));
 			}
-			for (const [i, line] of plain.split("\n").entries()) {
-				if ((prose ? /^ {0,3}:/ : /^:/).test(line)) allowed.add(row + i);
+		});
+	}
+	// Use the original indentation to keep list continuations inside their examples.
+	if (tagged.some(line => /^ +:\0/.test(line))) {
+		for (const block of markdown.lexer(tagged.join("\n"))) {
+			if (block.type !== "list" && block.type !== "blockquote" && block.type !== "table") continue;
+			for (const match of block.raw.matchAll(tag)) {
+				const i = Number(match[1]);
+				if (!lines[i].startsWith(":")) allowed.delete(i);
 			}
 		}
-		row += rows - 1;
-		cursor = start + block.raw.length;
 	}
 	return allowed;
 }
 
-// Restore missing links at the original group, separated from the surrounding prose.
-function renderBody(lines: string[], hidden: Set<number>, replacement = "") {
+// Keep example fences paired when list contents are less indented than the fences.
+// Make HTML separators inline so an image or a line break cannot swallow a delivery.
+function markdownLine(line: string, i: number, lines: string[]) {
+	const fence = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(?=(?:`{3,}|~{3,}))/.exec(line);
+	if (fence) return line.slice(fence[0].length);
+	if (!line.includes("<")) return line;
+	const raw = /(<(?:pre|script|style|textarea)\b[^>]*>)\s*$/i.exec(line);
+	if (raw) {
+		// A tag mentioned at the end of a paragraph is not a standalone example.
+		if (line.slice(0, raw.index).trim() && !lines[i + 1]?.trim()) return "x";
+		return raw[1];
+	}
+	return line.replace(/^[ \t]*(?:(?:[>#+*-]|\d{1,9}[.)])[ \t]*)*(?=<\/?[a-z][^>]*>)/i, "$&x ");
+}
+
+function balancedLabel(label = "") {
+	let depth = 0;
+	for (const char of label) {
+		if (char === "[") depth++;
+		if (char === "]" && --depth < 0) return false;
+	}
+	return depth === 0;
+}
+
+// For replies without a saved card, restore links where each group appeared.
+function renderBody(lines: string[], hidden: Map<number, Artifact | undefined>, renderFiles?: (files: Artifact[]) => string) {
 	const body: string[] = [];
-	for (let i = 0; i < lines.length; i++) {
+	for (let i = 0; i < lines.length;) {
 		if (!hidden.has(i)) {
-			body.push(lines[i]);
+			body.push(lines[i++]);
 			continue;
 		}
 		let blank = !body.at(-1)?.trim();
 		while (body.length && !body.at(-1)?.trim()) body.pop();
-		while (i + 1 < lines.length && (hidden.has(i + 1) || !lines[i + 1].trim())) {
-			if (!lines[++i].trim()) blank = true;
+		const group: Artifact[] = [];
+		while (i < lines.length && (hidden.has(i) || !lines[i].trim())) {
+			const file = hidden.get(i);
+			if (file) group.push(file);
+			if (!lines[i].trim()) blank = true;
+			i++;
 		}
+		const replacement = renderFiles?.(group);
 		if (replacement) {
 			if (body.length) body.push("");
 			body.push(replacement);
-			replacement = "";
 			blank = true;
 		}
-		if (blank && body.length && i + 1 < lines.length) body.push("");
+		if (blank && body.length && i < lines.length) body.push("");
 	}
 	return body.join("\n");
 }

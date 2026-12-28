@@ -1,9 +1,11 @@
 // Render plain paths and counts only. Keep totals independent of the visible rows.
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { sliceByColumn, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { sliceByColumn, truncateToWidth, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { Change } from "./stats.ts";
 
-export function changeCard(data: unknown, theme: Theme, fold?: { expanded: boolean }): Component | undefined {
+export function changeCard(
+	data: unknown, theme: Theme, fold?: { expanded: boolean }, onToggle?: (event: TuiMouseEvent) => void,
+): Component | undefined {
 	if (!Array.isArray(data)) return;
 	const files = data.filter(validChange);
 	if (!files.length) return;
@@ -32,6 +34,7 @@ export function changeCard(data: unknown, theme: Theme, fold?: { expanded: boole
 			if (event.type === "press") return { handled: true, render: false };
 			if (event.type !== "click") return;
 			toggle.expanded = !toggle.expanded;
+			onToggle?.(event);
 			return { handled: true, render: true };
 		},
 		render(width) {

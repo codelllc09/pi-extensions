@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-	AssistantMessageComponent, DefaultResourceLoader, ExtensionRunner, initTheme,
+	AssistantMessageComponent, createEventBus, DefaultResourceLoader, ExtensionRunner, initTheme,
 	ModelRegistry, ModelRuntime, SessionManager, SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
@@ -14,7 +14,9 @@ it("binds retries to separate Pi components and recovers links when branching be
 	const dir = mkdtempSync(join(tmpdir(), "pi-artifacts-host-"));
 	vi.stubEnv("PI_CODING_AGENT_DIR", dir);
 	try {
+		const eventBus = createEventBus();
 		const loader = new DefaultResourceLoader({
+			eventBus,
 			cwd: dir, agentDir: dir, settingsManager: SettingsManager.inMemory(),
 			extensionFactories: [artifacts], noExtensions: true, noContextFiles: true,
 			noPromptTemplates: true, noSkills: true, noThemes: true,
@@ -32,7 +34,7 @@ it("binds retries to separate Pi components and recovers links when branching be
 		await runner.emit({ type: "session_start", reason: "startup" });
 		initTheme("dark", false);
 
-		const path = join(dir, "手冊 [1]#%.md");
+		const path = join(dir, "手冊 [1]#%$x^2$.md");
 		const text = 'Ready\n\n:artifact{path="' + path + '"}\n\nClosing note.';
 		const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 		const message = {
@@ -72,9 +74,26 @@ it("binds retries to separate Pi components and recovers links when branching be
 		expect(replay()).not.toContain("手冊");
 		session.branch(id);
 		const recovered = replay();
-		expect(recovered).toContain("手冊 [1]#%.md");
+		expect(recovered).toContain("手冊 [1]#%$x^2$.md");
 		expect(recovered).toMatch(/Ready[\s\S]+手冊[\s\S]+Closing note\./);
 		expect(recovered).not.toContain(":artifact");
+
+		const second = join(dir, "second.jpg");
+		const interleaved = text + '\n:artifact{path="' + second + '"}';
+		const earlier = session.appendMessage({ ...message, content: [{ type: "text", text: interleaved }] });
+		const cardId = session.appendCustomEntry("pi-artifacts", [{ path: second, label: "" }]);
+		const ask = (sessionId: string, id = cardId) => {
+			const paths = new Set<string>();
+			eventBus.emit("pi-artifacts:card-paths", { sessionId, cardId: id, paths });
+			return [...paths];
+		};
+		expect(ask(session.getSessionId())).toEqual([path]);
+		expect(ask(session.getSessionId(), earlier)).toEqual([]);
+		expect(ask("unrelated")).toEqual([]);
+		session.branch(earlier);
+		expect(ask(session.getSessionId())).toEqual([]);
+		const complete = session.appendCustomEntry("pi-artifacts", [{ path, label: "" }, { path: second, label: "" }]);
+		expect(ask(session.getSessionId(), complete)).toEqual([]);
 	} finally {
 		vi.unstubAllEnvs();
 		rmSync(dir, { recursive: true, force: true });

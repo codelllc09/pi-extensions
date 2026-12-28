@@ -7,13 +7,117 @@ const path = join(tmpdir(), "交付 (1) #1.mp4");
 const marker = ':artifact[錄影]{path="' + path + '"}';
 
 describe("output declarations", () => {
-	it("accepts the last group and preserves earlier examples", () => {
-		const body = "Intro\n\n" + marker + "\n\nMore text";
-		expect(parseReply(body + "\n\n" + marker + '\n\n:artifact{path="~/example.gif"}\n')).toEqual({
-			body,
-			files: [{ path, label: "錄影" }, { path: "~/example.gif", label: "" }],
-		});
+	it("collects all ten standalone declarations between paragraphs without exposing markup", () => {
+		const files = Array.from({ length: 10 }, (_, i) => ({ path: join(tmpdir(), "file-" + i + ".md"), label: "文档 " + i }));
+		const sections = files.map(({ label, path }) => "说明 " + label + '\n\n:artifact[' + label + ']{path="' + path + '"}');
+		const reply = [...sections, "完毕"].join("\n\n");
+		for (const streaming of [false, true]) {
+			const parsed = parseReply(reply, streaming);
+			expect(parsed.files).toEqual(files);
+			expect(parsed.body).toBe([...files.map(f => "说明 " + f.label), "完毕"].join("\n\n"));
+		}
+		for (let n = 1; n <= sections.length; n++) {
+			const prefix = sections.slice(0, n).join("\n\n") + "\n\n后续说明\n\n:art";
+			expect(parseReply(prefix, true).body).not.toContain(":art");
+		}
 		expect(parseReply("Done\r\n" + marker).body).toBe("Done");
+	});
+
+	it("round-trips interleaved files across Markdown contexts, line endings and stream boundaries", () => {
+		const contexts = [
+			"说明文字", "## 下载结果", "> - 说明\n> - 备注", "1. One\n2. Two", "<img src='demo.png'>",
+			"1. 说明\n    <br />", "| Name | Value |\n| --- | --- |\n| A | B |",
+			"- 示例\n  ~~~md\n" + marker + "\n  ~~~", "See \x60\n" + marker + "\n\x60 here",
+			"<pre>\n" + marker + "\n</pre>",
+		];
+		const paths = ["甲", "乙"].map(x => path.replace("交付", x + "\x60[终稿]"));
+		const [a, b] = paths.map(p => ':artifact[文档 [终稿]]{path="' + p + '"}');
+		for (const before of contexts) for (const between of contexts) {
+			for (const gap of ["\n", "\n\n"]) {
+				const text = [before, a, between, b, "Done"].join(gap);
+				const expected = [before, between, "Done"].join(gap);
+				for (const eol of ["\n", "\r", "\r\n"]) for (const streaming of [false, true]) {
+					const input = (text + (streaming ? "\n:art" : "")).replaceAll("\n", eol);
+					const result = parseReply(input, streaming);
+					expect(result.body, input).toBe(expected);
+					expect(result.files.map(file => file.path), input).toEqual(paths);
+				}
+			}
+		}
+	});
+
+	it.each([
+		"> - first\n> - second", "> 1. first\n> 2. second", "<br />", "<hr>", "<img src='test'>",
+		"</details>", "<p>done</p>", "- <img src='preview.png' />", "1. <br>", "> - <div>done</div>",
+		"已加入 <script>\n\n已完成", "#".repeat(72) + " <br>", "1. 操作\n   ~~~sh\n    make\n    ~~~",
+		"- 步骤一\n  - \x60\x60\x60sh\n    npm run build\n    \x60\x60\x60",
+		"1. 封面\n    <img src='preview.jpg'>", "- 附件\n\t<div>报告</div>",
+		"1. <details><summary>图表</summary>\n摘要\n</details>", "See " + "\x60<code>\x60",
+	])("does not lose a delivery after %s", before => {
+		const next = marker.replace("交付", "另一份");
+		const result = parseReply([before, marker, "", "Next", next].join("\n"));
+		expect(result.files.map(file => file.path)).toEqual([path, path.replace("交付", "另一份")]);
+		expect(result.body).toBe(before + "\n\nNext");
+	});
+
+	it("isolates inline HTML examples and punctuation in filenames", () => {
+		const other = marker.replace("交付", "另一份");
+		const literal = marker.replace("交付", "a\x60b");
+		for (const example of ["See <code>\n" + marker + "\n</code>", "See <!--\n" + marker + "\n-->"]) {
+			const input = [example, "", literal, other, literal].join("\n");
+			const result = parseReply(input);
+			expect(result.body).toBe(example);
+			expect(result.files).toHaveLength(3);
+		}
+	});
+
+	it("keeps inline examples in a list, quote or table without swallowing the next file", () => {
+		const other = marker.replace("交付", "另一份");
+		for (const example of [
+			"- <code>\n" + marker + "\n</code>", "> <kbd>\n" + marker + "\n</kbd>",
+			"| A | B |\n|---|---|\n| a | b |\nExample \x60\n" + marker + "\n\x60 done",
+		]) {
+			const result = parseReply(example + "\n" + other);
+			expect(result.body).toBe(example);
+			expect(result.files).toEqual([{ path: path.replace("交付", "另一份"), label: "錄影" }]);
+		}
+	});
+
+	it("keeps brackets in descriptions without accepting two declarations on one line", () => {
+		const label = "文件 [最终版 [第二稿]] (PDF)";
+		expect(parseReply(marker.replace("錄影", label)).files).toEqual([{ label, path }]);
+		expect(parseReply(marker + " " + marker).files).toEqual([]);
+	});
+
+	it.each([
+		"- 指令\n  \x60\x60\x60sh\n%s\n  \x60\x60\x60", "1. 示例\n   ~~~ts\n%s\n   ~~~",
+		"- \x60\x60\x60md\n  %s\n  \x60\x60\x60", "1. ~~~md\n   %s\n   ~~~",
+		"> <pre>\n%s\n</pre>", "## <textarea>\n%s\n</textarea>",
+		"- **示例** <textarea>\n%s\n</textarea>",
+		"|C|C|\n|-|-|\n|1|2|\n|头|尾|\n|--|--|\n示例 \x60\n%s\n\x60 结束",
+		"- 提示\n\n  表格\n  | A | B |\n  |---|---|\n  |a|b|\n示例 \x60\n%s\n\x60 完毕",
+	])("keeps examples inside nested Markdown and collects the file after them (%#)", template => {
+		const example = template.replace("%s", () => marker);
+		const other = marker.replace("交付", "另一份");
+		const result = parseReply(example + "\n\nReady\n" + other);
+		expect(result.body).toBe(example + "\n\nReady");
+		expect(result.files).toEqual([{ path: path.replace("交付", "另一份"), label: "錄影" }]);
+	});
+
+	it("does not promote list continuations after a code block into deliveries", () => {
+		const image = "<img src='out.png'>\n- 示例\n  " + marker;
+		expect(parseReply(image + "\n" + marker).body).toBe(image);
+		for (const code of ["  ~~~sh\n  ls\n  ~~~", "  <pre>\n  ls\n  </pre>"]) {
+			const example = "- 示例\n" + code + "\n  " + marker;
+			expect(parseReply(example + "\n\n" + marker).body).toBe(example);
+		}
+	});
+
+	it("handles Chinese indentation and CR-only streamed prefixes", () => {
+		for (const prefix of ["\u3000", "\u00a0", " \u3000"]) {
+			expect(parseReply(prefix + marker + "\nDone").body).toBe("Done");
+		}
+		expect(parseReply("Done\r:arti", true).body).toBe("Done");
 	});
 
 	it("keeps prose after a declaration, even when streaming", () => {
@@ -64,14 +168,12 @@ describe("output declarations", () => {
 	it("places recovered links once between the original paragraphs and outside code examples", () => {
 		const example = "~~~md\n" + marker + "\n~~~";
 		const bad = ':artifact{path="relative"}';
-		const links = "- [First](first)\n- [Second](second)";
 		const other = marker.replace("交付", "另一份");
 		const raw = [example, "", "Ready", marker, bad, other, "", "Closing note", "", example].join("\n");
-		const result = parseReply(raw, false, files => {
-			expect(files.map(file => file.path)).toEqual([path, path.replace("交付", "另一份")]);
-			return links;
-		});
-		expect(result.body).toBe([example, "", "Ready", "", links, "", bad, "", "Closing note", "", example].join("\n"));
+		const result = parseReply(raw, false, files => files.map(file => file.path).join("\n"));
+		expect(result.body).toBe([
+			example, "", "Ready", "", path, "", bad, "", path.replace("交付", "另一份"), "", "Closing note", "", example,
+		].join("\n"));
 		expect(parseReply(raw, false, () => "")).toEqual(parseReply(raw));
 	});
 
