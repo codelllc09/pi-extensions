@@ -13,7 +13,8 @@ pi -e ./packages/pi-artifacts
 Ask Pi to produce a file. The extension asks the model to mark final deliverables. If it omits the declaration, no card appears.
 
 - For more than three files, use Pi’s toggle tool output key to expand or collapse the list. The card shows your configured key.
-- The card hides descriptions that repeat the filename or format.
+- When space allows, files in one folder share a directory link in the header and take one row each.
+- The card hides repeated names and format suffixes in descriptions.
 - In terminals supporting local links, open a file by its name or its folder by the directory link.
 - Run `/artifacts` to open a file or folder or copy the absolute path. The picker lists this branch’s files, newest replies first.
 - Reopening a session with the extension reloads the cards. Missing files show **Unavailable**.

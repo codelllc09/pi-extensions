@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { getOsc8LinkAtColumn, resetCapabilitiesCache, setCapabilities, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { card, fileSize, formatSize } from "../card.ts";
+import { card, fileSize, formatSize, shorten } from "../card.ts";
 
 const theme = {
 	fg: (_key: string, s: string) => s,
@@ -75,6 +75,51 @@ it("keeps a label that adds information", () => {
 	const path = join(dir, "日日熱食-專案簡報.pptx");
 	const lines = card([{ label: "客戶版，含講者備註", path }], theme).render(80);
 	expect(stripTerminalSequences(lines[2])).toContain("客戶版，含講者備註  ·  ");
+});
+
+it("links the shared folder once and aligns distinct descriptions beside filenames", () => {
+	const files = [
+		{ path: join(dir, "fruits.csv"), label: "水果價格 CSV" },
+		{ path: join(dir, "profile.json"), label: "遊戲角色（JSON）" },
+		{ path: join(dir, "data.csv"), label: "CSV 匯入範例" },
+	];
+	for (const file of files) writeFileSync(file.path, "hello");
+	const panel = card(files, theme);
+	const lines = panel.render(80);
+	const plain = lines.map(stripTerminalSequences);
+	expect(lines).toHaveLength(5);
+	expect(getOsc8LinkAtColumn(lines[0], 18)).toBe(pathToFileURL(dir).href);
+	expect(getOsc8LinkAtColumn(lines[1], 9)).toBe(pathToFileURL(files[0].path).href);
+	expect(plain[1]).toMatch(/fruits\.csv +水果價格 +5 B/);
+	expect(plain[2]).toMatch(/profile\.json +遊戲角色 +5 B/);
+	expect(plain[3]).toContain("CSV 匯入範例");
+	expect(plain[1].indexOf("水果")).toBe(plain[2].indexOf("遊戲"));
+	expect(files[0].label).toBe("水果價格 CSV");
+	for (let w = 1; w <= 100; w++) {
+		for (const line of panel.render(w)) {
+			expect(visibleWidth(line)).toBeLessThanOrEqual(w);
+			expect(getOsc8LinkAtColumn(line, w - 1)).toBeUndefined();
+		}
+	}
+});
+
+it("keeps short rows readable beside long linked names and missing files", () => {
+	const path = join(dir, "週報".repeat(16) + ".pdf");
+	writeFileSync(path, "");
+	const lines = card([{ path, label: "" }, { path: join(dir, "a.md"), label: "說明" }], theme).render(80);
+	expect(getOsc8LinkAtColumn(lines[1], 9)).toBe(pathToFileURL(path).href);
+	expect(getOsc8LinkAtColumn(lines[1], 76)).toBeUndefined();
+	expect(stripTerminalSequences(lines[2])).toMatch(/a\.md +說明 +Unavailable/);
+	expect(getOsc8LinkAtColumn(lines[2], 9)).toBeUndefined();
+});
+
+it("checks hidden files before sharing the folder", () => {
+	const files = ["a", "b", "c", join("other", "d")].map(name => ({ path: join(dir, name), label: "" }));
+	const options = { expanded: false, keyText: () => "alt+e", keyHint: () => "" };
+	const lines = card(files, theme, options).render(80).map(stripTerminalSequences);
+	expect(lines[1]).toContain("Unavailable");
+	expect(lines[2]).toContain(shorten(dir).slice(0, 8));
+	expect(lines[3]).toContain("├");
 });
 
 it("folds after three files only with a configured expansion key", () => {
