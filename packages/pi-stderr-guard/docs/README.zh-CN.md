@@ -20,8 +20,9 @@ redirect or use ls -la / stat / readlink -f.
 同时满足：
 
 - 工具是 `bash`（含 codemode 嵌套调用）；
+- 结果没有命令输出：有 `structuredContent` 时其 `output` 为空，没有时工具文本为 `(no output)`（可能后跟退出码行）。命令只要打印了内容就不提示；
 - 命令某一段的首词是只读检查命令：`ls`、`cat`、`stat`、`readlink`、`test` / `[`、`find`、`grep` / `rg`、`wc`、`head`、`tail`、`diff`、`jq`……或 git 的只读子命令（`status`、`log`、`rev-parse`……）；
-- 命令含 `2>/dev/null` 或 `2>&-`。`2>&1` 不吞 stderr，不算。
+- 该段自身含 `2>/dev/null` 或 `2>&-`。`2>&1` 不吞 stderr，不算；复合命令里别的段上的重定向也不算，写在 `}`、`)`、`done`、`fi` 之后、单独成段的整组重定向不会归到组内命令上。
 
 Windows 的 Git Bash 下也识别 `ls.exe`、`git.exe` 等命令及带空格的引号路径。
 
