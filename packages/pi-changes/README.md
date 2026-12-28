@@ -14,6 +14,7 @@ pi -e ./packages/pi-changes
 - Each file appears once. Counts compare the original and final text when available. Restored text drops out.
 - In fullscreen mode, click **▸ N more** or **▴ Show less** to toggle this card. Regular mode shows all files.
 - A dash means a count is unavailable. The total also shows a dash if any count is missing.
-- Shell commands and other tools are outside the summary. Aborted runs may have no card.
+- The card appears once after all follow-ups finish. Aborted runs have no card.
+- Only the final tool status counts. Shell commands and other tools are outside the summary.
 
 The extension reads bounded local snapshots in memory. Its session entry stores only paths and line counts.

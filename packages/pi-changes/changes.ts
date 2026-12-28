@@ -21,9 +21,13 @@ export default function changes(pi: ExtensionAPI) {
 		ctx.ui.setWidget(key, undefined);
 	});
 
-	let run: { changes: Changes; start: string | null } | undefined;
+	let run: { changes: Changes; start: string | null; paths: Map<string, unknown> } | undefined;
 	pi.on("before_agent_start", (_event, ctx) => {
-		run = ctx.mode === "tui" ? { changes: new Changes(ctx.cwd), start: ctx.sessionManager.getLeafId() } : undefined;
+		run = ctx.mode === "tui" ? {
+			changes: new Changes(ctx.cwd),
+			start: ctx.sessionManager.getLeafId(),
+			paths: new Map(),
+		} : undefined;
 	});
 	pi.on("tool_call", event => {
 		if (event.toolName === "edit" || event.toolName === "write") {
@@ -31,25 +35,28 @@ export default function changes(pi: ExtensionAPI) {
 		}
 	});
 	pi.on("tool_result", event => {
-		if (event.isError) return;
+		// Later handlers may still reject this result. The end event carries the final status.
 		if (event.toolName === "edit" || event.toolName === "write") {
-			run?.changes.finish(event.toolCallId, event.input.path, event.toolName === "edit" ? event.details : undefined);
+			run?.paths.set(event.toolCallId, event.input.path);
 		}
 	});
 	pi.on("tool_execution_end", event => {
-		// A blocked call never emits tool_result.
-		run?.changes.discard(event.toolCallId);
+		if (!run || (event.toolName !== "edit" && event.toolName !== "write")) return;
+		const id = event.toolCallId;
+		const path = run.paths.get(id);
+		run.paths.delete(id);
+		if (event.isError || path === undefined) return run.changes.discard(id);
+		run.changes.finish(id, path, event.toolName === "edit" ? event.result?.details : undefined);
 	});
-	pi.on("agent_before_settle", (event, ctx) => {
-		if (!run || event.continue || event.context.pendingMessages.length) return;
-		const data = run.changes.summary(deliveries(ctx.sessionManager, run.start));
-		if (data.length) {
-			return { entries: [...event.entries, { type: "custom", customType: entryType, data }] };
-		}
+	// A later before-settle handler can still continue the run. Publish once all work has ended.
+	pi.on("agent_settled", (event, ctx) => {
+		const finished = run;
+		run = undefined;
+		if (!finished || event.aborted) return;
+		const data = finished.changes.summary(deliveries(ctx.sessionManager, finished.start));
+		if (data.length) pi.appendEntry(entryType, data);
 	});
-	const clear = () => { run = undefined; };
-	pi.on("agent_settled", clear);
-	pi.on("session_shutdown", clear);
+	pi.on("session_shutdown", () => { run = undefined; });
 	pi.registerEntryRenderer(entryType, (entry, _options, theme) => {
 		// Pi rebuilds the component on tool expansion. Keep this card's state on its own.
 		const fold = folds.get(entry) ?? { expanded: false };
@@ -58,7 +65,7 @@ export default function changes(pi: ExtensionAPI) {
 	});
 }
 
-// turn_end commits delivery cards before agent_before_settle. Stop at this run's original leaf.
+// Read delivery cards committed by turn_end, stopping at this run’s original leaf.
 function deliveries(session: ExtensionContext["sessionManager"], start: string | null): string[] {
 	const paths: string[] = [];
 	const seen = new Set<string>();

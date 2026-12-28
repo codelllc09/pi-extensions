@@ -58,6 +58,31 @@ it("does not count two parallel writes to the same path twice", () => {
 	expect(run.summary()).toEqual([{ path: "one", counts: { added: 2, removed: 1 } }]);
 });
 
+it("keeps the original snapshot across parallel writes that briefly restore it", () => {
+	const path = join(cwd, "one");
+	writeFileSync(path, "original");
+	write("one", "next");
+	run.begin("a", path);
+	run.begin("b", "one");
+	writeFileSync(path, "original");
+	run.finish("a", path);
+	expect(run.summary()).toEqual([]);
+	writeFileSync(path, "next");
+	run.finish("b", "one");
+	expect(run.summary()).toEqual([{ path: "one", counts: { added: 1, removed: 1 } }]);
+});
+
+it("keeps net counts across a second parallel batch for a new file", () => {
+	write("one", "first");
+	run.begin("a", "one");
+	run.begin("b", "one");
+	writeFileSync(join(cwd, "one"), "second");
+	run.finish("a", "one");
+	writeFileSync(join(cwd, "one"), "final\nversion");
+	run.finish("b", "one");
+	expect(run.summary()).toEqual([{ path: "one", counts: { added: 2, removed: 0 } }]);
+});
+
 it("avoids attributing another writer's intervening lines to Pi", () => {
 	write("one", "first");
 	writeFileSync(join(cwd, "one"), "external");
@@ -83,6 +108,7 @@ it("uses Pi's edit counts for a single large edit, skips unknown counts and stor
 });
 
 it("counts newlines and handles large rewrites conservatively", () => {
+	expect(lineCounts(null, "a\rb\rc\r")).toEqual({ added: 3, removed: 0 });
 	expect(lineCounts(null, "\n\nlast")).toEqual({ added: 3, removed: 0 });
 	expect(lineCounts("a\r\nb\r\n", "")).toEqual({ added: 0, removed: 2 });
 	expect(lineCounts("a\nb\n", "a\nc\nd\n")).toEqual({ added: 2, removed: 1 });
@@ -90,11 +116,56 @@ it("counts newlines and handles large rewrites conservatively", () => {
 	expect(lineCounts(undefined, "x")).toBeNull();
 });
 
+it("honors the host's change to literal tool paths in Pi 1.11", () => {
+	const path = "@報表　簡報.txt";
+	expect(localPath(path, cwd, process.platform, "1.10.0")).toBe(join(cwd, "報表 簡報.txt"));
+	for (const version of ["1.11.0", "1.12.0"]) {
+		expect(localPath(path, cwd, process.platform, version)).toBe(join(cwd, path));
+	}
+	expect(localPath("~", cwd)).toBe(homedir());
+});
+
+it("uses a verified edit patch spelling if the requested name was absent", () => {
+	const requested = "café.txt";
+	const actual = requested.normalize("NFD");
+	const path = join(cwd, actual);
+	writeFileSync(path, "before\n");
+	run.begin("id", requested);
+	writeFileSync(path, "after\n");
+	run.finish("id", requested, {
+		diff: "-1 before\n+1 after",
+		patch: "--- " + actual + "\n+++ " + actual + "\n@@ -1,1 +1,1 @@\n-before\n+after\n",
+	});
+	expect(run.summary()).toEqual([{ path: actual, counts: { added: 1, removed: 1 } }]);
+	expect(run.summary([path])).toEqual([]);
+});
+
+it("drops a write restored through a verified alternate spelling", () => {
+	const requested = "café.txt";
+	const actual = requested.normalize("NFD");
+	writeFileSync(join(cwd, actual), "original");
+	write(actual, "temporary");
+	run.begin("id", requested);
+	writeFileSync(join(cwd, actual), "original");
+	run.finish("id", requested, { patch: "--- " + actual + "\n+++ " + actual + "\n" });
+	expect(run.summary()).toEqual([]);
+});
+
+it("never attributes a missing target to an unrelated or mismatched patch header", () => {
+	writeFileSync(join(cwd, "other.txt"), "not involved");
+	for (const patch of ["--- other.txt\n+++ other.txt\n", "--- one.txt\n+++ other.txt\n", undefined]) {
+		run.begin("id", "missing.txt");
+		run.finish("id", "missing.txt", { diff: "+1 text", patch });
+	}
+	expect(run.summary()).toEqual([]);
+});
+
 it("resolves local inputs on the host and rejects invalid targets", () => {
 	const path = join(cwd, "測試 file.txt");
 	expect(localPath("測試 file.txt", cwd)).toBe(path);
 	expect(localPath(pathToFileURL(path).href, cwd)).toBe(path);
 	expect(localPath("~/test.txt", cwd)).toBe(join(homedir(), "test.txt"));
+	expect(localPath("/c/a\\b", "D:\\root", "win32")).toBe("D:\\c\\a\\b");
 	expect(localPath("/c/a/b", "D:\\root", "win32")).toBe("c:\\a\\b");
 	expect(localPath("file:///D:/data/a%20b", "D:\\root", "win32")).toBe("D:\\data\\a b");
 	expect(localPath("a\\b", "D:\\root", "win32")).toBe("D:\\root\\a\\b");
