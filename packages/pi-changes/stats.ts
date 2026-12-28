@@ -36,7 +36,7 @@ export class Changes {
 		this.discard(id);
 		if (!call || call.path !== localPath(input, this.cwd)) return;
 		const { path } = call;
-		const key = process.platform === "win32" ? path.toLowerCase() : path;
+		const key = pathKey(path);
 		const previous = this.files.get(key);
 		const after = this.snapshot(path);
 		if (previous) {
@@ -51,9 +51,12 @@ export class Changes {
 		}
 	}
 
-	summary(): Change[] {
+	summary(delivered: string[] = []): Change[] {
+		const excluded = new Set(delivered.map(pathKey));
 		const changes: Change[] = [];
-		for (const { path, before, after, editCounts } of this.files.values()) {
+		for (const [key, file] of this.files) {
+			if (excluded.has(key)) continue;
+			const { path, before, after, editCounts } = file;
 			if (typeof before === "string" && before === after) continue;
 			const counts = editCounts ?? lineCounts(before, after);
 			changes.push({ path: relative(this.cwd, path) || path, counts });
@@ -80,6 +83,10 @@ export class Changes {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 		}
 	}
+}
+
+function pathKey(path: string) {
+	return process.platform === "win32" ? path.toLowerCase() : path;
 }
 
 export function localPath(input: unknown, cwd: string, platform = process.platform) {

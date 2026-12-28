@@ -10,6 +10,7 @@ From the repository root:
 pi -e ./packages/pi-changes
 ```
 
+- Files delivered by `pi-artifacts` in the same run are excluded from the list and totals. An empty list hides the card.
 - Each file appears once. Counts compare the original and final text when available. Restored text drops out.
 - Use Pi’s tool output key to expand or collapse lists longer than three files. The card shows your configured key.
 - A dash means a count is unavailable. The total also shows a dash if any count is missing.

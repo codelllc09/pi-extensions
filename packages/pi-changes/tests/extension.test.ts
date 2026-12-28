@@ -16,11 +16,19 @@ function fixture(mode = "tui") {
 	const on = vi.fn();
 	changes({ on, registerEntryRenderer: vi.fn() } as unknown as ExtensionAPI);
 	const hook = (name: string) => on.mock.calls.find(([key]) => key === name)![1];
-	const start = () => hook("before_agent_start")({}, { mode, cwd });
+	const entries = new Map<string, unknown>();
+	let leaf: string | null = null;
+	const sessionManager = { getLeafId: () => leaf, getEntry: (id: string) => entries.get(id) };
+	const start = () => hook("before_agent_start")({}, { mode, cwd, sessionManager });
 	start();
 	const previous = { type: "custom", customType: "other" };
 	return {
-		start, previous,
+		start, previous, cwd,
+		append(data: unknown, customType = "pi-artifacts") {
+			const id = String(entries.size);
+			entries.set(id, { type: "custom", customType, data, parentId: leaf });
+			leaf = id;
+		},
 		write(path: string, toolName = "write", isError = false) {
 			const event = { toolName, toolCallId: "a", input: { path }, isError };
 			hook("tool_call")(event);
@@ -30,7 +38,7 @@ function fixture(mode = "tui") {
 		},
 		finish: (again = false) => hook("agent_before_settle")({
 			entries: [previous], continue: again, context: { pendingMessages: [] },
-		}),
+		}, { sessionManager }),
 		abort: () => hook("agent_settled")({ aborted: true }),
 		close: () => hook("session_shutdown")(),
 	};
@@ -51,6 +59,28 @@ it("isolates overlapping sessions, restarts and shutdowns", () => {
 	b.write("third");
 	b.start();
 	expect(b.finish()).toBeUndefined();
+});
+
+it("excludes all deliveries in this run, including folded files, without importing the other extension", () => {
+	const a = fixture();
+	const files = ["one", "two", "three", "four"];
+	for (const file of files) a.write(file);
+	a.append(files.map(file => ({ path: join(a.cwd, file), label: "" })));
+	a.append([], "unrelated");
+	expect(a.finish()).toBeUndefined();
+});
+
+it("keeps prior deliveries, unrelated entries and files with the same basename elsewhere", () => {
+	const a = fixture();
+	const file = (name: string) => ({ path: join(a.cwd, name), label: "" });
+	a.append([file("prior")]);
+	a.start();
+	for (const path of ["prior", "other", "delivered"]) a.write(path);
+	a.append([file("other")], "unrelated");
+	a.append([file(join("nested", "other")), file("delivered"), null, { path: "prior", label: "" }]);
+	a.append({});
+	expect(a.finish().entries[1].data).toEqual(["prior", "other"].map(path =>
+		({ path, counts: { added: 1, removed: 0 } })));
 });
 
 it("skips failed tools, shell commands and non-interactive runs", () => {
