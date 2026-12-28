@@ -6,7 +6,7 @@ Monorepo for [Pi](https://pi.dev) extensions.
 
 | Package | What |
 |---|---|
-| [`pi-artifacts`](packages/pi-artifacts) | open delivered files with `/artifacts` and see other edits with line counts |
+| [`pi-artifact-cards`](packages/pi-artifact-cards) | open files from the latest Pi reply and find earlier deliveries with `/artifacts` |
 | [`pi-audio-input`](packages/pi-audio-input) | record or attach audio, preview the waveform, transcribe locally or via optional cloud ASR |
 | [`pi-copy-reply`](packages/pi-copy-reply) | copy any past assistant reply to the clipboard (`/copy-reply` picker, last, or Nth-newest) |
 | [`pi-img-paste`](packages/pi-img-paste) | image paste: `[figN]` labels, figure chips, thumbnails, in-terminal viewer |

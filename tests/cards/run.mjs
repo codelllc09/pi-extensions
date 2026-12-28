@@ -448,7 +448,7 @@ async function independentSessions(t) {
 async function installedPackage(t) {
 	const sources = t.install();
 	assert.equal(sources.length, 1);
-	assert.equal(basename(sources[0]), "pi-artifacts");
+	assert.equal(basename(sources[0]), "pi-artifact-cards");
 	const files = ["第一份.txt", "第二份.md", "三.csv", "四.txt"].map(n => join(t.cwd, n));
 	const source = join(t.cwd, "index.js");
 	t.start({ installed: true });

@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const extension = resolve(here, "../../packages/pi-artifacts");
+const extension = resolve(here, "../../packages/pi-artifact-cards");
 
 export function cliPath(args) {
 	if (args.length === 2 && args[0] === "--cli") return realpathSync(args[1]);

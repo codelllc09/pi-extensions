@@ -1,0 +1,49 @@
+{
+  "name": "pi-artifact-cards",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open files from Pi replies and find previous deliveries with /artifacts.",
+  "license": "MIT",
+  "keywords": [
+    "pi",
+    "pi-package",
+    "pi-extension",
+    "files",
+    "artifacts"
+  ],
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./artifacts.ts"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --maxWorkers=1 --minWorkers=1",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.10.0 <2",
+    "@earendil-works/pi-tui": ">=1.10.0 <2"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "files": [
+    "*.ts",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codelllc09/pi-extensions.git",
+    "directory": "packages/pi-artifact-cards"
+  },
+  "homepage": "https://github.com/codelllc09/pi-extensions/tree/main/packages/pi-artifact-cards#readme",
+  "bugs": "https://github.com/codelllc09/pi-extensions/issues"
+}

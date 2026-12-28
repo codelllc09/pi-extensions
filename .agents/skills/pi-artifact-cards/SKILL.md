@@ -1,6 +1,6 @@
 ---
-name: pi-artifacts
-description: Maintain and test delivery and change cards in packages/pi-artifacts.
+name: pi-artifact-cards
+description: Maintain and test delivery and change cards in packages/pi-artifact-cards.
 ---
 
 - Keep the prompt, parser and assistant-only display transform in sync. Never infer outputs from ordinary paths, edits or tool logs.
@@ -16,7 +16,8 @@ description: Maintain and test delivery and change cards in packages/pi-artifact
 - Exclude committed deliveries from this run. On replay, filter only the adjacent saved and recovered files. Check changed cwd, forks, partial overlaps and old entries.
 - Exercise queued follow-ups, duplicate installations and a later turn_end hook replacing drafts. Check one card per reply live and on replay.
 - Only interactive Pi sessions get the instruction. Persist cards as custom entries and read actions from the current branch.
-- Run `npm run typecheck -w pi-artifacts` and `npm test -w pi-artifacts`.
+- Run `npm run typecheck -w pi-artifact-cards` and `npm test -w pi-artifact-cards`.
 - From the root, run `npm run test:cards` with `tui-test` on PATH. Add `-- --cli <pi-js-entry>` for another Pi version. The suite uses an isolated HOME, an offline provider and a stub opener. Check single-package install, reload and command discovery.
 - Check file and directory link targets, launcher failures, clipboard, narrow widths, replay, missing files and two independent sessions.
 - Before merging, test the same commit on Linux and Windows with real terminals, non-ASCII paths and spaces.
+- Check the npm tarball for all runtime modules and both guides with their screenshots. Test installation in an empty profile.
