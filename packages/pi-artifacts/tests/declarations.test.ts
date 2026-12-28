@@ -61,6 +61,20 @@ describe("output declarations", () => {
 		}
 	});
 
+	it("places recovered links once between the original paragraphs and outside code examples", () => {
+		const example = "~~~md\n" + marker + "\n~~~";
+		const bad = ':artifact{path="relative"}';
+		const links = "- [First](first)\n- [Second](second)";
+		const other = marker.replace("交付", "另一份");
+		const raw = [example, "", "Ready", marker, bad, other, "", "Closing note", "", example].join("\n");
+		const result = parseReply(raw, false, files => {
+			expect(files.map(file => file.path)).toEqual([path, path.replace("交付", "另一份")]);
+			return links;
+		});
+		expect(result.body).toBe([example, "", "Ready", "", links, "", bad, "", "Closing note", "", example].join("\n"));
+		expect(parseReply(raw, false, () => "")).toEqual(parseReply(raw));
+	});
+
 	it("ignores code and list examples, even when followed by another paragraph", () => {
 		for (const example of [
 			"Inline \x60\n" + marker + "\n\x60 example", "<pre>\n" + marker + "\n</pre>",

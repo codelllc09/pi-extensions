@@ -21,4 +21,4 @@ Ask Pi to produce a file. The extension asks the model to mark final deliverable
 
 The model marks each file on its own line, e.g. `:artifact[Demo video]{path="~/Videos/demo.mp4"}`. The TUI displays the last group of valid declarations as a card and keeps any closing note. Code examples and interrupted replies stay visible.
 
-Older replies missing a card show the declared files as links. They also appear in `/artifacts`. The saved reply stays unchanged.
+Older replies missing a card show file links in place of the declarations. They also appear in `/artifacts`. The saved reply stays unchanged.

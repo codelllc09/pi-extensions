@@ -113,7 +113,7 @@ it("does not hide an interrupted or non-final reply, including before it gets an
 it("falls back to a file link only on branches missing the saved card", () => {
 	const { start, transform } = load();
 	const special = join(tmpdir(), "手冊 [1]#(定稿)%.md");
-	const reply = ':artifact{path="' + special + '"}';
+	const reply = 'Intro\n:artifact{path="' + special + '"}\nClosing note';
 	const entry = { type: "message", message: { ...message, content: [{ type: "text", text: reply }] }, id: "reply" };
 	const card = { type: "custom", id: "card", customType: "pi-artifacts", data: [{ path: special, label: "" }] };
 	let branch: object[] = [entry];
@@ -124,8 +124,9 @@ it("falls back to a file link only on branches missing the saved card", () => {
 	const render = () => transform[0](reply, { isStreaming: false, messageId: "reply" });
 	expect(render()).toContain(pathToFileURL(special).href);
 	expect(render()).not.toContain(":artifact");
+	expect(render()).toMatch(/^Intro\n\n- \[.*\n\nClosing note$/);
 	branch = [entry, { type: "custom", customType: "summary" }, card];
-	expect(render()).toBe("");
+	expect(render()).toBe("Intro\nClosing note");
 	branch = [entry];
 	expect(render()).toContain(pathToFileURL(special).href);
 });

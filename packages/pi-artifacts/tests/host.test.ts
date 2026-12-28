@@ -71,8 +71,10 @@ it("binds retries to separate Pi components and recovers links when branching be
 		};
 		expect(replay()).not.toContain("手冊");
 		session.branch(id);
-		expect(replay()).toContain("手冊 [1]#%.md");
-		expect(replay()).not.toContain(":artifact");
+		const recovered = replay();
+		expect(recovered).toContain("手冊 [1]#%.md");
+		expect(recovered).toMatch(/Ready[\s\S]+手冊[\s\S]+Closing note\./);
+		expect(recovered).not.toContain(":artifact");
 	} finally {
 		vi.unstubAllEnvs();
 		rmSync(dir, { recursive: true, force: true });

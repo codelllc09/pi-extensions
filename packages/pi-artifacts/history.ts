@@ -83,11 +83,11 @@ export class Transcript {
 			const blocks = content.filter(raw => raw.trim() === text);
 			if (blocks.some(raw => raw !== blocks[0])) return text;
 			const source = blocks[0] ?? text;
-			const { body, files } = parseReply(source);
-			if (!files.length) return text;
-			if (!id) return body;
-			const missing = missingFiles(files, this.savedFiles(id));
-			return missing.length ? fallbackLinks(body, missing) : body;
+			const restore = id
+				? (files: Artifact[]) => fallbackLinks(missingFiles(files, this.savedFiles(id)))
+				: undefined;
+			const { body, files } = parseReply(source, false, restore);
+			return files.length ? body : text;
 		}, { messageTypes: ["assistant"] });
 		return (message: SessionMessageEntry["message"]) => { live = message; };
 	}
@@ -104,10 +104,9 @@ export class Transcript {
 }
 
 // A branch can end at a reply before the card, or predate the renderer.
-function fallbackLinks(body: string, files: Artifact[]) {
-	const links = files.map(({ path }) => {
+function fallbackLinks(files: Artifact[]) {
+	return files.map(({ path }) => {
 		const label = shorten(path).replace(/[\\\[\]\x60*_<>!&~]/g, "\\$&");
 		return "- [" + label + "](<" + pathToFileURL(path).href + ">)";
-	});
-	return [links.join("\n"), body].filter(Boolean).join("\n\n");
+	}).join("\n");
 }

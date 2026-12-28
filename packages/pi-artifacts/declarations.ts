@@ -13,7 +13,9 @@ const unsafe = /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u;
 
 const markdown = new Marked();
 
-export function parseReply(text: string, streaming = false): { body: string; files: Artifact[] } {
+export function parseReply(
+	text: string, streaming = false, renderFiles?: (files: Artifact[]) => string,
+): { body: string; files: Artifact[] } {
 	const unchanged = { body: text, files: [] };
 	if (!text.includes(":artifact") && !(streaming && /(?:^|\n) {0,3}:[a-z]{0,7}\s*$/.test(text))) return unchanged;
 	const lines = text.trimEnd().split(/\r\n?|\n/);
@@ -46,7 +48,8 @@ export function parseReply(text: string, streaming = false): { body: string; fil
 		files.push({ label: match[1]?.trim() ?? "", path: match[2] });
 		hidden.add(i);
 	}
-	return hidden.size ? { body: withoutLines(lines, hidden), files } : unchanged;
+	if (!hidden.size) return unchanged;
+	return { body: renderBody(lines, hidden, renderFiles?.(files)), files };
 }
 
 // Pi's Markdown lexer handles fenced examples, HTML and code spans, including nested markup.
@@ -80,8 +83,8 @@ function declarationLines(source: string) {
 	return allowed;
 }
 
-// Preserve one paragraph break around removed declarations, keeping all other lines as written.
-function withoutLines(lines: string[], hidden: Set<number>) {
+// Restore missing links at the original group, separated from the surrounding prose.
+function renderBody(lines: string[], hidden: Set<number>, replacement = "") {
 	const body: string[] = [];
 	for (let i = 0; i < lines.length; i++) {
 		if (!hidden.has(i)) {
@@ -92,6 +95,12 @@ function withoutLines(lines: string[], hidden: Set<number>) {
 		while (body.length && !body.at(-1)?.trim()) body.pop();
 		while (i + 1 < lines.length && (hidden.has(i + 1) || !lines[i + 1].trim())) {
 			if (!lines[++i].trim()) blank = true;
+		}
+		if (replacement) {
+			if (body.length) body.push("");
+			body.push(replacement);
+			replacement = "";
+			blank = true;
 		}
 		if (blank && body.length && i + 1 < lines.length) body.push("");
 	}
