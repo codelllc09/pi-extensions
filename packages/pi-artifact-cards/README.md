@@ -8,7 +8,7 @@ Open the files Pi delivers at the end of a reply. Click a filename or use `/arti
 
 ## Install from npm
 
-For interactive Pi 1.x, starting with 1.10.0. Available on npm after the first release.
+Requires interactive Pi 1.x, version 1.10.0 or later.
 
 ```sh
 pi install npm:pi-artifact-cards

@@ -8,7 +8,7 @@
 
 ## 从 npm 安装
 
-适用于 Pi 1.x 的交互模式，最低版本为 1.10.0。以下 npm 命令将在首次发布后可用。
+适用于 Pi 1.x 的交互模式，最低版本为 1.10.0。
 
 ```sh
 pi install npm:pi-artifact-cards
