@@ -1,6 +1,7 @@
 // A declaration is a standalone line outside fenced code in an assistant text block.
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
+import { Marked } from "@earendil-works/pi-tui";
 
 export interface Artifact {
 	label: string;
@@ -10,47 +11,91 @@ export interface Artifact {
 const marker = /^:artifact(?:\[([^\]\r\n]*)\])?\{path="([^"]+)"\}$/;
 const unsafe = /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u;
 
+const markdown = new Marked();
+
 export function parseReply(text: string, streaming = false): { body: string; files: Artifact[] } {
 	const unchanged = { body: text, files: [] };
-	if (!text.includes(":artifact")) return unchanged;
-	const lines = text.trimEnd().split(/\r?\n/);
+	if (!text.includes(":artifact") && !(streaming && /(?:^|\n) {0,3}:[a-z]{0,7}\s*$/.test(text))) return unchanged;
+	const lines = text.trimEnd().split(/\r\n?|\n/);
+	const eligible = declarationLines(lines.join("\n"));
+	const hidden = new Set<number>();
 	const files: Artifact[] = [];
-	// Find the last group outside code, even when the model adds a closing note.
-	let end = 0;
-	let fence = "";
+	let separate = true;
+	for (const [i, raw] of lines.entries()) {
+		if (!raw.trim()) continue;
+		const line = raw.trim();
+		const final = streaming && i === lines.length - 1;
+		const prefix = final && ":artifact".startsWith(line);
+		if (!eligible.has(i) || (!prefix && !/^:artifact[\[{]/.test(line))) {
+			separate = true;
+			continue;
+		}
+		const match = marker.exec(line);
+		if (!match || unsafe.test(line) || !localPath(match[2])) {
+			if (final && !match) hidden.add(i);
+			continue;
+		}
+
+		// Keep the last group, leaving malformed lines visible without losing adjacent files.
+		if (separate) {
+			hidden.clear();
+			files.length = 0;
+			separate = false;
+		}
+		// Keep the spelling until readFiles resolves it. A saved card may come from another home.
+		files.push({ label: match[1]?.trim() ?? "", path: match[2] });
+		hidden.add(i);
+	}
+	return hidden.size ? { body: withoutLines(lines, hidden), files } : unchanged;
+}
+
+// Pi's Markdown lexer handles fenced examples, HTML and code spans, including nested markup.
+// A flush-left declaration can immediately follow a list or table without a blank line.
+function declarationLines(source: string) {
+	const allowed = new Set<number>();
+	let cursor = 0;
+	let row = 0;
+	for (const block of markdown.lexer(source)) {
+		const start = source.indexOf(block.raw, cursor);
+		if (start < 0) break;
+		row += source.slice(cursor, start).split("\n").length - 1;
+		const rows = block.raw.split("\n").length;
+		const prose = block.type === "paragraph" || block.type === "heading";
+		if (prose || block.type === "list" || block.type === "table" || block.type === "blockquote") {
+			let plain = block.raw;
+			if (block.raw.includes("`")) {
+				markdown.walkTokens([block], token => {
+					if (token.type === "codespan" && token.raw.includes("\n")) {
+						plain = plain.replace(token.raw, () => token.raw.replace(/:/g, " "));
+					}
+				});
+			}
+			for (const [i, line] of plain.split("\n").entries()) {
+				if ((prose ? /^ {0,3}:/ : /^:/).test(line)) allowed.add(row + i);
+			}
+		}
+		row += rows - 1;
+		cursor = start + block.raw.length;
+	}
+	return allowed;
+}
+
+// Preserve one paragraph break around removed declarations, keeping all other lines as written.
+function withoutLines(lines: string[], hidden: Set<number>) {
+	const body: string[] = [];
 	for (let i = 0; i < lines.length; i++) {
-		const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(lines[i]);
-		if (delimiter) {
-			if (!fence) fence = delimiter[1];
-			else if (delimiter[1].startsWith(fence) && !delimiter[2].trim()) fence = "";
-		} else if (!fence && /^:artifact[\[{]/.test(lines[i])) {
-			end = i + 1;
+		if (!hidden.has(i)) {
+			body.push(lines[i]);
+			continue;
 		}
-	}
-	if (!end) return unchanged;
-
-	let start = end;
-	// Hide an incomplete last line only while streaming.
-	if (streaming && end === lines.length && !marker.test(lines[end - 1])) start--;
-	while (start > 0) {
-		const line = lines[start - 1].trimEnd();
-		if (line) {
-			const match = marker.exec(line);
-			if (!match || unsafe.test(line)) break;
-			const path = localPath(match[2]);
-			if (!path) break;
-			files.push({ label: match[1]?.trim() ?? "", path });
+		let blank = !body.at(-1)?.trim();
+		while (body.length && !body.at(-1)?.trim()) body.pop();
+		while (i + 1 < lines.length && (hidden.has(i + 1) || !lines[i + 1].trim())) {
+			if (!lines[++i].trim()) blank = true;
 		}
-		start--;
+		if (blank && body.length && i + 1 < lines.length) body.push("");
 	}
-	if (start === end) return unchanged;
-
-	// Keep one paragraph break if either side of the group had a blank line.
-	const paragraph = !lines[start].trim() || !lines[end]?.trim();
-	while (end < lines.length && !lines[end].trim()) end++;
-	const body = lines.slice(0, start);
-	if (start && end < lines.length && paragraph) body.push("");
-	return { body: body.concat(lines.slice(end)).join("\n"), files: files.reverse() };
+	return body.join("\n");
 }
 
 export function localPath(value: string, platform = process.platform): string | undefined {
@@ -65,6 +110,10 @@ export function localPath(value: string, platform = process.platform): string | 
 	return paths.normalize(value);
 }
 
+export function pathKey(path: string, platform = process.platform) {
+	return platform === "win32" ? path.toLowerCase() : path;
+}
+
 // Session files may come from another machine. Validate before stat or display.
 export function readFiles(data: unknown): Artifact[] {
 	if (!Array.isArray(data)) return [];
@@ -73,7 +122,7 @@ export function readFiles(data: unknown): Artifact[] {
 		if (typeof item?.path !== "string" || typeof item.label !== "string" || unsafe.test(item.label)) continue;
 		const path = localPath(item.path);
 		if (!path) continue;
-		const key = process.platform === "win32" ? path.toLowerCase() : path;
+		const key = pathKey(path);
 		if (!files.has(key)) files.set(key, { path, label: item.label });
 	}
 	return [...files.values()];

@@ -1,5 +1,6 @@
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
 import artifacts from "../artifacts.ts";
@@ -16,6 +17,12 @@ function load() {
 	artifacts({ on, registerCommand, registerMarkdownTransformer, registerEntryRenderer } as unknown as ExtensionAPI);
 	const hook = (name: string) => on.mock.calls.find(([key]) => key === name)![1];
 	return {
+		start: hook("session_start"),
+		begin() {
+			hook("message_start")({ message }, { mode: "tui" });
+			return registerMarkdownTransformer.mock.calls.at(-1)![0];
+		},
+		messageEnd: hook("message_end"),
 		before: hook("before_agent_start"),
 		end: hook("turn_end"),
 		transform: registerMarkdownTransformer.mock.calls[0],
@@ -84,6 +91,155 @@ it("recovers missed deliveries from completed replies in the active branch witho
 	expect(branch).toHaveLength(3);
 });
 
+it("does not hide an interrupted or non-final reply, including before it gets an entry id", () => {
+	const { start, messageEnd, transform } = load();
+	let leaf = "";
+	const branch = new Map<string, object>();
+	start({}, { mode: "tui", ui: { setWidget: vi.fn() }, sessionManager: {
+		getEntry: (id: string) => branch.get(id), getLeafId: () => leaf, getBranch: () => [...branch.values()],
+	} });
+	for (const stopReason of ["aborted", "error", "length", "toolUse"]) {
+		const msg = { ...message, stopReason };
+		messageEnd({ message: msg });
+		expect(transform[0](text, { isStreaming: false })).toContain("one.mp4");
+		leaf = stopReason;
+		branch.set(leaf, { type: "message", id: leaf, message: msg });
+		expect(transform[0](text, { isStreaming: false, messageId: leaf })).toContain("one.mp4");
+	}
+	messageEnd({ message });
+	expect(transform[0](text, { isStreaming: false })).toBe("Ready");
+});
+
+it("falls back to a file link only on branches missing the saved card", () => {
+	const { start, transform } = load();
+	const special = join(tmpdir(), "手冊 [1]#(定稿)%.md");
+	const reply = ':artifact{path="' + special + '"}';
+	const entry = { type: "message", message: { ...message, content: [{ type: "text", text: reply }] }, id: "reply" };
+	const card = { type: "custom", id: "card", customType: "pi-artifacts", data: [{ path: special, label: "" }] };
+	let branch: object[] = [entry];
+	const manager = {
+		getEntry: () => entry, getBranch: () => branch, getLeafId: () => branch.length === 1 ? "reply" : "card",
+	};
+	start({}, { mode: "tui", ui: { setWidget: vi.fn() }, sessionManager: manager });
+	const render = () => transform[0](reply, { isStreaming: false, messageId: "reply" });
+	expect(render()).toContain(pathToFileURL(special).href);
+	expect(render()).not.toContain(":artifact");
+	branch = [entry, { type: "custom", customType: "summary" }, card];
+	expect(render()).toBe("");
+	branch = [entry];
+	expect(render()).toContain(pathToFileURL(special).href);
+});
+
+it("keeps saved paths authoritative after a home directory change", async () => {
+	const { command } = load();
+	const original = { ...message, content: [{ type: "text", text: ':artifact{path="~/demo.txt"}' }] };
+	const branch = [
+		{ type: "message", id: "reply", message: original },
+		{ type: "custom", customType: "pi-artifacts", data: [{ path: file, label: "Demo" }] },
+	];
+	const select = vi.fn().mockResolvedValue(undefined);
+	await command("", { mode: "tui", sessionManager: { getBranch: () => branch }, ui: { select } });
+	expect(select).toHaveBeenCalledWith(expect.stringContaining("one.mp4"), ["Open file", "Open folder", "Copy path"]);
+});
+
+it("does not deliver an indented example at the very start of an assistant text block", () => {
+	const { end, messageEnd, transform } = load();
+	const raw = "    " + text.split("\n")[1];
+	const msg = { ...message, content: [{ type: "text", text: raw }] };
+	messageEnd({ message: msg });
+	expect(end({ ...turn, message: msg }, ui)).toBeUndefined();
+	expect(transform[0](raw.trim(), { isStreaming: false })).toContain("one.mp4");
+});
+
+it("keeps identical live replies isolated across redraws and later tool calls", () => {
+	const { begin, messageEnd } = load();
+	const render = (stopReason: string) => {
+		const transform = begin();
+		messageEnd({ message: { ...message, stopReason } });
+		return () => transform(text, { isStreaming: false });
+	};
+	const aborted = render("aborted");
+	const success = render("stop");
+	expect(aborted()).toContain("one.mp4");
+	expect(success()).toBe("Ready");
+	const tool = render("toolUse");
+	expect(success()).toBe("Ready");
+	expect(tool()).toContain("one.mp4");
+});
+
+it("keeps an indented example alongside an actual delivery on replay and live", () => {
+	const { begin, messageEnd, start, transform } = load();
+	const example = "    " + text.split("\n")[1].replace("one.mp4", "example.mp4");
+	const content = [{ type: "text", text: example }, { type: "text", text }];
+	const reply = { ...message, content };
+	const entry = { type: "message", id: "reply", message: reply };
+	start({}, { mode: "tui", ui: { setWidget: vi.fn() }, sessionManager: {
+		getEntry: () => entry, getBranch: () => [entry], getLeafId: () => entry.id,
+	} });
+	const live = begin();
+	messageEnd({ message: reply });
+	expect(live(example.trim(), { isStreaming: false })).toContain("example.mp4");
+	expect(live(text, { isStreaming: false })).toBe("Ready");
+	const replay = (s: string) => transform[0](s, { isStreaming: false, messageId: entry.id });
+	expect(replay(example.trim())).not.toContain("file://");
+	expect(replay(text)).toContain(pathToFileURL(file).href);
+});
+
+it("keeps paths that older partial cards missed, without listing the stored ones twice", async () => {
+	const { start, transform, command } = load();
+	const other = join(tmpdir(), "second.pdf");
+	const raw = [text, ':artifact{path="relative"}', ':artifact{path="' + other + '"}'].join("\n");
+	const reply = { ...message, content: [{ type: "text", text: raw }] };
+	const entry = { type: "message", id: "reply", message: reply };
+	const branch = [entry, { type: "custom", customType: "pi-artifacts", data: [{ path: other, label: "" }] }];
+	const manager = { getEntry: () => entry, getBranch: () => branch, getLeafId: () => "card" };
+	start({}, { mode: "tui", ui: { setWidget: vi.fn() }, sessionManager: manager });
+	const body = transform[0](raw, { isStreaming: false, messageId: entry.id });
+	expect(body).toContain(pathToFileURL(file).href);
+	expect(body).not.toContain("second.pdf");
+	const select = vi.fn().mockResolvedValue(undefined);
+	await command("", { mode: "tui", sessionManager: manager, ui: { select } });
+	expect(select).toHaveBeenCalledWith("Files · newest first", [
+		expect.stringContaining("second.pdf"), expect.stringContaining("one.mp4"),
+	]);
+});
+
+it("recovers a home-relative path when the card confirms the same home", async () => {
+	const { command } = load();
+	const raw = [':artifact{path="~/one.md"}', ':artifact{path="relative"}', ':artifact{path="~/two.md"}'].join("\n");
+	const reply = { ...message, content: [{ type: "text", text: raw }] };
+	const branch = [
+		{ type: "message", id: "reply", message: reply },
+		{ type: "custom", customType: "pi-artifacts", data: [{ path: join(homedir(), "two.md"), label: "" }] },
+	];
+	const select = vi.fn().mockResolvedValue(undefined);
+	await command("", { mode: "tui", sessionManager: { getBranch: () => branch }, ui: { select } });
+	expect(select).toHaveBeenCalledWith("Files · newest first", [join("~", "two.md"), join("~", "one.md")]);
+});
+
+it("ignores malformed historical text blocks instead of losing later cards", async () => {
+	const { command } = load();
+	const branch = [
+		...[null, undefined, "old", [null, { type: "text", text: 4 }]].map((content, i) =>
+			({ type: "message", id: String(i), message: { ...message, content } })),
+		{ type: "message", id: "last", message },
+		{ type: "custom", customType: "pi-artifacts", data: [{ path: file, label: "" }] },
+	];
+	const select = vi.fn().mockResolvedValue(undefined);
+	await command("", { mode: "tui", sessionManager: { getBranch: () => branch }, ui: { select } });
+	expect(select).toHaveBeenCalledWith(expect.stringContaining("one.mp4"), ["Open file", "Open folder", "Copy path"]);
+});
+
+it("preserves ambiguous markup when two differently indented blocks trim to the same text", () => {
+	const { begin, messageEnd } = load();
+	const raw = text.split("\n")[1];
+	const live = begin();
+	messageEnd({ message: { ...message, content: [
+		{ type: "text", text: raw }, { type: "text", text: "    " + raw },
+	] } });
+	expect(live(raw, { isStreaming: false })).toContain("one.mp4");
+});
+
 it("skips tool turns, errors, aborted output, other modes and ordinary paths", () => {
 	const { end } = load();
 	for (const patch of [
@@ -92,6 +248,22 @@ it("skips tool turns, errors, aborted output, other modes and ordinary paths", (
 		{ message: { ...message, content: [{ type: "text", text: file }] } },
 	]) expect(end({ ...turn, ...patch }, ui)).toBeUndefined();
 	expect(end(turn, { mode: "rpc" })).toBeUndefined();
+});
+
+it("keeps a stop reply containing tool calls out of delivery cards and the picker", async () => {
+	const { begin, messageEnd, command, start, end, transform } = load();
+	const reply = { ...message, content: [...message.content, { type: "toolCall", name: "write" }] };
+	const entry = { type: "message", id: "tool", message: reply };
+	const sessionManager = { getEntry: () => entry, getBranch: () => [entry], getLeafId: () => entry.id };
+	start({}, { mode: "tui", ui: { setWidget: vi.fn() }, sessionManager });
+	const live = begin();
+	messageEnd({ message: reply });
+	expect(live(text, { isStreaming: false })).toBe(text);
+	expect(transform[0](text, { isStreaming: false, messageId: entry.id })).toBe(text);
+	expect(end({ ...turn, message: reply }, ui)).toBeUndefined();
+	const notify = vi.fn();
+	await command("", { mode: "tui", sessionManager, ui: { notify } });
+	expect(notify).toHaveBeenCalledWith("No files in this branch.", "info");
 });
 
 it("uses the active branch for each invocation, across independent instances", async () => {

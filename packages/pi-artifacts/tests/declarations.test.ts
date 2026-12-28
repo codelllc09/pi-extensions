@@ -1,7 +1,7 @@
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { localPath, parseReply, readFiles } from "../declarations.ts";
+import { localPath, parseReply, pathKey, readFiles } from "../declarations.ts";
 
 const path = join(tmpdir(), "交付 (1) #1.mp4");
 const marker = ':artifact[錄影]{path="' + path + '"}';
@@ -11,7 +11,7 @@ describe("output declarations", () => {
 		const body = "Intro\n\n" + marker + "\n\nMore text";
 		expect(parseReply(body + "\n\n" + marker + '\n\n:artifact{path="~/example.gif"}\n')).toEqual({
 			body,
-			files: [{ path, label: "錄影" }, { path: join(homedir(), "example.gif"), label: "" }],
+			files: [{ path, label: "錄影" }, { path: "~/example.gif", label: "" }],
 		});
 		expect(parseReply("Done\r\n" + marker).body).toBe("Done");
 	});
@@ -47,8 +47,67 @@ describe("output declarations", () => {
 	it("hides partial trailing declarations only while streaming", () => {
 		const draft = "Done\n" + marker + "\n" + marker.slice(0, -4);
 		expect(parseReply(draft, true).body).toBe("Done");
-		expect(parseReply(draft).body).toBe(draft);
+		expect(parseReply(draft).body).toBe("Done\n" + marker.slice(0, -4));
 		expect(parseReply("~~~\n" + draft, true).body).toBe("~~~\n" + draft);
+	});
+
+	it("keeps valid files around malformed declarations without hiding the malformed lines", () => {
+		const bad = ':artifact{path="relative"}';
+		const other = marker.replace("交付", "另一份");
+		for (const group of [[bad, marker, other], [marker, bad, other], [marker, other, bad]]) {
+			const parsed = parseReply(["Intro", "", ...group, "", "Note"].join("\n"));
+			expect(parsed.files.map(file => file.path)).toEqual([path, path.replace("交付", "另一份")]);
+			expect(parsed.body).toBe("Intro\n\n" + bad + "\n\nNote");
+		}
+	});
+
+	it("ignores code and list examples, even when followed by another paragraph", () => {
+		for (const example of [
+			"Inline \x60\n" + marker + "\n\x60 example", "<pre>\n" + marker + "\n</pre>",
+			"**Inline `\n" + marker + "\n` example**",
+			"<!--\n" + marker + "\n-->", "- Example\n  " + marker, "> Example\n> " + marker,
+		]) {
+			const text = example + "\n\nComment";
+			expect(parseReply(text)).toEqual({ body: text, files: [] });
+			expect(parseReply(marker + "\n\n" + text)).toEqual({ body: text, files: [{ path, label: "錄影" }] });
+		}
+	});
+
+	it("keeps standalone declarations next to Markdown blocks", () => {
+		for (const pre of ["> Done", "- One\n- Two", "| A | B |\n|---|---|\n| 1 | 2 |"]) {
+			expect(parseReply(pre + "\n" + marker).body).toBe(pre);
+		}
+		expect(parseReply(marker + "\n---\nNote").files).toHaveLength(1);
+	});
+
+	it("accepts lightly indented standalone declarations and keeps code indentation", () => {
+		for (const spaces of [1, 2, 3]) {
+			const text = "Done\n\n" + " ".repeat(spaces) + marker + "\n\nNote";
+			expect(parseReply(text).body).toBe("Done\n\nNote");
+		}
+		const example = "Done\n\n    " + marker;
+		expect(parseReply(example).body).toBe(example);
+	});
+
+	it("hides every streamed prefix without hiding finished prose", () => {
+		for (let n = 1; n < marker.length; n++) {
+			const input = "Done\n\n" + marker.slice(0, n);
+			expect(parseReply(input, true).body).toBe("Done");
+			expect(parseReply(input).body).toBe(input);
+		}
+		expect(parseReply("Done\n:artwork", true).body).toBe("Done\n:artwork");
+	});
+
+	it("keeps identical code and delivery lines distinct within one paragraph", () => {
+		const example = "Example \x60\n" + marker + "\n\x60 done";
+		expect(parseReply(example + "\n" + marker)).toEqual({ body: example, files: [{ path, label: "錄影" }] });
+	});
+
+	it("keeps previous declarations hidden during an unrelated streaming prefix", () => {
+		const draft = "Done\n\n" + marker + "\n\nNote\n\n:art";
+		expect(parseReply(draft, true).body).toBe("Done\n\nNote");
+		expect(parseReply(draft + "work", true).body).toBe("Done\n\nNote\n\n:artwork");
+		expect(parseReply("Note\r" + marker).files).toHaveLength(1);
 	});
 
 	it("allows a declaration after a complete code example", () => {
@@ -57,6 +116,7 @@ describe("output declarations", () => {
 
 	it("normalizes local paths without accepting URLs, relative paths or Windows shares", () => {
 		expect(localPath(path)).toBe(resolve(path));
+		expect(localPath("~/example.gif")).toBe(join(homedir(), "example.gif"));
 		expect(localPath("D:/project/../文件/a.txt", "win32")).toBe("D:\\文件\\a.txt");
 		for (const value of ["C:foo", "/foo", "//host/share/file", "\\\\host\\share", "C:\\x:stream"]) {
 			expect(localPath(value, "win32")).toBeUndefined();
@@ -64,6 +124,11 @@ describe("output declarations", () => {
 		for (const value of ["../file", "file:///a", "//server/share", "/x\x07", "/x\u202ey"]) {
 			expect(localPath(value, "linux")).toBeUndefined();
 		}
+	});
+
+	it("matches directory names case-insensitively only on Windows", () => {
+		expect(pathKey("D:\\Reports", "win32")).toBe(pathKey("d:\\reports", "win32"));
+		expect(pathKey("Reports", "linux")).not.toBe(pathKey("reports", "linux"));
 	});
 
 	it("deduplicates and validates replayed entries", () => {
