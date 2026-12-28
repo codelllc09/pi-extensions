@@ -66,7 +66,7 @@ function declarationLines(lines: string[]) {
 		}
 		markdown.walkTokens([block], token => {
 			if (token.type === "code" || token.type === "codespan" || token.type === "html" ||
-				(token.type === "text" && token.escaped)) {
+				token.type === "link" || token.type === "image" || (token.type === "text" && token.escaped)) {
 				for (const match of token.raw.matchAll(tag)) allowed.delete(Number(match[1]));
 			}
 		});

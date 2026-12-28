@@ -2,9 +2,9 @@
 
 # pi-artifact-cards
 
-直接从 Pi 回复中打开本轮交付的文件。用 `/artifacts` 可以找回之前的文件、打开所在文件夹或复制路径。
+点击 Pi 回复末尾的文件名，直接打开本轮交付的文件。用 `/artifacts` 可以找回之前的交付物。
 
-卡片只汇总插件在本轮观察到的改动。要详细追踪变更，请用 **Git** 的 `git status` 查看工作区状态、`git diff` 查看逐行差异、`git log` 查阅提交历史。
+![五份交付文件及其链接、说明、大小和共同目录](./images/expanded.png)
 
 ## 从 npm 安装
 
@@ -24,15 +24,11 @@ pi -e npm:pi-artifact-cards
 
 ## 试一试
 
-> Prepare a launch kit for Atlas with a landing page, announcement, checklist, schedule and app icon. Update the signup code and tests, too.
+> Update the Atlas landing page and publishing schedule. Create a launch announcement, checklist and app icon. Update the signup code and tests, too.
 
-![Pi 列出五份交付文件和三个改动过的源文件](./images/overview.png)
+**Files** 列出五份发布素材。常规代码和测试改动不会单独出卡。
 
-**Files** 列出五份交付文件。**Changes** 的 **+9 −1** 只统计另外三个源文件。如果所有改动都在交付文件里，就只显示 **Files**。
-
-全屏模式下，点击 **▸ 2 more** 展开卡片，点击 **▴ Show less** 收起。普通模式显示全部行。
-
-![展开的文件卡片显示文件链接、说明、大小和共同目录](./images/expanded.png)
+全屏模式下，点击 **▸ 2 more** 查看全部五份文件，点击 **▴ Show less** 收起卡片。普通模式显示全部文件。
 
 ## 打开文件
 
@@ -44,16 +40,15 @@ pi -e npm:pi-artifact-cards
 | --- | --- |
 | ![在文件列表中选中 preview.html](./images/picker.png) | ![打开文件、打开所在文件夹或复制路径](./images/actions.png) |
 
-## 看懂卡片
+## 哪些文件会出现在卡片里
 
-- **NEW** 表示 Pi 新建了文件，**MOD** 表示 Pi 修改了已有文件。内容未变或无法确认操作时留空。窗口过窄时可能隐藏状态列。
-- **Changes** 在排队追问结束后汇总本地成功的 `write` 和 `edit` 操作。Shell 命令、删除文件、中断的任务和已恢复原文的文件不计入。无法统计的行数或总数显示为 **—**。
-- **Unavailable** 表示 Pi 找不到或无法访问文件。窗口极窄时显示 **!**。展开或收起卡片会刷新文件大小和可用性。
+文件卡片的实现参考了 Codex 在回复末尾展示交付物的方式。在 Pi 交互模式下，插件会在系统提示词中加入一段简短说明。模型决定交付哪些文件，并为每个文件单独写一行标记，例如 `:artifact[Landing page]{path="~/project/launch/preview.html"}`。
 
-卡片在 Git 仓库外也能使用。切换分支后，已保存的统计保持不变，链接打开该路径下当前的文件。大文件或并发写入可能影响统计结果。
+插件把这些标记渲染成 **Files** 卡片。普通路径、Markdown 链接和代码示例保留在正文里。如果模型漏掉了某个文件，可以请 Pi 明确交付它。单独交付的脚本也可以出卡。
 
-## 卡片里少了文件怎么办
+## 看懂状态标签
 
-请 Pi 把它列为交付物。插件会提示模型为每个文件单独写一行标记，例如 `:artifact[Landing page]{path="~/project/launch/preview.html"}`。普通路径、Markdown 链接和代码示例保留在正文中。
+- **NEW** 表示新建，**MOD** 表示修改。插件根据观察到的 Pi `write` 和 `edit` 操作判断。内容未变或无法确认时留空，窗口过窄时可能隐藏状态列。
+- **Unavailable** 表示 Pi 无法访问文件。窗口极窄时显示 **!**。展开或收起卡片会刷新文件大小和可用性。
 
-重开会话时，Pi 会恢复已保存的状态标签。如果回复有文件标记却没有保存卡片，仍可使用正文中的链接或 `/artifacts`。原回复保持不变。
+保存的标签反映交付当时的操作。链接打开该路径下当前的文件。卡片在 Git 仓库外也能使用。要查看工作区状态、逐行差异和提交历史，请使用 **Git**（`git status`、`git diff`、`git log`）。

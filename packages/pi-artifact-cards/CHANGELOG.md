@@ -3,4 +3,5 @@
 ## Unreleased
 
 - `pi-artifact-cards` replaces the local `pi-artifacts` and `pi-changes` packages. Keep one source in Pi and remove the old paths from launch commands.
-- Existing Files and Changes entries remain readable without converting sessions.
+- Show only files the model explicitly delivers. Keep verified NEW and MOD badges and omit change summaries and line counts.
+- Restore existing Files cards and ignore old Changes entries without rewriting sessions.

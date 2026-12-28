@@ -2,9 +2,9 @@
 
 # pi-artifact-cards
 
-Click a filename in Pi’s reply to open a file from the current turn. Use `/artifacts` to find an earlier file, open its folder or copy its path.
+Open the files Pi delivers at the end of a reply. Click a filename or use `/artifacts` to find an earlier delivery.
 
-Line counts summarize only the edits the extension observed during this run. Use **Git** to check the working tree (`git status`), review line-by-line changes (`git diff`) or trace history (`git log`).
+![Five launch files with links, descriptions, sizes and a shared folder](./docs/images/expanded.png)
 
 ## Install from npm
 
@@ -24,15 +24,11 @@ pi -e npm:pi-artifact-cards
 
 ## Try it
 
-> Prepare a launch kit for Atlas with a landing page, announcement, checklist, schedule and app icon. Update the signup code and tests, too.
+> Update the Atlas landing page and publishing schedule. Create a launch announcement, checklist and app icon. Update the signup code and tests, too.
 
-![Pi lists five launch files and three code changes](./docs/images/overview.png)
+**Files** lists the five launch assets. Routine code edits and tests stay out of the card.
 
-**Files** lists the five deliverables. **Changes** shows the three other files Pi edited. The **+9 −1** total covers those three files only. When every changed file is a deliverable, only **Files** appears.
-
-In fullscreen mode, click **▸ 2 more** to expand a card or **▴ Show less** to collapse it. Regular mode shows every row.
-
-![Expanded file card with linked filenames, descriptions, sizes and a shared folder](./docs/images/expanded.png)
+In fullscreen mode, click **▸ 2 more** to see all five files or **▴ Show less** to collapse the card. Regular mode shows every file.
 
 ## Open a file
 
@@ -44,16 +40,15 @@ The picker lists delivered files from the current session branch, newest replies
 | --- | --- |
 | ![Select preview.html in the file picker](./docs/images/picker.png) | ![Open the file, open its folder or copy its path](./docs/images/actions.png) |
 
-## How to read the cards
+## How files get onto the card
 
-- **NEW** means Pi created the file. **MOD** means Pi changed an existing file. The badge stays blank if the contents are unchanged or the action can’t be verified. Narrow windows may hide the column.
-- **Changes** summarizes successful local `write` and `edit` calls after queued follow-ups finish. It skips shell commands, file deletions, aborted runs and files restored to their original contents. **—** means the count is unavailable.
-- **Unavailable** means Pi can’t find or access the file. In very narrow windows it appears as **!**. Expanding or collapsing the card refreshes file sizes and availability.
+The implementation draws on how Codex presents deliverables at the end of a reply. In interactive Pi, the extension adds a short instruction to the system prompt. The model chooses which files to deliver and marks each one on its own line, for example `:artifact[Landing page]{path="~/project/launch/preview.html"}`.
 
-The cards work outside Git repositories. Switching branches leaves saved counts intact. Links open the file currently at that path. Large files and concurrent writes can affect the counts.
+The extension turns those markers into a **Files** card. Ordinary paths, Markdown links and code examples stay in the reply. If the model skips a file, ask Pi to deliver it explicitly. This works for a standalone script, too.
 
-## If a file is missing from the card
+## What the badges mean
 
-Ask Pi to include it as a deliverable. The extension asks the model to mark each file on a separate line, for example `:artifact[Landing page]{path="~/project/launch/preview.html"}`. Ordinary paths, Markdown links and code examples stay in the reply.
+- **NEW** means Pi created the file. **MOD** means it changed an existing file. The extension verifies these actions through Pi’s `write` and `edit` calls. The badge stays blank for unchanged files or when the extension can’t verify the action. Narrow windows may hide the column.
+- **Unavailable** means Pi can’t access the file. Very narrow windows show **!**. Expanding or collapsing the card refreshes sizes and availability.
 
-When you reopen a session, Pi restores saved badges. If a reply has file markers but no saved card, you can still use inline links or `/artifacts`. Saved replies stay intact.
+Saved badges describe that turn. Links open the file currently at that path. The card works outside Git repositories. For working tree status, diffs and history, use **Git** (`git status`, `git diff`, `git log`).

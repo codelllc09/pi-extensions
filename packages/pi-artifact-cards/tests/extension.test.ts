@@ -55,10 +55,34 @@ it("injects one TUI rule without replacing other sections or exposing it to prin
 	expect(transform[0](text, { isStreaming: false })).toBe("Ready");
 });
 
-it("loads both entry types once without asking another plugin for file status", () => {
+it("asks for end products, using purpose rather than a file extension allowlist", () => {
+	const { before, end } = load();
+	const sections: Record<string, string> = {};
+	before({ systemPromptOptions: { sections } }, ui);
+	const rule = sections.pi_artifacts;
+	expect(rule).toContain("deliverables");
+	expect(rule).toContain("routine code edits");
+	expect(rule).toContain("script");
+	expect(rule).toContain("reports");
+	expect(rule).toContain("HTML");
+	expect(rule).not.toMatch(/git|diff|changes card/i);
+
+	const script = join(tmpdir(), "convert.py"), preview = join(tmpdir(), "preview.html");
+	const content = [{ type: "text", text: [
+		"See the source at " + join(tmpdir(), "helpers.py") + ".",
+		"[Template](" + pathToFileURL(join(tmpdir(), "template.html")).href + ")",
+		':artifact[Standalone converter]{path="' + script + '"}',
+		':artifact[Weekly report]{path="' + preview + '"}',
+	].join("\n") }];
+	expect(end({ ...turn, message: { ...message, content } }, ui).entries[0].data).toEqual([
+		{ path: script, label: "Standalone converter" }, { path: preview, label: "Weekly report" },
+	]);
+});
+
+it("registers only the delivery card and never consults another extension for status", () => {
 	const { before, end, events, renderers } = load();
 	before({ systemPromptOptions: { sections: {} } }, ui);
-	expect(renderers.sort()).toEqual(["pi-artifacts", "pi-changes"]);
+	expect(renderers).toEqual(["pi-artifacts"]);
 	expect(end(turn, ui).entries[0].data).toEqual([{ path: file, label: "Demo" }]);
 	expect(events.emit).not.toHaveBeenCalled();
 });

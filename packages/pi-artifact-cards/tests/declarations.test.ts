@@ -83,6 +83,20 @@ describe("output declarations", () => {
 		}
 	});
 
+	it.each([
+		"[Example\n%s\n](./note.md)", "![Example\n%s\n](./logo.svg)",
+		"[Example](./note.md 'Title\n%s\n')", "![Example](./logo.svg 'Title\n%s\n')",
+	])("keeps a multiline Markdown link or image intact (%#)", template => {
+		const example = template.replace("%s", () => marker);
+		const next = marker.replace("交付", "另一份");
+		for (const streaming of [false, true]) {
+			expect(parseReply(example, streaming)).toEqual({ body: example, files: [] });
+			const parsed = parseReply([example, next].join("\n"), streaming);
+			expect(parsed.body).toBe(example);
+			expect(parsed.files).toEqual([{ path: path.replace("交付", "另一份"), label: "錄影" }]);
+		}
+	});
+
 	it("keeps brackets in descriptions without accepting two declarations on one line", () => {
 		const label = "文件 [最终版 [第二稿]] (PDF)";
 		expect(parseReply(marker.replace("錄影", label)).files).toEqual([{ label, path }]);

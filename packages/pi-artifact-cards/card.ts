@@ -19,7 +19,7 @@ export function fileSize(path: string): number | undefined {
 // The next press can land in a different card after the transcript reflows.
 export type Clicks = { last?: { x: number; y: number; time: number } };
 
-export function recordToggle(clicks: Clicks, event: TuiMouseEvent) {
+function recordToggle(clicks: Clicks, event: TuiMouseEvent) {
 	clicks.last = { x: event.screenX, y: event.screenY, time: Date.now() };
 }
 

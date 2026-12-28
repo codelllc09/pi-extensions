@@ -1,4 +1,4 @@
-// One Pi extension owns the reply, both cards and the active run's observations.
+// Only explicit deliveries in completed assistant replies become Files cards.
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { dirname } from "node:path";
@@ -6,21 +6,19 @@ import { pathToFileURL } from "node:url";
 import { copyToClipboard, type ExtensionAPI, type ExtensionContext, type SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { card, fileSize, shorten, type Clicks } from "./card.ts";
-import { changeCard } from "./change-card.ts";
-import { ChangeRun } from "./changes.ts";
+import { FileBadges } from "./badges.ts";
 import { readFiles } from "./declarations.ts";
-import { branchFiles, changeEntryType, declarations, entryType, Transcript } from "./history.ts";
-import { supportLegacyRenderer } from "./legacy.ts";
+import { branchFiles, declarations, entryType, Transcript } from "./history.ts";
 
 const instructions = [
-	"For files the user should open or use, put all declarations together at the end of the final reply, one per line:",
+	"Mark only final deliverables the user should open or use, such as reports, slides, images or HTML previews.",
+	"Skip routine code edits, source references, temporary and intermediate files.",
+	"Include code only when the user asked for the file itself, such as a standalone script.",
+	"At the end of the final reply, put each delivery on its own line outside lists and code blocks:",
 	':artifact[Short description]{path="ABSOLUTE_PATH"}',
-	"Use verified absolute local paths, forward slashes on Windows and labels in the user's language.",
-	"Describe purpose only. Leave out status words like new or modified.",
-	"Omit [Short description] if it only repeats or translates the filename or format.",
-	"Keep these lines outside lists and code blocks. Do not repeat the paths in prose.",
-	"Skip source references, routine code edits, temporary and intermediate files.",
-	"Omit the declarations when there are no deliverables.",
+	"Use verified absolute local paths and forward slashes on Windows. Do not repeat paths in prose.",
+	"Describe purpose in the user's language. Leave out status words like new or modified.",
+	"Omit [Short description] if redundant. Omit declarations when there are no deliverables.",
 ].join("\n");
 
 export default function artifacts(pi: ExtensionAPI) {
@@ -28,14 +26,11 @@ export default function artifacts(pi: ExtensionAPI) {
 	let tui: TUI | undefined;
 	const transcript = new Transcript();
 	let clicks: Clicks = {};
-	let run: ChangeRun | undefined;
-	let detachLegacy: (() => void) | undefined;
+	let run: { session: ExtensionContext["sessionManager"]; badges: FileBadges } | undefined;
 	let pendingReply: string | undefined;
 	const folds = new WeakMap<object, { expanded: boolean }>();
 
 	function reset(ctx?: ExtensionContext) {
-		detachLegacy?.();
-		detachLegacy = undefined;
 		run = undefined;
 		pendingReply = undefined;
 		tui = undefined;
@@ -46,7 +41,6 @@ export default function artifacts(pi: ExtensionAPI) {
 	pi.on("session_start", (_event, ctx) => {
 		reset(ctx);
 		if (ctx.mode !== "tui") return;
-		detachLegacy = supportLegacyRenderer(pi.events, ctx.sessionManager, transcript, clicks);
 		const key = entryType + "-tui-mode";
 		ctx.ui.setWidget(key, ui => {
 			tui = ui;
@@ -58,17 +52,38 @@ export default function artifacts(pi: ExtensionAPI) {
 	pi.on("session_shutdown", () => reset());
 
 	pi.on("before_agent_start", (event, ctx) => {
-		run = ctx.mode === "tui" ? new ChangeRun(ctx) : undefined;
-		if (run) event.systemPromptOptions.sections.pi_artifacts = instructions;
+		run = undefined;
+		if (ctx.mode !== "tui") return;
+		event.systemPromptOptions.sections.pi_artifacts = instructions;
+		run = { session: ctx.sessionManager, badges: new FileBadges(ctx.cwd) };
 	});
-	pi.on("tool_call", event => run?.begin(event));
-	pi.on("tool_result", event => run?.result(event));
-	pi.on("tool_execution_end", event => run?.end(event));
+
+	function badges(ctx: ExtensionContext) {
+		return run && run.session === ctx.sessionManager ? run.badges : undefined;
+	}
+
+	pi.on("tool_call", (event, ctx) => {
+		if (event.toolName === "edit" || event.toolName === "write") {
+			badges(ctx)?.begin(event.toolCallId, event.input.path, event.toolName);
+		}
+	});
+	pi.on("tool_result", (event, ctx) => {
+		if (event.toolName === "edit" || event.toolName === "write") {
+			badges(ctx)?.confirm(event.toolCallId, event.input.path, event.toolName, event.input.content);
+		}
+	});
+	pi.on("tool_execution_end", (event, ctx) => {
+		if (event.toolName === "edit" || event.toolName === "write") {
+			badges(ctx)?.finish(event.toolCallId, event.isError, event.toolName);
+		}
+	});
+	pi.on("agent_settled", (_event, ctx) => {
+		if (run?.session === ctx.sessionManager) run = undefined;
+	});
 
 	let finish = transcript.bind(pi);
 	pi.on("message_start", ({ message }, ctx) => {
 		if (ctx.mode !== "tui" || message.role !== "assistant") return;
-		run?.nextReply();
 		finish = transcript.bind(pi);
 	});
 	pi.on("message_end", ({ message }) => {
@@ -78,7 +93,7 @@ export default function artifacts(pi: ExtensionAPI) {
 	// The normal proposal and the fallback must use the same tool evidence.
 	function delivery(message: SessionMessageEntry["message"], ctx: ExtensionContext) {
 		const files = readFiles(declarations(message));
-		if (run && run.session === ctx.sessionManager) run.annotate(files);
+		badges(ctx)?.annotate(files);
 		return files;
 	}
 
@@ -87,8 +102,9 @@ export default function artifacts(pi: ExtensionAPI) {
 		const message = event.message;
 		if (ctx.mode !== "tui" || event.outcome !== "completed" || event.toolResults.length) return;
 		const files = delivery(message, ctx);
-		if (!files.length || event.entries.some(entry => entry.type === "custom" && entry.customType === entryType)) return;
+		if (!files.length) return;
 		pendingReply = event.messageEntryId;
+		if (event.entries.some(entry => entry.type === "custom" && entry.customType === entryType)) return;
 		return { entries: [...event.entries, { type: "custom", customType: entryType, data: files }] };
 	});
 
@@ -101,20 +117,18 @@ export default function artifacts(pi: ExtensionAPI) {
 		if (!id || ctx.mode !== "tui") return;
 		const last = ctx.sessionManager.getBranch().findLast(entry =>
 			entry.type === "message" || (entry.type === "custom" && entry.customType === entryType));
+		// A queued follow-up may deliver the same file again. Start fresh for
+		// committed paths only, retaining evidence for other pending deliveries.
+		if (last?.type === "custom") {
+			badges(ctx)?.forget(readFiles(last.data));
+			return;
+		}
 		if (last?.type !== "message" || last.id !== id) return;
 		const files = delivery(last.message, ctx);
 		if (!files.length) return;
 		pi.appendEntry(entryType, files);
+		badges(ctx)?.forget(files);
 	}
-
-	// A before-settle hook may still continue the run. Publish once, after all deliveries.
-	pi.on("agent_settled", (event, ctx) => {
-		const finished = run;
-		run = undefined;
-		if (!finished || event.aborted || finished.session !== ctx.sessionManager) return;
-		const data = finished.summary();
-		if (data?.length) pi.appendEntry(changeEntryType, data);
-	});
 
 	// Pi rebuilds components on tool expansion. Fold each entry independently.
 	function foldFor(entry: object) {
@@ -127,10 +141,6 @@ export default function artifacts(pi: ExtensionAPI) {
 	pi.registerEntryRenderer(entryType, (entry, _options, theme) => {
 		const files = transcript.savedCard(entry.id) ?? readFiles(entry.data);
 		if (files.length) return card(files, theme, foldFor(entry), clicks);
-	});
-	pi.registerEntryRenderer(changeEntryType, (entry, _options, theme) => {
-		const rows = transcript.changeRows(entry.parentId, entry.data);
-		return changeCard(rows, theme, foldFor(entry), clicks);
 	});
 
 	pi.registerCommand("artifacts", {

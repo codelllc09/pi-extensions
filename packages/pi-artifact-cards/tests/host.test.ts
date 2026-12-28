@@ -84,34 +84,24 @@ it("binds retries to separate Pi components and recovers links when branching be
 		const interleaved = text + '\n:artifact{path="' + second + '"}';
 		const earlier = session.appendMessage({ ...message, content: [{ type: "text", text: interleaved }] });
 		const cardId = session.appendCustomEntry("pi-artifacts", [{ path: second, label: "" }]);
-		const changes = runner.getEntryRenderer("pi-changes")!;
-		const rows = [path, second].map(path => ({ path, counts: { added: 1, removed: 0 } }));
-		const summary = (parentId: string) => {
-			const view = changes({
-				id: "summary", type: "custom", customType: "pi-changes", parentId, data: rows, timestamp: "",
-			}, { expanded: false, keyText: () => "", keyHint: () => "" }, runner.getUIContext().theme);
-			return view?.render(92).map(stripTerminalSequences).join("\n");
-		};
-		// A leftover, earlier pi-changes installation may still own its renderer.
-		const legacyPaths = (sessionId: string, id = cardId) => {
-			const paths = new Set<string>();
-			eventBus.emit("pi-artifacts:card-paths", { sessionId, cardId: id, paths });
-			return [...paths];
-		};
-		expect(legacyPaths(session.getSessionId())).toEqual([path, second]);
-		expect(legacyPaths(session.getSessionId(), earlier)).toEqual([]);
-		expect(legacyPaths("unrelated")).toEqual([]);
-		expect(summary(cardId)).toBeUndefined(); // Both saved and recovered paths.
-		expect(summary(earlier)).toContain("Changes · 2");
+		expect(runner.getEntryRenderer("pi-changes")).toBeUndefined();
+		const renderFiles = runner.getEntryRenderer("pi-artifacts")!;
+		const entry = session.getEntry(cardId)!;
+		if (entry.type !== "custom") throw Error("Missing Files entry");
+		const saved = structuredClone(entry);
+		session.appendCustomEntry("pi-changes", [{ path: "source.ts", counts: { added: 4, removed: 1 } }]);
+		const rows = () => renderFiles(entry, { expanded: false, keyText: () => "", keyHint: () => "" },
+			runner.getUIContext().theme)?.render(92).map(stripTerminalSequences).join("\n");
+		expect(rows()).toContain("手冊");
+		expect(rows()).toContain("second.jpg");
+		expect(rows()).not.toContain("source.ts");
+		expect(entry).toEqual(saved);
 		session.branch(earlier);
-		expect(legacyPaths(session.getSessionId())).toEqual([]);
-		expect(summary(cardId)).toContain("Changes · 2");
-		const complete = session.appendCustomEntry("pi-artifacts", [{ path, label: "" }, { path: second, label: "" }]);
-		expect(summary(complete)).toBeUndefined();
-		expect(legacyPaths(session.getSessionId(), complete)).toEqual([path, second]);
+		const partial = component(earlier);
+		partial.updateContent({ ...message, content: [{ type: "text", text: interleaved }] });
+		expect(render(partial)).toContain("手冊");
+		expect(render(partial)).toContain("second.jpg");
 		await runner.emit({ type: "session_shutdown", reason: "quit" });
-		expect(summary(complete)).toContain("Changes · 2");
-		expect(legacyPaths(session.getSessionId(), complete)).toEqual([]);
 		expect(onError).not.toHaveBeenCalled();
 	} finally {
 		vi.unstubAllEnvs();

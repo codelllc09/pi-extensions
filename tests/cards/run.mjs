@@ -6,7 +6,10 @@ import { pathToFileURL } from "node:url";
 import { cliPath, sandbox } from "./terminal.mjs";
 
 const cli = cliPath(process.argv.slice(2));
-for (const test of [threeReplies, separateCards, historicalCards, interruption, regularMode, queuedFollowUp, independentSessions, installedPackage]) {
+for (const test of [
+	threeReplies, mixedDelivery, deliveryByIntent, historicalCards, interruption,
+	regularMode, queuedFollowUp, independentSessions, installedPackage,
+]) {
 	const t = sandbox(cli);
 	try {
 		if (test === threeReplies) console.log("Pi " + t.versions().join(" / "));
@@ -113,8 +116,8 @@ async function threeReplies(t) {
 	assert.deepEqual(readFileSync(file), original);
 }
 
-// Equal fold labels make a click on the wrong card observable.
-async function separateCards(t) {
+// Only the five declared deliveries are visible, even with unrelated writes and a failed edit.
+async function mixedDelivery(t) {
 	const dir = join(t.cwd, "交付 目录");
 	mkdirSync(dir);
 	const files = ["项目简介.docx", "项目简报.pptx", "原始笔记.txt", "手册 #1% (定稿).md", "价格.csv"].map(n => join(dir, n));
@@ -132,26 +135,25 @@ async function separateCards(t) {
 		],
 		reply: "整理完成。\n\n" + files.map((path, i) => declaration(path, labels[i])).join("\n") + "\n\n以上五份可直接打开。",
 	});
-	t.expectText("Changes · 5");
+	t.expectText("Files · 5");
 	const saved = entries(sessionFile(t));
 	assert.equal(saved.filter(e => e.message?.isError).length, 1);
 	assert.deepEqual(saved.map(e => e.customType).filter(name => ["pi-artifacts", "pi-changes"].includes(name)),
-		["pi-artifacts", "pi-changes"]);
+		["pi-artifacts"]);
 	assert.deepEqual(saved.find(e => e.customType === "pi-artifacts").data.map(f => f.status),
 		[undefined, "modified", undefined, "new", "new"]);
-	const changes = saved.find(e => e.customType === "pi-changes").data;
-	assert.deepEqual(changes.map(f => f.path).sort(), aux.map(p => relative(t.cwd, p)).sort());
-	assert.match(filesPanel(t, "Changes").text, /\+5 −1/);
-	const visible = (files, changes) => {
-		const toggle = rows => rows === 3 ? "▸ 2 more" : "▴ Show less";
-		t.expectText(toggle(files), "--after-text", "Files · 5", "--before-text", "Changes · 5");
-		t.expectText(toggle(changes), "--after-text", "Changes · 5");
-		assert.equal(filesPanel(t).rows.length, files);
-		assert.equal(filesPanel(t, "Changes").rows.length, changes);
+	const listed = saved.find(e => e.customType === "pi-artifacts").data;
+	assert.deepEqual(listed.map(f => f.path), files);
+	assert.ok(listed.every(f => !("counts" in f)));
+	const visible = count => {
+		t.expectText(count === 3 ? "▸ 2 more" : "▴ Show less", "--after-text", "Files · 5");
+		assert.equal(filesPanel(t).rows.length, count);
+		assert.doesNotMatch(t.text(), /Changes ·|:artifact/);
+		assert.doesNotMatch(filesPanel(t).text, /updated\.js|style\.css|source\.md|config\.json|extra\.txt|\+\d+ −\d+/);
 	};
-	visible(3, 3);
-	t.click("▸ 2 more", "--after-text", "Files · 5", "--before-text", "Changes · 5", "--match", "unique");
-	visible(5, 3);
+	visible(3);
+	t.click("▸ 2 more", "--after-text", "Files · 5", "--match", "unique");
+	visible(5);
 	const panel = filesPanel(t);
 	assert.match(panel.rows[1], /MOD +PPTX +项目简报/);
 	assert.equal(panel.text.match(/项目简介/g).length, 1);
@@ -159,25 +161,22 @@ async function separateCards(t) {
 	for (const state of ["expanded", "collapsed"]) {
 		t.tui("key", "press", "Ctrl+o");
 		t.tui("expect", "text", "Tool output: " + state, "--timeout", "2500");
-		visible(5, 3);
+		visible(5);
 	}
-	t.click("▸ 2 more", "--after-text", "Changes · 5");
-	visible(5, 5);
 	t.tui("resize", "18", "92");
-	t.expectText("Changes · 5 +5 −1");
 	t.expectText("价格.csv", "--link", pathToFileURL(files[4]).href, "--after-text", "Files · 5");
 	const narrow = t.text();
-	assert.equal(narrow.match(/Show less/g)?.length, 2);
-	assert.match(narrow, /Changes · 5 \+5 −1[\s\S]*updated\.js/);
+	assert.equal(narrow.match(/Show less/g)?.length, 1);
+	assert.doesNotMatch(narrow, /Changes ·/);
 	t.tui("resize", "112", "104");
-	t.expectText("╭─ Changes · 5");
+	t.expectText("╭─ Files · 5");
 	t.expectText(basename(files[3]), "--after-text", "Files · 5");
-	visible(5, 5);
+	visible(5);
 	assert.deepEqual(t.log("opened"), []);
 	const fileURL = pathToFileURL(files[3]).href;
 	const dirURL = pathToFileURL(dir).href;
 	for (const [label, url] of [[basename(files[3]), fileURL], [join("~", "project", basename(dir)), dirURL]]) {
-		const inside = ["--after-text", "以上五份可直接打开。", "--before-text", "Changes · 5", "--match", "unique"];
+		const inside = ["--after-text", "以上五份可直接打开。", "--match", "unique"];
 		t.expectText(label, "--link", url, ...inside);
 		t.click(label, "--link", url, ...inside);
 	}
@@ -193,10 +192,10 @@ async function separateCards(t) {
 	await t.until(() => t.log("opened").length >= 3, "Picker did not open folder");
 	assert.deepEqual(t.log("opened"), [fileURL, dirURL, dirURL]);
 	rmSync(files[3]);
-	t.click("Show less", "--before-text", "Changes · 5");
-	visible(3, 5);
+	t.click("Show less");
+	visible(3);
 	t.click("▸ 2 more");
-	visible(5, 5);
+	visible(5);
 	assert.match(filesPanel(t).rows[3], /NEW .*Unavailable/);
 	t.expectText(basename(files[3]), "--link", "", "--after-text", "Files · 5");
 	t.click(basename(files[3]), "--after-text", "Files · 5");
@@ -204,6 +203,45 @@ async function separateCards(t) {
 	t.click(basename(files[4]), "--link", nextURL, "--after-text", "Files · 5");
 	await t.until(() => t.log("opened").length >= 4, "Next file did not open");
 	assert.deepEqual(t.log("opened"), [fileURL, dirURL, dirURL, nextURL]);
+}
+
+// The same file types can be project sources or the deliverables the user asked to open.
+async function deliveryByIntent(t) {
+	const [source, template, notes, script, preview] =
+		["helper.py", "template.html", "internal.md", "export.py", "preview.html"].map(n => join(t.cwd, n));
+	t.start();
+	await submit(t, {
+		question: "Update the source and take notes for yourself.",
+		tools: batch([write(source, "old\n"), write(template, "<main>Draft</main>"), write(notes, "draft")]),
+		reply: "Updated " + source + " and [the template](./template.html).",
+	});
+	assert.doesNotMatch(t.text(), /╭─ (Files|Changes)/);
+	t.tui("submit", "/artifacts");
+	t.expectText("No files in this branch.");
+	await submit(t, {
+		question: "Deliver a standalone script and an HTML preview. Update the helper too.",
+		tools: batch([write(script, "print('export')\n"), write(preview, "<main>Ready</main>"), edit(source, "old", "new")]),
+		reply: ["Ready to use.", declaration(script, "Standalone exporter"), declaration(preview, "Report")].join("\n"),
+	});
+	t.expectText("Files · 2");
+	const card = filesPanel(t);
+	assert.equal(card.rows.length, 2);
+	assert.doesNotMatch(card.text, /helper\.py|template\.html|internal\.md/);
+	for (const path of [script, preview]) {
+		t.expectText(basename(path), "--after-text", "Files · 2", "--link", pathToFileURL(path).href);
+	}
+	assert.deepEqual(entries(sessionFile(t)).filter(e => e.customType === "pi-artifacts").map(e => e.data), [[
+		{ path: script, label: "Standalone exporter", status: "new" },
+		{ path: preview, label: "Report", status: "new" },
+	]]);
+	t.tui("submit", "/artifacts");
+	t.expectText("Files · newest first");
+	const picker = t.text().split("Files · newest first").at(-1);
+	assert.match(picker, /export\.py/);
+	assert.match(picker, /preview\.html/);
+	assert.doesNotMatch(picker, /helper\.py|template\.html|internal\.md/);
+	t.key("Escape");
+	assert.deepEqual(t.log("opened"), []);
 }
 
 // Reproduce old entries using copies of a real transcript. Never read personal sessions.
@@ -258,8 +296,7 @@ async function historicalCards(t) {
 			t.expectText("Show less", "--after-text", "Files · 5");
 			assert.equal(filesPanel(t).rows.length, 5);
 			for (const path of files) assert.equal(t.text().split(basename(path)).length - 1, 1);
-			if (variant === "full") assert.doesNotMatch(t.text(), /╭─ Changes/);
-			else assert.match(filesPanel(t, "Changes").text, /Changes · 1.*\+2 −1[\s\S]*other\.txt/);
+			assert.doesNotMatch(t.text(), /Changes ·|other\.txt|pi-changes/);
 		}
 		t.stop();
 		assert.deepEqual(readFileSync(copy), original);
@@ -320,13 +357,9 @@ async function regularMode(t) {
 			edit(join(t.cwd, "missing.md"), "absent", "later")],
 		reply: "五份文件已准备好。",
 	});
-	const summary = filesPanel(t, "Changes");
-	assert.equal(summary.rows.length, 5);
-	assert.equal(summary.rows.filter(r => r.includes("NEW ")).length, 4);
-	assert.match(summary.text, /MOD +five\.md/);
-	assert.match(summary.text, /Changes · 5 .* \+5 −1/);
-	assert.doesNotMatch(summary.text, /missing\.md|more|Show less/);
-	assert.doesNotMatch(t.text(), /╭─ Files/);
+	assert.doesNotMatch(t.text(), /╭─ (Files|Changes)/);
+	assert.equal(entries(sessionFile(t)).filter(e => e.customType === "pi-artifacts").length, 0);
+	for (const path of paths) assert.equal(readFileSync(path, "utf8"), path === paths[4] ? "new\n" : "plain\n");
 	t.stop();
 	t.start({ mode: "regular" });
 	await submit(t, {
@@ -343,7 +376,7 @@ async function regularMode(t) {
 	assert.equal(readFileSync(paths[0], "utf8"), "latest\n");
 }
 
-// Queue a follow-up inside a single run. Both deliveries and only one summary must survive.
+// The second delivery in the same run gets fresh evidence. Neither source file is a delivery.
 async function queuedFollowUp(t) {
 	const shared = join(t.cwd, "手册.md");
 	const source = join(t.cwd, "first.js");
@@ -360,16 +393,12 @@ async function queuedFollowUp(t) {
 		},
 	});
 	const verify = () => {
-		t.expectText("Changes · 2");
+		t.expectText("第二版。");
 		const text = t.text();
 		assert.equal(text.match(/╭─ Files · 1/g)?.length, 2);
-		assert.equal(text.match(/╭─ Changes/g)?.length, 1);
+		assert.doesNotMatch(text, /Changes ·/);
 		assert.match(text, /第一版。[\s\S]*NEW +MD +手册\.md[\s\S]*第二版。[\s\S]*MOD +MD +手册\.md/);
 		assert.doesNotMatch(text, /:artifact/);
-		const changes = filesPanel(t, "Changes");
-		assert.equal(changes.rows.length, 2);
-		assert.match(changes.text, /\+2 −0/);
-		assert.ok(changes.text.includes("first.js") && changes.text.includes("second.js"));
 	};
 	verify();
 	const expected = t.log("events");
@@ -381,10 +410,10 @@ async function queuedFollowUp(t) {
 	const timeline = saved.flatMap(e => {
 		if (e.message?.role === "user") return ["user"];
 		if (e.customType === "pi-artifacts") return e.data.map(item => [item.path, item.status]);
-		if (e.customType === "pi-changes") return [e.data.map(item => item.path).sort()];
+		assert.notEqual(e.customType, "pi-changes");
 		return [];
 	});
-	assert.deepEqual(timeline, ["user", [shared, "new"], "user", [shared, "modified"], ["first.js", "second.js"]]);
+	assert.deepEqual(timeline, ["user", [shared, "new"], "user", [shared, "modified"]]);
 	assert.equal(readFileSync(shared, "utf8"), "final\n");
 	assert.equal(readFileSync(source, "utf8"), "one\n");
 	assert.equal(readFileSync(extra, "utf8"), "two\n");
@@ -429,8 +458,9 @@ async function independentSessions(t) {
 			tools: [edit(b, "bravo", "charlie")],
 			reply: "乙已更新。",
 		});
-		other.expectText("Changes · 1");
-		assert.match(filesPanel(other, "Changes").text, /MOD +同名\.txt/);
+		other.expectText("乙已更新。");
+		assert.equal(other.text().match(/╭─ Files ·/g)?.length, 1);
+		assert.doesNotMatch(other.text(), /Changes ·/);
 		other.stop();
 		t.start({ session: sessionFile(t) });
 		t.expectText("Files · 1");
@@ -458,10 +488,10 @@ async function installedPackage(t) {
 		reply: files.map(path => declaration(path)).join("\n"),
 	});
 	const validate = () => {
-		t.expectText("Changes · 1");
+		t.expectText("Files · 4");
 		assert.match(filesPanel(t).rows[0], /NEW +TXT +第一份\.txt/);
-		assert.match(filesPanel(t, "Changes").text, /NEW +index\.js/);
-		assert.doesNotMatch(t.text(), /:artifact|artifacts:[12]/);
+		assert.doesNotMatch(filesPanel(t).text, /index\.js/);
+		assert.doesNotMatch(t.text(), /:artifact|artifacts:[12]|Changes ·/);
 	};
 	validate();
 	t.tui("submit", "/reload");
@@ -479,7 +509,7 @@ async function installedPackage(t) {
 	});
 	assert.match(filesPanel(t).rows[0], /MOD +TXT +第一份\.txt/);
 	const custom = entries(sessionFile(t)).map(e => e.customType).filter(type => ["pi-artifacts", "pi-changes"].includes(type));
-	assert.deepEqual(custom, ["pi-artifacts", "pi-changes", "pi-artifacts"]);
+	assert.deepEqual(custom, ["pi-artifacts", "pi-artifacts"]);
 	assert.deepEqual(t.log("opened"), []);
 }
 
@@ -496,6 +526,10 @@ async function submit(t, step) {
 	}
 	await t.until(() => events().some(e => e.settled), "Pi did not finish the turn");
 	t.idle();
+	assert.doesNotMatch(t.text(), /╭─ Changes ·/);
+	for (const file of readdirSync(t.logs).filter(f => f.endsWith(".jsonl"))) {
+		assert.ok(!entries(join(t.logs, file)).some(e => e.customType === "pi-changes"));
+	}
 	const expected = [];
 	for (const part of [step, step.followUp].filter(Boolean)) {
 		const call = { input: part.question, declarations: true, status: true };
@@ -517,11 +551,11 @@ function entries(path) {
 	return readFileSync(path, "utf8").trim().split("\n").map(JSON.parse);
 }
 
-function filesPanel(t, title = "Files") {
+function filesPanel(t) {
 	const text = t.text();
-	const start = text.lastIndexOf("╭─ " + title + " · ");
+	const start = text.lastIndexOf("╭─ Files · ");
 	const end = text.indexOf("╰─", start);
-	assert.ok(start >= 0 && end > start, "No complete " + title + " card");
+	assert.ok(start >= 0 && end > start, "No complete Files card");
 	const card = text.slice(start, end);
 	const rows = card.split("\n").filter(line => line.startsWith("│ ") && !/^│ [▴▸]/.test(line));
 	return { text: card, rows };
