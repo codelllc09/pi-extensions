@@ -22,15 +22,13 @@ export function declarations(message: SessionMessageEntry["message"]) {
 export function branchFiles(branch: SessionEntry[]) {
 	const cards = cardIndex(branch);
 	return readFiles(branch.toReversed().flatMap(entry => {
-		if (entry.type === "custom" && entry.customType === entryType) return cards.get(entry.id)?.files ?? readFiles(entry.data);
+		if (entry.type === "custom" && entry.customType === entryType) return cards.get(entry.id) ?? readFiles(entry.data);
 		if (entry.type === "message" && entry.message.role === "assistant" && !cards.has(entry.id)) {
 			return declarations(entry.message);
 		}
 		return [];
 	}));
 }
-
-type SavedCard = { files: Artifact[]; recovered: string[] };
 
 // Older cards saved only the last group. Preserve stored paths and labels in declaration order.
 function completeCard(files: Artifact[], saved: Artifact[]) {
@@ -41,13 +39,12 @@ function completeCard(files: Artifact[], saved: Artifact[]) {
 	});
 	const candidates = sameHome ? files : files.filter(file => !file.path.startsWith("~/"));
 	const ordered = readFiles(candidates).map(file => byPath.get(pathKey(file.path)) ?? file);
-	const recovered = ordered.filter(file => !byPath.has(pathKey(file.path))).map(file => file.path);
-	return { files: readFiles([...ordered, ...saved]), recovered };
+	return readFiles([...ordered, ...saved]);
 }
 
 // Index both ends of each pair so the body, card and picker agree. No session entries are modified.
-function cardIndex(branch: SessionEntry[], previous?: Map<string, SavedCard>) {
-	const cards = new Map<string, SavedCard>();
+function cardIndex(branch: SessionEntry[], previous?: Map<string, Artifact[]>) {
+	const cards = new Map<string, Artifact[]>();
 	let reply: SessionMessageEntry | undefined;
 	for (const entry of branch) {
 		if (entry.type === "message") reply = entry.message.role === "assistant" ? entry : undefined;
@@ -68,7 +65,7 @@ function cardIndex(branch: SessionEntry[], previous?: Map<string, SavedCard>) {
 export class Transcript {
 	private session?: Session;
 	private leaf?: string | null;
-	private saved = new Map<string, SavedCard>();
+	private saved = new Map<string, Artifact[]>();
 
 	reset(session?: Session) {
 		this.session = session;
@@ -115,14 +112,14 @@ export class Transcript {
 }
 
 // A branch can end at a reply before the card, or predate the renderer.
-function fallbackLinks(files: Artifact[], saved?: SavedCard) {
+function fallbackLinks(files: Artifact[], saved?: Artifact[]) {
 	const escape = (s: string) => s.replace(/[\\\[\]\x60*_<>!&~$]/g, "\\$&");
 	if (saved) {
 		// The same ~/ path can point to a different file on another machine.
 		return files.filter(file => {
 			if (!file.path.startsWith("~/")) return false;
 			const path = localPath(file.path);
-			return path && !saved.files.some(item => pathKey(item.path) === pathKey(path));
+			return path && !saved.some(item => pathKey(item.path) === pathKey(path));
 		}).map(file => "- " + escape(file.path)).join("\n");
 	}
 	return readFiles(files).map(({ path }) =>

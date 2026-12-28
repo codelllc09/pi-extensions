@@ -179,7 +179,7 @@ it("accepts a successful final result even after another handler temporarily mar
 	]);
 });
 
-it("filters only files recovered by the adjacent delivery card in this session", () => {
+it("filters only files confirmed by the adjacent delivery card in this session", () => {
 	const cwd = mkdtempSync(join(tmpdir(), "changes-replay-"));
 	dirs.push(cwd);
 	const on = vi.fn(), registerEntryRenderer = vi.fn();

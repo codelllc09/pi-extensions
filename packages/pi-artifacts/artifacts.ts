@@ -35,14 +35,14 @@ export default function artifacts(pi: ExtensionAPI) {
 		const session = ctx.sessionManager;
 		transcript.reset(session);
 		clicks = {};
-		// A historical Changes entry can still list files missed by an older delivery card.
+		// A historical Changes entry can repeat both saved and recovered files.
 		const offPaths = pi.events.on("pi-artifacts:card-paths", request => {
 			if (!request || typeof request !== "object" || !("sessionId" in request) ||
 				request.sessionId !== session.getSessionId() || !("cardId" in request) ||
 				typeof request.cardId !== "string" || !("paths" in request) || !(request.paths instanceof Set)) return;
 			const entry = session.getEntry(request.cardId);
 			if (entry?.type !== "custom" || entry.customType !== entryType) return;
-			for (const path of transcript.savedCard(request.cardId)?.recovered ?? []) request.paths.add(path);
+			for (const file of transcript.savedCard(request.cardId) ?? []) request.paths.add(file.path);
 		});
 		const offToggle = pi.events.on("pi-changes:toggle", event => {
 			if (!event || typeof event !== "object" || !("sessionId" in event) ||
@@ -118,7 +118,7 @@ export default function artifacts(pi: ExtensionAPI) {
 		// Pi rebuilds the component on tool expansion. Keep this card's state on its own.
 		const fold = folds.get(entry) ?? { expanded: false };
 		folds.set(entry, fold);
-		const files = transcript.savedCard(entry.id)?.files ?? readFiles(entry.data);
+		const files = transcript.savedCard(entry.id) ?? readFiles(entry.data);
 		if (!files.length) return;
 		return card(files, theme, tui?.mode === "fullscreen" ? fold : undefined, clicks);
 	});

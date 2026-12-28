@@ -13,7 +13,7 @@ pi -e ./packages/pi-changes
 - **NEW** means a path was absent before a successful write. **MOD** means an existing file changed. An unchanged or unverified file has no badge. Narrow windows may hide the column.
 - With `pi-artifacts`, a delivered file shows its badge on the Files card. A queued follow-up starts fresh for that file.
 - Files delivered by `pi-artifacts` in the same run are excluded from the list and totals. An empty list hides the card.
-- On replay, `pi-artifacts` can recover missed files. They drop out of the summary in the original session and working directory. Forks retain the saved summary.
+- Reopening the original session in its working directory hides all files shown in the adjacent Files card, including recovered entries. Forks retain the saved summary.
 - Each file appears once. Counts compare the original and final text when available. Restored text drops out.
 - In fullscreen mode, click **▸ N more** or **▴ Show less** to toggle this card. Regular mode shows all files.
 - A dash means a count is unavailable. The total also shows a dash if any count is missing.

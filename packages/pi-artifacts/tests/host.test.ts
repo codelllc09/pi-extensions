@@ -87,13 +87,13 @@ it("binds retries to separate Pi components and recovers links when branching be
 			eventBus.emit("pi-artifacts:card-paths", { sessionId, cardId: id, paths });
 			return [...paths];
 		};
-		expect(ask(session.getSessionId())).toEqual([path]);
+		expect(ask(session.getSessionId())).toEqual([path, second]);
 		expect(ask(session.getSessionId(), earlier)).toEqual([]);
 		expect(ask("unrelated")).toEqual([]);
 		session.branch(earlier);
 		expect(ask(session.getSessionId())).toEqual([]);
 		const complete = session.appendCustomEntry("pi-artifacts", [{ path, label: "" }, { path: second, label: "" }]);
-		expect(ask(session.getSessionId(), complete)).toEqual([]);
+		expect(ask(session.getSessionId(), complete)).toEqual([path, second]);
 	} finally {
 		vi.unstubAllEnvs();
 		rmSync(dir, { recursive: true, force: true });
