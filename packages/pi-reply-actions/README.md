@@ -2,7 +2,9 @@
 
 # pi-reply-actions
 
-Copy, reply to or fork a completed answer in Pi’s fullscreen terminal.
+In fullscreen Pi, copy an answer, refer to it in a draft or fork the conversation.
+
+![Copy, Reply and Fork below a response. Reply inserts a short reference before the follow-up question.](./docs/images/reply.png)
 
 Try it from the repository root with Pi 1.x (at least 1.10).
 
@@ -26,6 +28,8 @@ Reply labels the original answer in the model's context. If compaction hides it,
 ## Fork in a new tab
 
 For saved sessions, choose **Open in a new … tab** to keep the original conversation and draft open. Both sessions work in the same directory. **Use this tab** runs Pi's in-place fork and requires an empty draft.
+
+![With Plannotator loaded, the bar includes Annotate. Fork offers a new Kitty tab or the current tab.](./docs/images/fork.png)
 
 | Terminal | New tab |
 |---|---|

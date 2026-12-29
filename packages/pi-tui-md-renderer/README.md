@@ -1,6 +1,13 @@
+**English** · [简体中文](./docs/README.zh-CN.md)
+
 # pi-tui-md-renderer
 
-[简体中文](docs/README.zh-CN.md)
+Read formatted replies, copy individual code blocks and preview local images in Pi.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="./docs/images/minimal-light.png">
+  <img src="./docs/images/minimal.png" alt="A Pi reply with a heading, a quote, a Python block with a Copy button and a captioned line chart.">
+</picture>
 
 Try it from the repository root for one session with Pi 1.10 or later in the 1.x series.
 

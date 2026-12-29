@@ -42,6 +42,7 @@
     "viewer.ts",
     "README.md",
     "docs/README.zh-CN.md",
+    "docs/images/*.png",
     "LICENSE",
     "CHANGELOG.md"
   ],

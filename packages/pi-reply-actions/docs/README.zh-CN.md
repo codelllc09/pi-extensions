@@ -4,6 +4,8 @@
 
 在 Pi 全屏终端里，点击回复下方的按钮即可复制、引用或创建分支。
 
+![回复下方的 Copy、Reply 和 Fork 按钮。点击 Reply 后，追问前只插入一条短引用。](./images/reply.zh-CN.png)
+
 使用 Pi 1.x（至少 1.10），在仓库根目录单次试用。
 
 ```bash
@@ -26,6 +28,8 @@ Reply 会在模型上下文里给原回复标上对应编号。对话压缩后�
 ## 在新标签页中 Fork
 
 已保存的会话可选 **Open in a new … tab**，原对话和草稿都留在原标签。两个会话共用工作目录。选 **Use this tab** 会按 Pi 原生方式在当前标签切换，需先发送或清空草稿。
+
+![加载 Plannotator 后显示 Annotate。点击 Fork 可选择在 Kitty 的新标签页或当前标签页打开分支。](./images/fork.zh-CN.png)
 
 | 终端 | 新标签条件 |
 |---|---|

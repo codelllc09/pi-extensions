@@ -1,6 +1,13 @@
+[English](../README.md) · **简体中文**
+
 # pi-tui-md-renderer
 
-[English](../README.md)
+在 Pi 里阅读排版后的回复、单独复制代码块、原位预览本地图片。
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="./images/minimal-light.zh-CN.png">
+  <img src="./images/minimal.zh-CN.png" alt="Pi 回复中的标题、引用、带复制按钮的 Python 代码块和带图注的折线图。">
+</picture>
 
 使用 Pi 1.x（至少 1.10），在仓库根目录单次试用。
 
