@@ -1,0 +1,21 @@
+# pi-tui-md-renderer
+
+[简体中文](docs/README.zh-CN.md)
+
+Try it from the repository root for one Pi session.
+
+```sh
+pi --tui-mode fullscreen -e ./packages/pi-tui-md-renderer
+```
+
+**Minimal** is the default preset. It follows Pi's light or dark theme. Assistant replies use six heading colors, muted quotes, underlined links and an 80-column reading width. Long code can use extra space.
+
+- In fullscreen, click **⧉ Copy** on a completed fenced block, including one in a list, to copy its code without fences or display wrapping.
+- Put a local PNG or JPEG in its own paragraph, e.g. `![Example](./example.png)`. The caption uses the image title or, if absent, the alt text. Files must be within the working directory, at most 3 MiB and 12 megapixels. Unavailable images show text. Remote images are never fetched.
+- In fullscreen on a terminal using the Kitty graphics protocol, click the image or its caption to open it in place. Zoom with the wheel or `+` / `-`, pan by dragging or using the arrow keys, and press `0` to fit. Press `Esc` or click outside the image to return.
+
+Rendering respects Pi's image settings and leaves messages and model context unchanged.
+
+[Chinese prompt](../../tests/markdown/prompt.md) · [English prompt](../../tests/markdown/prompt.en.md)
+
+With `tui-test` on PATH, run `npm run test:markdown` from the repository root to replay both prompts offline with the same fixed reply.

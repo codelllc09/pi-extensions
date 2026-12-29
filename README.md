@@ -14,6 +14,7 @@ Monorepo for [Pi](https://pi.dev) extensions.
 | [`pi-reply-actions`](packages/pi-reply-actions) | copy, reference, annotate or fork a completed reply in fullscreen Pi |
 | [`pi-session-topics`](packages/pi-session-topics) | session topic + rolling Last-3 summary chips for the footer |
 | [`pi-taskwatcher`](packages/pi-taskwatcher) | progress chips for background tasks, auto-detached bash, hung-tool watchdog, wake-ups |
+| [`pi-tui-md-renderer`](packages/pi-tui-md-renderer) | Minimal-style Markdown for replies, per-block copy and inline local images |
 
 ## Recommended third-party packages
 

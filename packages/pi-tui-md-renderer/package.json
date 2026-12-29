@@ -1,0 +1,28 @@
+{
+  "name": "pi-tui-md-renderer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Minimal-inspired Markdown, code copy and local images for Pi replies.",
+  "license": "MIT",
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./md-renderer.ts"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --maxWorkers=1 --minWorkers=1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.10.0 <2",
+    "@earendil-works/pi-tui": ">=1.10.0 <2"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
+    "typebox": "1.3.27",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}
