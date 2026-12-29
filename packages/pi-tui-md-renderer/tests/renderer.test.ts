@@ -1,6 +1,10 @@
 // Exercise Pi's real Markdown tokenizer, caches, ANSI wrapping and cell coordinates.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
-	Markdown, stripTerminalSequences, visibleWidth, type Component, type MarkdownTheme, type TuiMouseEvent,
+	getCapabilities, Markdown, setCapabilities, stripTerminalSequences, visibleWidth,
+	type Component, type MarkdownTheme, type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { afterEach, expect, it, vi } from "vitest";
 import { copyToClipboard, type ExtensionAPI, type MarkdownTransformer } from "@earendil-works/pi-coding-agent";
@@ -25,7 +29,7 @@ function session(settings: Partial<Owner> = {}, renderer = install) {
 	const copied: string[] = [];
 	const owner: Owner = {
 		root: ".", light: () => false, fullscreen: () => true, images: () => 0,
-		copy: text => copied.push(text), ...settings,
+		copy: text => copied.push(text), preview: vi.fn(), ...settings,
 	};
 	const hook = renderer(owner)!;
 	cleanups.push(hook.dispose);
@@ -309,4 +313,195 @@ it("routes only assistant replies and keeps late clipboard feedback out of the n
 	await Promise.resolve();
 	expect(notify).toHaveBeenCalledWith("Could not copy code", "error");
 	expect(flash).toHaveBeenCalledTimes(1);
+});
+
+// Exercise mouse routing on the host's padded Markdown, including blank rows below the upload.
+function figures() {
+	const original = getCapabilities();
+	setCapabilities({ ...original, images: "kitty" });
+	const root = mkdtempSync(join(tmpdir(), "md-figures-"));
+	cleanups.push(() => {
+		setCapabilities(original);
+		rmSync(root, { recursive: true, force: true });
+	});
+	const png = Buffer.from(
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64",
+	);
+	writeFileSync(join(root, "a.png"), png);
+	const preview = vi.fn();
+	return { ...session({ root, images: () => 22, preview }), preview, root };
+}
+
+function pointer(md: Markdown, x: number, y: number, width = 62) {
+	function send(type: TuiMouseEvent["type"], change: Partial<TuiMouseEvent> = {}) {
+		return (md as Component).handleMouse?.({
+			type, button: "left", x, y, screenX: x, screenY: y, width, height: 40,
+			ctrl: false, alt: false, shift: false, ...change,
+		});
+	}
+	return { send, click() { send("press"); send("click"); } };
+}
+
+it("centers the caption under the actual image and opens only the drawn rectangle or its caption", () => {
+	const s = figures();
+	const md = s.message("Text\n\n![图一](a.png)\n\nMore\n\n" + block("sample"));
+	const { lines, plain, buttons } = draw(md);
+	const first = lines.findIndex(row => row.includes("\x1b_G"));
+	const caption = plain.findIndex(row => row.includes("图一"));
+	const columns = Number(/,c=(\d+)/.exec(lines[first])![1]);
+	const x = lines[first].indexOf("\x1b_G");
+	expect(first).toBeGreaterThan(0);
+	expect(caption).toBeGreaterThan(first + 1);
+	const titleCenter = visibleWidth(plain[caption].split("图一")[0]) + 2;
+	expect(Math.abs(titleCenter - (x + columns / 2))).toBeLessThanOrEqual(2);
+	for (const [col, row] of [[x, first], [x + columns - 1, caption - 1], [titleCenter, caption]]) {
+		pointer(md, col, row).click();
+	}
+	expect(s.preview).toHaveBeenCalledTimes(3);
+	for (const [col, row] of [[x + columns, first], [x + columns, caption], [x, caption + 1], [x, first - 1]]) {
+		pointer(md, col, row).click();
+	}
+	expect(s.preview).toHaveBeenCalledTimes(3);
+	buttons[0].click();
+	expect(s.copied).toEqual(["sample"]);
+});
+
+it("wraps a long title at a natural pause and keeps both caption lines clickable", () => {
+	const s = figures();
+	const title = "查看文件路径，打开预览窗口";
+	const md = s.message('![Alt](a.png "' + title + '")');
+	const { plain } = draw(md);
+	const first = plain.findIndex(row => row.includes("查看文件路径，"));
+	expect(first).toBeGreaterThan(0);
+	expect(plain[first + 1].trim()).toBe("打开预览窗口");
+	pointer(md, 5, first).click();
+	pointer(md, 5, first + 1).click();
+	expect(s.preview.mock.calls.map(args => args[1])).toEqual([title, title]);
+});
+
+it("uses each image's own snapshot and ignores drags, modifiers, stale presses and missing images", () => {
+	const s = figures();
+	const md = s.message("![One](a.png)\n\n![Two](a.png)\n\n![Missing](missing.png)");
+	const { plain, lines } = draw(md);
+	const [first, second] = lines.flatMap((row, i) => row.includes("\x1b_G") ? [i] : []);
+	const a = pointer(md, 4, first + 1);
+	const b = pointer(md, 4, second);
+	a.send("press", { shift: true });
+	a.send("click");
+	a.send("press");
+	a.send("drag");
+	a.send("click");
+	a.send("press");
+	b.send("click");
+	b.send("press");
+	b.send("click", { clickCount: 2 });
+	pointer(md, 4, plain.findIndex(row => row.includes("Missing"))).click();
+	expect(s.preview).not.toHaveBeenCalled();
+	a.send("press");
+	const { lines: narrow } = draw(md, 20);
+	const image = narrow.findIndex(row => row.includes("\x1b_G"));
+	pointer(md, 4, image + 1, 20).send("click");
+	expect(s.preview).not.toHaveBeenCalled();
+	draw(md);
+	writeFileSync(join(s.root, "a.png"), "changed on disk");
+	a.click();
+	b.click();
+	expect(s.preview.mock.calls.map(args => args[1])).toEqual(["One", "Two"]);
+	expect(s.preview.mock.calls[0][0]).toContain("iVBORw0");
+	s.dispose();
+	a.click();
+	expect(s.preview).toHaveBeenCalledTimes(2);
+});
+
+it("renders no false preview hints during streaming or on unsupported terminals", () => {
+	const s = figures();
+	const source = "![图像](a.png)";
+	s.mode.streaming = true;
+	const md = s.message(source);
+	expect(draw(md).lines.join("")).not.toMatch(/⛶|\x1b_G/);
+	s.mode.streaming = false;
+	md.setText(source);
+	expect(draw(md).plain.join("")).toContain("⛶");
+	const normal = session({ root: s.root, images: () => 20, fullscreen: () => false });
+	expect(draw(normal.message(source)).plain.join("")).not.toContain("⛶");
+	setCapabilities({ ...getCapabilities(), images: "iterm2" });
+	// iTerm2 sends a cursor-up sequence plus an OSC image, not a row of printable text.
+	const inline = s.message(source).render(62);
+	expect(inline.join("")).toContain("1337;File=");
+	expect(inline.join("")).not.toContain("⛶");
+	expect(stripTerminalSequences(inline.at(-1)!)).toContain("图像");
+	setCapabilities({ ...getCapabilities(), images: null });
+	const fallback = draw(s.message(source));
+	expect(fallback.plain.map(text => text.trim())).toEqual(["图像"]);
+});
+it("opens an uncaptioned image without adding a fake caption or stealing the following line", () => {
+	const s = figures();
+	const md = s.message("![](a.png)\n\nFollowing text");
+	const { plain, lines } = draw(md);
+	const y = lines.findIndex(line => line.includes("\x1b_G"));
+	expect(y).toBeGreaterThanOrEqual(0);
+	expect(plain.join("")).not.toContain("⛶");
+	pointer(md, 3, y + 1).click();
+	pointer(md, 3, plain.findIndex(row => row.includes("Following text"))).click();
+	expect(s.preview).toHaveBeenCalledTimes(1);
+	expect(s.preview.mock.calls[0][1]).toBe("");
+});
+
+it("honors image settings and isolates closing a preview from a later session", () => {
+	const s = figures();
+	s.dispose();
+	const shown: { panel: Component; hide: ReturnType<typeof vi.fn> }[] = [];
+	let busy = false, showImages = true;
+	const screen = {
+		mode: "fullscreen", requestRender: vi.fn(), hasOverlay: () => busy,
+		showOverlay(panel: Component) {
+			const overlay = { panel, hide: vi.fn() };
+			shown.push(overlay);
+			return overlay;
+		},
+	};
+	const ctx = {
+		mode: "tui", cwd: s.root,
+		ui: {
+			theme: { appearance: "dark" },
+			setWidget(_key: string, factory?: (tui: typeof screen) => void) { factory?.(screen); },
+		},
+	};
+	let transform!: MarkdownTransformer;
+	const hooks = new Map<string, (event: unknown, context: typeof ctx) => void>();
+	mdRenderer({
+		registerMarkdownTransformer(fn: MarkdownTransformer) { transform = fn; },
+		getSettings: () => ({ terminal: { showImages } }),
+		on(name: string, fn: (event: unknown, context: typeof ctx) => void) { hooks.set(name, fn); },
+	} as unknown as ExtensionAPI);
+	const start = () => hooks.get("session_start")!({}, ctx);
+	const stop = () => hooks.get("session_shutdown")!({}, ctx);
+	cleanups.push(stop);
+	function picture() {
+		const md = new Markdown("![Pic](a.png)", 1, 0, theme, undefined, {
+			transform: (source, availableWidth) => transform(source, { messageType: "assistant", isStreaming: false, availableWidth }),
+		});
+		return pointer(md, 3, draw(md).lines.findIndex(line => line.includes("\x1b_G")));
+	}
+	start();
+	const first = picture();
+	busy = true;
+	first.click();
+	busy = false;
+	showImages = false;
+	first.click();
+	expect(shown).toHaveLength(0);
+	showImages = true;
+	first.click();
+	expect(shown).toHaveLength(1);
+	start();
+	expect(shown[0].hide).toHaveBeenCalledOnce();
+	first.click();
+	expect(shown).toHaveLength(1);
+	picture().click();
+	expect(shown).toHaveLength(2);
+	shown[0].panel.handleInput!("\x1b");
+	expect(shown[1].hide).not.toHaveBeenCalled();
+	stop();
+	expect(shown[1].hide).toHaveBeenCalledOnce();
 });

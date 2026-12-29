@@ -23,7 +23,7 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-const preview = (path: string) => localImage(root, path, 70, 48)?.join("");
+const preview = (path: string) => localImage(root, path, 70, 48)?.rows.join("");
 
 it("renders a relative or absolute image within the project and honors protocol support", () => {
 	expect(preview("a%20b.png")).toContain("\x1b_G");

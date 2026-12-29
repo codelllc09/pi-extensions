@@ -28,7 +28,10 @@ export function localImage(root: string, href: string, width: number, maxWidth: 
 		const image = new Image(data, type, { fallbackColor: () => "" },
 			{ maxWidthCells: maxWidth, maxHeightCells: 14 }, size);
 		const rows = image.render(width);
-		if (rows.some(Boolean)) return rows;
+		// Pi may narrow tall images and correct for cell aspect ratio. Use its final placement.
+		const header = rows.find(Boolean)?.slice(0, 160) ?? "";
+		const columns = Number(/[,;](?:c|width)=(\d+)[,;]/.exec(header)?.[1]);
+		if (columns > 0 && columns <= width) return { rows, columns };
 	} catch {
 		// A missing file or unsupported terminal leaves the original Markdown in place.
 	}

@@ -14,14 +14,15 @@ export interface Owner {
 	fullscreen(): boolean;
 	images(): number;
 	copy(text: string): void;
+	preview(upload: string, title: string): void;
 }
 
 type Leaf = Component & {
 	theme: MarkdownTheme;
 	renderToken(token: Token, width: number, next?: string, context?: unknown): string[];
 };
-type Frame = { leaf: Leaf; view?: View };
-type Hit = { x: number; text: string };
+type Frame = { leaf: Leaf; width: number; view?: View };
+type Hit = { x: number; width: number; run(): void };
 type View = {
 	owner: Owner;
 	source: string;
@@ -30,6 +31,7 @@ type View = {
 	light: boolean;
 	marker: string;
 	blocks: string[];
+	figures: Map<string, Hit[]>;
 	hits: Map<number, Hit>;
 	input?: readonly string[];
 	output?: readonly string[];
@@ -38,7 +40,7 @@ type View = {
 type Hook = { current?: Frame; owners: Set<Owner>; views: WeakMap<Leaf, View>; restore(): void };
 
 // One hook per host prototype, including reloads. Messages and actions belong to individual sessions.
-const key = Symbol.for("pi-tui-md-renderer.v1");
+const key = Symbol.for("pi-tui-md-renderer.v2");
 const prototype = Markdown.prototype as unknown as Leaf & { [key]?: Hook };
 const end = "\x1b\\";
 
@@ -62,12 +64,12 @@ export function install(owner: Owner) {
 				leaf.invalidate();
 				view = {
 					owner, source, stream, light, buttons, marker: "\x1b_pi-md-" + randomUUID() + ":",
-					blocks: [], hits: new Map(),
+					blocks: [], figures: new Map(), hits: new Map(),
 				};
 				hook.views.set(leaf, view);
 			}
 			frame.view = view;
-			decorate(leaf, view);
+			decorate(leaf, view, frame.width);
 		},
 		dispose() {
 			if (!hook.owners.delete(owner)) return;
@@ -102,14 +104,14 @@ function attach(): Hook {
 	function wrappedRender(this: Leaf, width: number) {
 		if (!hook.owners.size) return render.call(this, width);
 		const previous = hook.current;
-		const frame: Frame = { leaf: this };
+		const frame: Frame = { leaf: this, width };
 		const theme = this.theme;
 		const override = Object.hasOwn(this, "renderToken") ? this.renderToken : undefined;
 		hook.current = frame;
 		try {
 			const lines = render.call(this, width);
 			const view = frame.view ?? hook.views.get(this);
-			return view?.blocks.length ? bind(view, lines) : lines;
+			return view && (view.blocks.length || view.figures.size) ? bind(view, lines) : lines;
 		} finally {
 			hook.current = previous;
 			if (frame.view) {
@@ -126,10 +128,10 @@ function attach(): Hook {
 			const hit = view.hits.get(event.y);
 			if (event.type === "press" || event.type === "drag") view.pressed = undefined;
 			if (hit && event.button === "left" && !event.shift && !event.alt && !event.ctrl &&
-				event.x >= hit.x && event.x < hit.x + visibleWidth(copyLabel)) {
+				event.x >= hit.x && event.x < hit.x + hit.width) {
 				if (event.type === "press") view.pressed = hit;
 				else if (event.type === "click") {
-					if (view.pressed === hit && (event.clickCount ?? 1) === 1) view.owner.copy(hit.text);
+					if (view.pressed === hit && (event.clickCount ?? 1) === 1) hit.run();
 					view.pressed = undefined;
 				} else return;
 				return { handled: true, render: false };
@@ -142,7 +144,7 @@ function attach(): Hook {
 	return hook;
 }
 
-function decorate(leaf: Leaf, view: View) {
+function decorate(leaf: Leaf, view: View, outerWidth: number) {
 	const original = leaf.renderToken;
 	const style = defaultStyle(leaf.theme, view.light);
 	leaf.theme = style.theme;
@@ -186,14 +188,7 @@ function decorate(leaf: Leaf, view: View) {
 		}
 		if (token.type === "paragraph" && !view.stream && token.tokens?.length === 1 &&
 			token.tokens[0].type === "image") {
-			const image = token.tokens[0] as Tokens.Image;
-			const max = images++ < 4 ? view.owner.images() : 0;
-			const rows = max ? localImage(view.owner.root, image.href, width, max) : undefined;
-			const lines = rows ? [...rows] : [];
-			// Empty alt text should not make an unavailable image disappear.
-			const label = image.text || (!rows && !/^data:/i.test(image.href) ? image.href : "");
-			if (label) lines.push(style.muted(stripTerminalSequences(label)));
-			if (!lines.length) lines.push(style.muted("Image"));
+			const lines = figureLines(token.tokens[0] as Tokens.Image, width);
 			if (next && next !== "space") lines.push("");
 			return lines;
 		}
@@ -203,6 +198,33 @@ function decorate(leaf: Leaf, view: View) {
 		}
 		return rows;
 	};
+
+	function figureLines(image: Tokens.Image, width: number) {
+		const max = images++ < 4 ? view.owner.images() : 0;
+		const picture = max ? localImage(view.owner.root, image.href, width, max) : undefined;
+		if (!picture) {
+			const path = /^data:/i.test(image.href) ? "" : image.href;
+			return [style.muted(stripTerminalSequences(image.text || image.title || path) || "Image")];
+		}
+
+		// Pi skips Markdown margins on image rows. Align them with the caption and prose.
+		const { rows, columns } = picture;
+		const title = stripTerminalSequences(image.title || image.text).replace(/\s+/g, " ").trim();
+		const interactive = view.buttons && rows[0].startsWith("\x1b_G");
+		const margin = Math.max(0, Math.floor((outerWidth - width) / 2));
+		// Give very narrow portraits enough room for a readable label.
+		const band = title ? Math.max(columns, Math.min(12, width)) : columns;
+		const x = margin + Math.floor((band - columns) / 2);
+		const lines = rows.map(row => row ? " ".repeat(x) + row : "");
+		lines.push(...style.caption(title, band, interactive));
+		if (interactive) {
+			const run = () => view.owner.preview(rows[0], title);
+			const body = { x, width: columns, run };
+			const caption = { x: margin, width: band, run };
+			view.figures.set(lines[0], lines.map((_, i) => i < rows.length ? body : caption));
+		}
+		return lines;
+	}
 }
 
 // Each view carries its own marker across wrapper lifetimes and repeated resizes.
@@ -222,16 +244,25 @@ export function closedFence(raw: string) {
 	return !!fence && !!last && last.startsWith(fence);
 }
 
-// Resolve button columns after Pi wraps and pads lines. The private markers
+// Resolve clicks after Pi wraps and pads lines. The private code markers
 // stay in Pi's block cache, never in terminal output, the clipboard or history.
 function bind(view: View, lines: readonly string[]) {
 	if (view.input === lines && view.output) return view.output;
 	view.input = lines;
 	view.hits.clear();
 	view.pressed = undefined;
-	const tabs = sourceBlocks(view);
+	const tabs = view.blocks.length ? sourceBlocks(view) : [];
+	const figures = view.figures;
+	view.figures = new Map();
 	let index = 0;
 	view.output = lines.map((line, y) => {
+		// Use the exact native upload from this render. Cached blocks may survive a resize.
+		const figure = figures.get(line);
+		if (figure) {
+			view.figures.set(line, figure);
+			figure.forEach((hit, offset) => view.hits.set(y + offset, hit));
+			return line;
+		}
 		const start = line.indexOf(view.marker);
 		if (start < 0) return line;
 		const next = line.indexOf(end, start);
@@ -239,7 +270,9 @@ function bind(view: View, lines: readonly string[]) {
 		const raw = tabs[index++];
 		const text = raw?.replaceAll("\t", "   ") === code ? raw : code;
 		const before = line.slice(0, start);
-		if (text) view.hits.set(y, { x: visibleWidth(before), text });
+		if (text) {
+			view.hits.set(y, { x: visibleWidth(before), width: visibleWidth(copyLabel), run: () => view.owner.copy(text) });
+		}
 		return before + line.slice(next + end.length);
 	});
 	return view.output;

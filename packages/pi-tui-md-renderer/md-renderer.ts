@@ -1,10 +1,21 @@
 // Activate the renderer only during Pi's own assistant Markdown transform.
 import { copyToClipboard, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { TUI } from "@earendil-works/pi-tui";
+import { getCapabilities, type OverlayHandle, type TUI } from "@earendil-works/pi-tui";
 import { install } from "./renderer.ts";
+import { viewer } from "./viewer.ts";
 
 export default function mdRenderer(pi: ExtensionAPI) {
 	let view: ReturnType<typeof install> | undefined;
+	let overlay: OverlayHandle | undefined;
+	function close() {
+		overlay?.hide();
+		overlay = undefined;
+	}
+	function dispose() {
+		close();
+		view?.dispose();
+		view = undefined;
+	}
 
 	pi.registerMarkdownTransformer((source, context) => {
 		if (context.messageType === "assistant") view?.activate(source, context.isStreaming);
@@ -12,8 +23,7 @@ export default function mdRenderer(pi: ExtensionAPI) {
 	}, { messageTypes: ["assistant"] });
 
 	pi.on("session_start", (_, ctx) => {
-		view?.dispose();
-		view = undefined;
+		dispose();
 		if (ctx.mode !== "tui") return;
 		let screen: (TUI & { flash?(message: string): void }) | undefined;
 		ctx.ui.setWidget("pi-tui-md-renderer", tui => {
@@ -29,6 +39,16 @@ export default function mdRenderer(pi: ExtensionAPI) {
 				const terminal = pi.getSettings().terminal;
 				return terminal?.showImages === false ? 0 : terminal?.imageWidthCells ?? 60;
 			},
+			preview(upload, title) {
+				if (view !== active || screen?.mode !== "fullscreen" || screen.hasOverlay() ||
+					getCapabilities().images !== "kitty" || pi.getSettings().terminal?.showImages === false) return;
+				const panel = viewer(screen, upload, title, () => {
+					if (overlay === handle) close();
+				});
+				if (!panel) return;
+				const handle = screen.showOverlay(panel, { width: "100%" });
+				overlay = handle;
+			},
 			async copy(text) {
 				try {
 					await copyToClipboard(text);
@@ -43,8 +63,5 @@ export default function mdRenderer(pi: ExtensionAPI) {
 		view = active;
 		screen?.requestRender();
 	});
-	pi.on("session_shutdown", () => {
-		view?.dispose();
-		view = undefined;
-	});
+	pi.on("session_shutdown", dispose);
 }
