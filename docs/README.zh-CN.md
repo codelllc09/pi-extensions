@@ -13,6 +13,7 @@
 | [`pi-quote-blocks`](../packages/pi-quote-blocks) | Codex 式引用块：选中一段话，在编辑器上方生成引用卡片 |
 | [`pi-session-topics`](../packages/pi-session-topics) | 底栏的会话主题 + 滚动的最近 3 条摘要 chip |
 | [`pi-taskwatcher`](../packages/pi-taskwatcher) | 后台任务进度 chip、bash 自动转后台、卡死工具看门狗、唤醒 |
+| [`pi-tui-md-renderer`](../packages/pi-tui-md-renderer/docs/README.zh-CN.md) | 助手回复默认使用 Minimal 样式，支持逐块复制代码和原位显示本地图片 |
 
 ## 推荐安装的第三方包
 
