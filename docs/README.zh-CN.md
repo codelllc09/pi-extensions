@@ -33,6 +33,7 @@
 | [`@narumitw/pi-usage`](https://github.com/narumiruna/pi-extensions) | 供应商用量、限额、重置时间、API 余额 |
 | [`@juicesharp/rpiv-ask-user-question`](https://github.com/juicesharp/rpiv-mono) | 带类型选项的结构化问卷 |
 | [`cc-safety-net`](https://github.com/kenryu42/cc-safety-net) | 拦截破坏性命令和敏感文件访问 |
+| [`@plannotator/pi-extension`](https://github.com/backnotprop/plannotator) | 计划评审、回复批注与代码/PR 评审 |
 
 ## 安装
 

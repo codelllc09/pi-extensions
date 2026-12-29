@@ -33,6 +33,7 @@ Not maintained here; install with `pi install npm:<name>`.
 | [`@narumitw/pi-usage`](https://github.com/narumiruna/pi-extensions) | provider usage, limits, reset times, API balances |
 | [`@juicesharp/rpiv-ask-user-question`](https://github.com/juicesharp/rpiv-mono) | structured questionnaire with typed options |
 | [`cc-safety-net`](https://github.com/kenryu42/cc-safety-net) | blocks destructive commands and secret file access |
+| [`@plannotator/pi-extension`](https://github.com/backnotprop/plannotator) | plan review, reply annotation, and code/PR review |
 
 ## Install
 
