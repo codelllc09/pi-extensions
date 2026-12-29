@@ -9,6 +9,7 @@ type Step = {
 	question: string;
 	tools?: [string, ToolCall["arguments"]][];
 	reply: string;
+	captureContext?: boolean;
 	interrupt?: boolean;
 	followUp?: Step;
 };
@@ -34,6 +35,7 @@ export default function fixture(pi: ExtensionAPI) {
 		}],
 		streamSimple(model, { messages }, options) {
 			const first: Step = JSON.parse(readFileSync(join(home, "step.json"), "utf8"));
+			if (first.captureContext) log({ messages });
 			const user = messages.findLast(m => m.role === "user");
 			const input = typeof user?.content === "string" ? user.content :
 				user?.content.map(c => c.type === "text" ? c.text : "").join("");

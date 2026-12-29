@@ -26,7 +26,8 @@ export function sandbox(cli) {
 		HOME: home, USERPROFILE: home, TMPDIR: home, TMP: home, TEMP: home,
 		APPDATA: home, LOCALAPPDATA: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home,
 		PATH: process.env.PATH, LANG: "C.UTF-8", PI_CODING_AGENT_DIR: agent,
-		PI_OFFLINE: "1", PI_HYPERLINKS: "1", TERM_PROGRAM: "kitty", COLORTERM: "truecolor",
+		PI_OFFLINE: "1", PI_HYPERLINKS: "1", PI_QUOTE_CLIPBOARD: "0",
+		TERM_PROGRAM: "kitty", COLORTERM: "truecolor",
 		TUI_TEST_SESSION: "cards" + home.slice(-6),
 	};
 	for (const name of ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT"]) {
@@ -53,14 +54,16 @@ export function sandbox(cli) {
 		return JSON.parse(readFileSync(join(agent, "settings.json"), "utf8")).packages;
 	}
 
-	function start({ session, installed = false, mode = "fullscreen" } = {}) {
+	function start({ session, installed = false, mode = "fullscreen", extraExtensions = [], tools = "write,edit,codemode" } = {}) {
 		stop();
 		tui("run", "--cols", "112", "--rows", "104", "--cwd", cwd, "--",
 			process.execPath, "--import", pathToFileURL(join(here, "opener.mjs")).href, cli,
 			"--offline", "--no-approve", "--no-context-files", "--no-mcp",
 			"--no-skills", "--no-prompt-templates", "--no-themes", "--tui-mode", mode,
-			"--tools", "write,edit,codemode", "-e", "builtin:codemode", "--session-dir", logs,
-			...(installed ? [] : ["--no-extensions", "-e", extension]),
+			...(tools ? ["--tools", tools] : []), "-e", "builtin:codemode", "--session-dir", logs,
+			...(installed ? [] : ["--no-extensions"]),
+			...extraExtensions.flatMap(path => ["-e", path]),
+			...(installed ? [] : ["-e", extension]),
 			"-e", join(here, "provider.ts"), "--model", "local-cards/cards-fixture",
 			...(session ? ["--session", session] : []));
 		active = true;
