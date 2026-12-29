@@ -5,7 +5,8 @@ import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 const icons = { Copy: "⧉", Reply: "↩", Annotate: "✎", Fork: "⑂" };
 export type Action = keyof typeof icons;
 export type ReviewState = "absent" | "ready" | "opening" | "reviewing";
-const actions = Object.keys(icons) as Action[];
+const allActions = Object.keys(icons) as Action[];
+const basicActions = allActions.filter(action => action !== "Annotate");
 
 export function bar(theme: Theme, review: () => ReviewState | undefined, click: (action: Action) => void): Component {
 	let targets: { action: Action; start: number; end: number }[] = [];
@@ -15,27 +16,29 @@ export function bar(theme: Theme, review: () => ReviewState | undefined, click: 
 			targets = [];
 			const state = review();
 			if (!state) return [];
+			const actions = state === "absent" ? basicActions : allActions;
 			const labels = actions.map(action => {
 				if (action === "Annotate" && state === "opening") return "Opening…";
 				if (action === "Annotate" && state === "reviewing") return "Editing…";
 				return action;
 			});
 			const words = visibleWidth(labels.join(""));
-			const glyphs = visibleWidth(Object.values(icons).join(""));
-			const roomy = width >= words + glyphs + 18;
-			const text = width >= words + 5;
+			const glyphs = visibleWidth(actions.map(action => icons[action]).join(""));
+			const gaps = actions.length - 1;
+			const space = width - 2; // Leave one cell on each side.
+			const roomy = space >= words + glyphs + actions.length + gaps * 4;
+			const text = space >= words + gaps;
 			const symbols = roomy || !text;
 			const gap = roomy ? 4 : text ? 1 : 2;
-			if (!text && width < glyphs + 8) return [];
+			if (!text && space < glyphs + gaps * gap) return [];
 
 			let line = " ";
 			for (const [i, action] of actions.entries()) {
 				if (i) line += " ".repeat(gap);
 				const start = visibleWidth(line);
-				const disabled = action === "Annotate" && state === "absent";
-				if (symbols) line += theme.fg(disabled ? "dim" : "accent", icons[action]);
+				if (symbols) line += theme.fg("accent", icons[action]);
 				if (roomy) line += " ";
-				if (text) line += theme.fg(disabled ? "dim" : "muted", labels[i]);
+				if (text) line += theme.fg("muted", labels[i]);
 				const padding = gap > 1 ? 1 : 0;
 				targets.push({ action, start: start - padding, end: visibleWidth(line) + padding });
 			}

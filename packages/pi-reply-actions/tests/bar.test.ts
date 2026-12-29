@@ -18,6 +18,25 @@ it("keeps all controls on one line and inside the terminal at every width", () =
 	}
 });
 
+it("omits Annotate and maps all three remaining buttons correctly without Plannotator", () => {
+	const run = vi.fn();
+	const row = bar(plain, () => "absent", run);
+	for (const [width, labels] of [
+		[88, ["Copy", "Reply", "Fork"]],
+		[20, ["Copy", "Reply", "Fork"]],
+		[12, ["⧉", "↩", "⑂"]],
+	] as const) {
+		const [line] = row.render(width);
+		expect(line).not.toMatch(/Annotate|✎/);
+		for (const label of labels) {
+			expect(line).toContain(label);
+			row.handleMouse!(click(visibleWidth(line.slice(0, line.indexOf(label)))));
+		}
+		expect(run.mock.calls).toEqual([["Copy"], ["Reply"], ["Fork"]]);
+		run.mockClear();
+	}
+});
+
 it("measures hitboxes in visible cells, ignoring gaps, drags, modifiers and repeated clicks", () => {
 	const run = vi.fn();
 	const row = bar(plain, () => "ready", run);

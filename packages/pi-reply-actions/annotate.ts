@@ -10,12 +10,12 @@ type Response = { status: "handled"; result: { exit?: boolean; nothingToSend?: b
 
 export function reviews(pi: ExtensionAPI, ctx: ExtensionContext, available: boolean, refresh: () => void) {
 	let active: { id: string; barId: string; opening?: NodeJS.Timeout } | undefined;
-	const off = pi.events.on("plannotator:session-opened", event => {
+	const off = available ? pi.events.on("plannotator:session-opened", event => {
 		if (!active || (event as { requestId?: string } | null)?.requestId !== active.id) return;
 		clearTimeout(active.opening);
 		active.opening = undefined;
 		refresh();
-	});
+	}) : undefined;
 
 	function clear() {
 		clearTimeout(active?.opening);
@@ -23,7 +23,7 @@ export function reviews(pi: ExtensionAPI, ctx: ExtensionContext, available: bool
 	}
 
 	function start(barId: string, reply: { id: string; text: string }) {
-		if (!available) return ctx.ui.notify("Annotate needs Plannotator. Start Pi with -e npm:@plannotator/pi-extension.", "warning");
+		if (!available) return;
 		if (active) return ctx.ui.notify("Finish the open Plannotator review first.", "info");
 		const requestId = randomUUID();
 		const opening = setTimeout(() => {
@@ -65,7 +65,7 @@ export function reviews(pi: ExtensionAPI, ctx: ExtensionContext, available: bool
 			return active.opening ? "opening" : "reviewing";
 		},
 		get busy() { return !!active; },
-		dispose() { off(); clear(); },
+		dispose() { off?.(); clear(); },
 	};
 }
 

@@ -2,13 +2,15 @@
 
 # pi-reply-actions
 
-在 Pi 全屏终端里，直接点击最终回复下方的按钮。使用 Pi 1.x（至少 1.10），在仓库根目录单次试用。
+在 Pi 全屏终端里，点击回复下方的按钮即可复制、引用或创建分支。
+
+使用 Pi 1.x（至少 1.10），在仓库根目录单次试用。
 
 ```bash
-pi --tui-mode fullscreen -e ./packages/pi-reply-actions -e npm:@plannotator/pi-extension@0.29.61
+pi --tui-mode fullscreen -e ./packages/pi-reply-actions
 ```
 
-已装 [Plannotator](https://github.com/backnotprop/plannotator) 或不需要网页批注时，省略第二个 `-e` 及其参数。
+仅当 Pi 加载了 [Plannotator](https://github.com/backnotprop/plannotator) 时才显示 **Annotate**。如需单次试用批注，在命令末尾加上 `-e npm:@plannotator/pi-extension@0.29.61`。
 
 | 按钮 | 操作 |
 |---|---|

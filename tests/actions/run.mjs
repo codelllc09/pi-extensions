@@ -127,8 +127,7 @@ async function forkAndReplay(t) {
 	await submit(t, { question: "Second", reply: "Another answer." });
 	const [file] = sessions(t);
 	const before = readFileSync(file);
-	t.click("✎ Annotate", "--match", "last");
-	t.expectText("Annotate needs Plannotator");
+	assert.doesNotMatch(t.text(), /✎|Annotate|Plannotator/);
 	t.click("⑂ Fork", "--match", "first");
 	t.expectText("Fork after this reply?");
 	t.key("Escape");
@@ -151,6 +150,7 @@ async function forkAndReplay(t) {
 	assert.deepEqual(readFileSync(file), before);
 	t.start({ extraExtensions, session: file });
 	t.expectText("Another answer.");
+	assert.doesNotMatch(t.text(), /✎|Annotate|Plannotator/);
 	assert.equal((t.text().match(/↩ Reply/g) ?? []).length, 2);
 	t.tui("click", "text", "↩ Reply", "--match", "first");
 	t.tui("click", "text", "↩ Reply", "--match", "first");

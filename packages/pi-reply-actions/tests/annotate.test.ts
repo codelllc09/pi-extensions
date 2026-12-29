@@ -52,13 +52,17 @@ it("preserves unrecognized feedback and does not duplicate a draft reference", (
 	expect(feedbackDraft("", reply.id, multi)).toBe("[reply:1234abcd]\n" + multi + "\n");
 });
 
-it("degrades without Plannotator and releases a stalled startup", () => {
+it("stays silent without Plannotator", () => {
 	const missing = session(false);
 	missing.review.start("bar", reply);
 	expect(missing.emit).not.toHaveBeenCalled();
 	expect(missing.review.state("bar")).toBe("absent");
-	expect(missing.ui.notify).toHaveBeenCalledOnce();
+	expect(missing.ui.notify).not.toHaveBeenCalled();
+	expect(missing.on).not.toHaveBeenCalled();
 	missing.review.dispose();
+});
+
+it("releases a stalled startup", () => {
 	vi.useFakeTimers();
 	const { review, request, ui } = session();
 	review.start("bar", reply);
