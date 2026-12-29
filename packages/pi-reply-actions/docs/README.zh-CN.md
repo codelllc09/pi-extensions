@@ -15,8 +15,23 @@ pi -e ./packages/pi-reply-actions -e npm:@plannotator/pi-extension@0.29.61
 | Copy | 用 `pi-copy-reply` 或 Pi 剪贴板复制 Markdown 原文。 |
 | Reply | 在光标处插入 `[reply:12abcdef]` 这样的短引用。草稿里已有的编号不会重复插入。摘录原句可配合 `pi-quote-blocks`。 |
 | Annotate | 在 Plannotator 中批注这条回复。意见回填草稿，可以继续编辑，手动发送。 |
-| Fork | 确认后创建一个保留到这条回复的新会话。请先结束当前任务，发送或清空草稿。 |
+| Fork | 任务或批注结束后，创建一个保留到这条回复的新会话。 |
 
 操作栏随新回复保存，重开会话仍可用。启用前的旧回复保持原样。
 
 Reply 会在模型上下文里给原回复标上对应编号。对话压缩后，`read_reply` 可按编号读取当前分支中用户引用过的回复，每次最多 1,200 个字符。使用工具白名单时请加入该工具。
+
+## 在新标签页中 Fork
+
+已保存的会话可选 **Open in a new … tab**，原对话和草稿都留在原标签。两个会话共用工作目录。选 **Use this tab** 会按 Pi 原生方式在当前标签切换，需先发送或清空草稿。
+
+| 终端 | 新标签条件 |
+|---|---|
+| Linux Kitty | 当前窗口需允许执行 `kitten @ launch`。 |
+| WezTerm | 通过 WezTerm CLI 在当前窗格所在窗口打开。 |
+| Linux Ghostty | 需要 Ghostty GTK 1.4 及以上、单实例模式和 D-Bus。用 `ghostty -e` 启动会关闭单实例模式。 |
+| Windows Terminal | `wt.exe -w 0` 选择最近使用的窗口。参数含 `;` 时只提供原地 Fork。 |
+
+Alacritty、未识别的终端、SSH、tmux、screen 和 Zellij 保留原地确认。设置 `PI_REPLY_FORK=current` 可始终使用原地确认。
+
+若新 Pi 未确认启动，原标签保持不变。可用 `/resume` 按提示中的会话 ID 找回已保存的分支。

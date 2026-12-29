@@ -5,20 +5,22 @@ import { copyToClipboard, type ExtensionAPI, type ExtensionContext } from "@eare
 import { truncateToWidth, type TUI } from "@earendil-works/pi-tui";
 import { reviews } from "./annotate.ts";
 import { bar, type Action } from "./bar.ts";
+import { confirmTab, tabOption } from "./open-tab.ts";
 import { assistantText, entryType, forkPoint, replyFor } from "./reply.ts";
 import { marker, references } from "./references.ts";
 
 export default function replyActions(pi: ExtensionAPI) {
 	references(pi);
-	let current: { ctx: ExtensionContext; review: ReturnType<typeof reviews>; forking: boolean } | undefined;
+	let current: { ctx: ExtensionContext; review: ReturnType<typeof reviews>; fork?: AbortController } | undefined;
 
 	function reset() {
+		current?.fork?.abort();
 		current?.review.dispose();
 		current = undefined;
 	}
 
 	pi.on("session_shutdown", reset);
-	pi.on("session_start", (_event, ctx) => {
+	pi.on("session_start", (event, ctx) => {
 		reset();
 		if (ctx.mode !== "tui") return;
 		// Entry renderers don't receive the TUI. A temporary, empty widget supplies it.
@@ -30,8 +32,13 @@ export default function replyActions(pi: ExtensionAPI) {
 		ctx.ui.setWidget(entryType, undefined);
 		if (screen?.mode !== "fullscreen") return;
 		const review = reviews(pi, ctx, hasCommand("plannotator-last"), () => screen?.requestRender());
-		current = { ctx, review, forking: false };
+		current = { ctx, review };
 		screen.requestRender();
+		if (event.reason === "startup" && ctx.sessionManager.getHeader()?.parentSession) {
+			confirmTab(ctx.sessionManager.getSessionId(), () => {
+				if (current?.ctx === ctx) ctx.ui.setTitle("Pi · Fork");
+			});
+		}
 	});
 
 	pi.on("turn_end", (event, ctx) => {
@@ -46,43 +53,62 @@ export default function replyActions(pi: ExtensionAPI) {
 		let owner = current;
 		return bar(theme, () => (owner ??= current)?.review.state(entry.id), action => {
 			const session = owner;
-			if (!session || session !== current || session.forking) return;
+			if (!session || session !== current || session.fork) return;
 			void run(action, entry.id, session).catch(error => {
 				if (session === current) session.ctx.ui.notify(String(error), "error");
 			});
 		});
 	});
 
-	// Only a command context can fork. Pi retains the clicked bar and everything preceding it.
+	// Keep the original tab unless the user explicitly selects Pi's in-place fork.
 	pi.registerCommand("fork-reply", {
 		description: "Start a new session after the latest reply with an action bar",
 		handler: async (args, ctx) => {
 			const session = current;
-			if (!session || session.forking) return;
+			if (!session || session.fork) return;
 			const branch = ctx.sessionManager.getBranch();
 			const id = args.trim() || branch.findLast(e => e.type === "custom" && e.customType === entryType)?.id;
 			const reply = id && replyFor(branch, id);
 			if (!reply || !id) return ctx.ui.notify("No matching reply in this branch.", "warning");
-			function ready() {
+			function ready(replacing: boolean) {
 				if (!ctx.isIdle() || ctx.hasPendingMessages() || session?.review.busy) {
 					ctx.ui.notify("Finish the current task or review before forking.", "warning");
 					return false;
 				}
-				if (ctx.ui.getEditorText()) {
+				if (replacing && ctx.ui.getEditorText()) {
 					ctx.ui.notify("Your draft is still here. Send or clear it before forking.", "warning");
 					return false;
 				}
 				return true;
 			}
-			if (!ready()) return;
-			session.forking = true;
+			const tab = tabOption(ctx);
+			if (!ready(!tab)) return;
+			const controller = new AbortController();
+			session.fork = controller;
 			try {
-				if (!await ctx.ui.confirm("Fork after this reply?", preview(reply.text))) return;
-				if (session !== current || !ready()) return;
+				const title = preview(reply.text);
+				let openTab = false;
+				if (tab) {
+					const next = "Open in a new " + tab.name + " tab";
+					const choice = await ctx.ui.select("Fork after · " + title, [next, "Use this tab"]);
+					if (!choice) return;
+					openTab = choice === next;
+				} else if (!await ctx.ui.confirm("Fork after this reply?", "In this tab · " + title)) return;
+				if (session !== current || !ready(!openTab)) return;
 				const end = forkPoint(ctx.sessionManager.getBranch(), id);
-				if (end) await ctx.fork(end, { position: "at" });
+				if (!end) return ctx.ui.notify("Reply no longer in this branch.", "warning");
+				if (!openTab || !tab) {
+					await ctx.fork(end, { position: "at" });
+					return;
+				}
+				ctx.ui.setStatus(entryType, "Opening " + tab.name + " tab…");
+				await tab.open(end, controller.signal);
+				if (session === current) ctx.ui.notify("Opened fork in a new " + tab.name + " tab.", "info");
+			} catch (error) {
+				if (session === current) ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
 			} finally {
-				session.forking = false;
+				session.fork = undefined;
+				if (session === current) ctx.ui.setStatus(entryType, undefined);
 			}
 		},
 	});
