@@ -2,7 +2,7 @@
 
 [English](../README.md)
 
-在仓库根目录试用，仅对本次 Pi 会话生效。
+使用 Pi 1.x（至少 1.10），在仓库根目录单次试用。
 
 ```sh
 pi --tui-mode fullscreen -e ./packages/pi-tui-md-renderer
@@ -16,6 +16,6 @@ pi --tui-mode fullscreen -e ./packages/pi-tui-md-renderer
 
 渲染不改变会话原文和模型上下文。
 
-[中文测试题](../../../tests/markdown/prompt.md) · [英文测试题](../../../tests/markdown/prompt.en.md)
+[中文测试题](https://github.com/codelllc09/pi-extensions/blob/main/tests/markdown/prompt.md) · [英文测试题](https://github.com/codelllc09/pi-extensions/blob/main/tests/markdown/prompt.en.md)
 
 安装 `tui-test` 后，在仓库根目录运行 `npm run test:markdown`，用同一份固定回复离线回放两版提示词。

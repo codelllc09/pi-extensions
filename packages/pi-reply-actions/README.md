@@ -2,10 +2,10 @@
 
 # pi-reply-actions
 
-Click an action below a completed reply in Pi's fullscreen terminal. Try it once from the repository root with Pi 1.10 or later.
+Click an action below a completed reply in Pi's fullscreen terminal. Try it once from the repository root with Pi 1.x (at least 1.10).
 
 ```bash
-pi -e ./packages/pi-reply-actions -e npm:@plannotator/pi-extension@0.29.61
+pi --tui-mode fullscreen -e ./packages/pi-reply-actions -e npm:@plannotator/pi-extension@0.29.61
 ```
 
 Omit the second `-e` if you already have [Plannotator](https://github.com/backnotprop/plannotator) or don't need browser annotations.

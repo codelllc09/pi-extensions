@@ -22,6 +22,8 @@ jobs:
         -w packages/pi-img-paste
         -w packages/pi-copy-reply
         -w packages/pi-quote-blocks
+        -w packages/pi-reply-actions
+        -w packages/pi-tui-md-renderer
         -w packages/pi-session-topics
         -w packages/pi-artifact-cards
         -w packages/pi-audio-input
@@ -46,6 +48,10 @@ jobs:
       - run: npm test -w packages/pi-copy-reply
         if: *installed
       - run: npm test -w packages/pi-quote-blocks
+        if: *installed
+      - run: npm test -w packages/pi-reply-actions
+        if: *installed
+      - run: npm test -w packages/pi-tui-md-renderer
         if: *installed
       - run: npm test -w packages/pi-session-topics
         if: *installed

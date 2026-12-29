@@ -2,7 +2,7 @@
 
 [简体中文](docs/README.zh-CN.md)
 
-Try it from the repository root for one Pi session.
+Try it from the repository root for one session with Pi 1.10 or later in the 1.x series.
 
 ```sh
 pi --tui-mode fullscreen -e ./packages/pi-tui-md-renderer
@@ -16,6 +16,6 @@ pi --tui-mode fullscreen -e ./packages/pi-tui-md-renderer
 
 Rendering respects Pi's image settings and leaves messages and model context unchanged.
 
-[Chinese prompt](../../tests/markdown/prompt.md) · [English prompt](../../tests/markdown/prompt.en.md)
+[Chinese prompt](https://github.com/codelllc09/pi-extensions/blob/main/tests/markdown/prompt.md) · [English prompt](https://github.com/codelllc09/pi-extensions/blob/main/tests/markdown/prompt.en.md)
 
 With `tui-test` on PATH, run `npm run test:markdown` from the repository root to replay both prompts offline with the same fixed reply.

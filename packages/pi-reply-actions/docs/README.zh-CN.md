@@ -2,10 +2,10 @@
 
 # pi-reply-actions
 
-在 Pi 全屏终端里，直接点击最终回复下方的按钮。使用 Pi 1.10 或更高版本，在仓库根目录单次试用。
+在 Pi 全屏终端里，直接点击最终回复下方的按钮。使用 Pi 1.x（至少 1.10），在仓库根目录单次试用。
 
 ```bash
-pi -e ./packages/pi-reply-actions -e npm:@plannotator/pi-extension@0.29.61
+pi --tui-mode fullscreen -e ./packages/pi-reply-actions -e npm:@plannotator/pi-extension@0.29.61
 ```
 
 已装 [Plannotator](https://github.com/backnotprop/plannotator) 或不需要网页批注时，省略第二个 `-e` 及其参数。
