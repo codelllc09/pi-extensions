@@ -15,3 +15,7 @@ pi --tui-mode fullscreen -e ./packages/pi-tui-md-renderer
 - 终端支持 Kitty 图形协议时，在全屏模式下点图片或图注即可查看大图。滚轮或 `+` / `-` 缩放，拖动或方向键平移，`0` 适应窗口。按 `Esc` 或点图片外侧返回。
 
 渲染不改变会话原文和模型上下文。
+
+[中文测试题](../../../tests/markdown/prompt.md) · [英文测试题](../../../tests/markdown/prompt.en.md)
+
+安装 `tui-test` 后，在仓库根目录运行 `npm run test:markdown`，用同一份固定回复离线回放两版提示词。

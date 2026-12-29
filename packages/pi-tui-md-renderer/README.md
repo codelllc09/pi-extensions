@@ -15,3 +15,7 @@ pi --tui-mode fullscreen -e ./packages/pi-tui-md-renderer
 - In fullscreen on a terminal using the Kitty graphics protocol, click the image or its caption to open it in place. Zoom with the wheel or `+` / `-`, pan by dragging or using the arrow keys, and press `0` to fit. Press `Esc` or click outside the image to return.
 
 Rendering respects Pi's image settings and leaves messages and model context unchanged.
+
+[Chinese prompt](../../tests/markdown/prompt.md) · [English prompt](../../tests/markdown/prompt.en.md)
+
+With `tui-test` on PATH, run `npm run test:markdown` from the repository root to replay both prompts offline with the same fixed reply.
