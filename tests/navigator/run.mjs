@@ -25,9 +25,16 @@ for (const [test, side] of [[live], [history], [history, "left"], [controls], [c
 	}
 }
 
+function matchingRows(t, pattern) {
+	return t.text().split("\n").flatMap((line, y) => pattern.test(line.trimEnd()) ? [y] : []);
+}
+
 function marks(t, side) {
-	const tick = side === "left" ? /^ [─━]{1,3}(?: |$)/ : / [─━]{1,3}$/;
-	return t.text().split("\n").flatMap((line, y) => tick.test(line.trimEnd()) ? [y] : []);
+	return matchingRows(t, side === "left" ? /^ (?:━━━━|─(?: |$))/ : /(?:━━━━| ─)$/);
+}
+
+function expectPosition(t, side, row) {
+	assert.deepEqual(matchingRows(t, side === "left" ? /^ ━━━━/ : /━━━━$/), [row]);
 }
 
 function mouse(t, kind, x, y) {
@@ -82,18 +89,27 @@ async function history(t, side) {
 	assert.ok(rows.length >= 10 && rows.length < 120);
 	const x = side === "left" ? 2 : 101;
 	const y = rows[6];
+	expectPosition(t, side, rows.at(-1));
+	mouse(t, "move", x, rows.at(-1));
+	t.expectText("Turn 120 / 120");
+	expectPosition(t, side, rows.at(-1));
 	const index = 1 + Math.round(6 * 119 / (rows.length - 1));
 	mouse(t, "move", x, y);
 	t.expectText("Turn " + index + " / 120");
+	expectPosition(t, side, rows.at(-1));
 	// tui-test 0.1.2's scroll command targets (0,0). Supply the actual SGR wheel coordinates.
 	t.tui("write", "\x1b[<65;" + (x + 1) + ";" + (y + 1) + "M");
 	t.expectText("Turn " + (index + 1) + " / 120");
+	expectPosition(t, side, rows.at(-1));
 	mouse(t, "click", x, y);
+	expectPosition(t, side, y);
 	assert.match(t.text().split("\n").slice(0, 4).join("\n"), new RegExp("Question " + (index + 1) + "\\."));
 	mouse(t, "click", x, rows[0]);
 	t.expectText("Question 1.");
+	expectPosition(t, side, rows[0]);
 	mouse(t, "click", x, rows.at(-1));
 	t.expectText("Answer 120.");
+	expectPosition(t, side, rows.at(-1));
 	t.expectText(draft);
 	assert.equal(readFileSync(file, "utf8"), before);
 }

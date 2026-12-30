@@ -7,11 +7,11 @@ export const reset = "\x1b[0m";
 export function palette(light: boolean, mode: TerminalColorMode) {
 	const fg = (r: number, g: number, b: number) => foregroundAnsi(rgbColor(r, g, b), mode);
 	return light ? {
-		tick: fg(158, 161, 187), major: fg(112, 115, 144), current: fg(103, 69, 181),
+		tick: fg(158, 161, 187), current: fg(103, 69, 181),
 		hover: fg(38, 36, 60), hint: fg(86, 89, 112), border: fg(148, 143, 176),
 		bg: backgroundAnsi(rgbColor(240, 239, 250), mode),
 	} : {
-		tick: fg(91, 97, 132), major: fg(132, 141, 179), current: fg(189, 176, 252),
+		tick: fg(91, 97, 132), current: fg(189, 176, 252),
 		hover: fg(227, 230, 255), hint: fg(163, 171, 196), border: fg(103, 108, 140),
 		bg: backgroundAnsi(rgbColor(43, 45, 63), mode),
 	};

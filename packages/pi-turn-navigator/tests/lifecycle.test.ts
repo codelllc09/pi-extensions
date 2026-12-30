@@ -64,11 +64,11 @@ it("isolates two active sessions, releases overlays and tolerates a queued frame
 		await a.render();
 		expect(a.ui.root()).toBe(a.root);
 		expect(a.ui.hasOverlay()).toBe(false);
-		expect(a.screen()).not.toContain("━━━");
+		expect(a.screen()).not.toContain("━━━━");
 		expect(b.ui.hasOverlay()).toBe(true);
 		const release = attach(a.ui, theme, "left");
 		await a.render();
-		expect(a.screen().match(/━━━/g)).toHaveLength(1);
+		expect(a.screen().match(/━━━━/g)).toHaveLength(1);
 		stopB!();
 		expect(b.ui.root()).toBe(b.root);
 		release!();
@@ -85,7 +85,7 @@ it("keeps native scroll tracking, clears stale previews on resize and drops repl
 	const detach = attach(f.ui, theme, "right");
 	try {
 		await f.render();
-		const rows = () => f.screen().split("\n").flatMap((line, i) => line.includes("━━━") ? [i] : []);
+		const rows = () => f.screen().split("\n").flatMap((line, i) => line.includes("━━━━") ? [i] : []);
 		expect(rows()).toEqual([16]);
 		f.ui.scrollToTop();
 		await f.render();
@@ -93,6 +93,7 @@ it("keeps native scroll tracking, clears stale previews on resize and drops repl
 		f.send("\x1b[<35;99;8M");
 		await f.render();
 		expect(f.ui.hasOverlay()).toBe(true);
+		expect(rows()).toEqual([5]);
 		expect(f.view.scrollTop).toBe(0);
 		f.terminal.columns = 80;
 		await f.render();
@@ -101,7 +102,7 @@ it("keeps native scroll tracking, clears stale previews on resize and drops repl
 		f.chat.addChild(new UserMessageComponent("replacement"));
 		await f.render();
 		expect(f.screen()).toContain("replacement");
-		expect(f.screen()).not.toContain("━━━");
+		expect(f.screen()).not.toContain("━━━━");
 		expect(f.screen()).toContain("unsent draft");
 	} finally {
 		detach?.();

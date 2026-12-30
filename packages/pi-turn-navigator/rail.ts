@@ -76,14 +76,14 @@ export class Rail implements Component {
 		const ticks = scale(this.turns.length, this.height);
 		const current = ticks.row(this.active);
 		const lines = Array<string>(this.height).fill("");
+		const long = "━".repeat(Math.min(width, columns) - 1);
 		for (let y = ticks.top; y < ticks.top + ticks.size; y++) {
-			const hot = this.hover?.row === y;
-			const strong = hot || current === y;
-			const major = y === ticks.top || (y - ticks.top + 1) % 5 === 0;
-			const length = Math.min(width - 1, strong ? 3 : major ? 2 : 1);
-			const color = hot ? colors.hover : strong ? colors.current : major ? colors.major : colors.tick;
-			const tick = color + (strong ? "━" : "─").repeat(length) + reset;
-			lines[y] = this.side === "right" ? " ".repeat(width - length - 1) + tick + " " : " " + tick;
+			// Hover changes only the color. Length always tracks the reading position.
+			const active = y === current;
+			const color = active ? colors.current : this.hover?.row === y ? colors.hover : colors.tick;
+			const mark = active ? long : "─";
+			const tick = color + mark + reset;
+			lines[y] = this.side === "right" ? " ".repeat(width - mark.length - 1) + tick + " " : " " + tick;
 		}
 		return lines;
 	}

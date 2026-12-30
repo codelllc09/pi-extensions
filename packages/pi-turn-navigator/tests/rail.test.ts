@@ -37,7 +37,7 @@ it("keeps wide text inside the card, sanitizes control sequences and limits the 
 	}
 });
 
-function fixture(side: Side = "right") {
+function fixture(side: Side = "right", colors = palette(false, "truecolor")) {
 	const hide = vi.fn();
 	const showOverlay = vi.fn(() => ({ hide }));
 	const tui = {
@@ -45,7 +45,7 @@ function fixture(side: Side = "right") {
 	} as unknown as TUI;
 	const view = new ScrollView(new Container(), { primary: true, follow: "end" });
 	view.updateLayout(1200, 24, vi.fn());
-	const rail = new Rail(tui, view, side, () => palette(false, "truecolor"));
+	const rail = new Rail(tui, view, side, () => colors);
 	const turns = Array.from({ length: 120 }, (_, i) => ({
 		prompt: new Container(), row: i * 10, question: "Question " + (i + 1),
 	}));
@@ -54,6 +54,31 @@ function fixture(side: Side = "right") {
 		rail.handleMouse({ y, type, button: "left", wheelDelta } as TuiMouseEvent);
 	return { rail, view, mouse, turns, hide, showOverlay, tui };
 }
+
+it.each(["left", "right"] as const)("lengthens only the current %s tick, including during previews", side => {
+	const long = side === "right" ? "━━━━ " : " ━━━━";
+	for (const colors of [palette(true, "256color"), palette(false, "truecolor")]) {
+		const { rail, mouse, turns } = fixture(side, colors);
+		const current = rail.render(5)[22];
+		expect(stripTerminalSequences(current)).toBe(long);
+		expect(current).toContain(colors.current);
+		mouse(22, "move");
+		expect(rail.render(5)[22]).toBe(current);
+		mouse(7, "move");
+		const preview = rail.render(5);
+		expect(preview[22]).toBe(current);
+		const ticks = preview.filter(Boolean).map(line => stripTerminalSequences(line).trim());
+		expect(ticks).toEqual([...Array(21).fill("─"), "━━━━"]);
+		expect(preview[7]).toContain(colors.hover);
+		for (const width of [2, 3, 4, 5]) {
+			expect(rail.render(width).every(line => visibleWidth(line) <= width)).toBe(true);
+		}
+		mouse(7, "click");
+		rail.update(turns);
+		expect(rail.render(5)[7]).toBe(current);
+		expect(stripTerminalSequences(rail.render(5)[22]).trim()).toBe("─");
+	}
+});
 
 it.each(["left", "right"] as const)("places the %s preview inward and jumps only on click", side => {
 	const { rail, view, mouse, turns, hide, showOverlay } = fixture(side);
@@ -100,8 +125,8 @@ it("highlights the selected near-end prompt until scrolling resumes", () => {
 	rail.update(turns);
 	expect(view.isFollowingEnd).toBe(false);
 	expect(view.scrollTop).toBe(1176);
-	expect(stripTerminalSequences(rail.render(5)[22])).toContain("━━━");
+	expect(stripTerminalSequences(rail.render(5)[22])).toContain("━━━━");
 	view.scrollTo(0);
 	rail.update(turns);
-	expect(stripTerminalSequences(rail.render(5)[1])).toContain("━━━");
+	expect(stripTerminalSequences(rail.render(5)[1])).toContain("━━━━");
 });
