@@ -24,4 +24,6 @@ For future sessions, run `pi install ./packages/pi-turn-navigator` and restart P
 
 The strip defaults to the **left** with a two-column gap before the text. Pi keeps its own scrollbar setting. Set `PI_TURN_NAVIGATOR_SIDE=right` before starting Pi to switch sides. Set it to `left` or unset it to switch back.
 
-The strip needs two prompts and six transcript rows. It uses seven columns on the left or five on the right and hides when fewer than 48 columns would remain for the transcript. In terminals without mouse motion reporting, click directly or use the wheel to preview.
+The strip reserves seven columns on the left or five on the right from the start. Text stays in place when ticks appear after two prompts with at least six transcript rows. If the transcript would have fewer than 48 columns, the strip gives it the full width.
+
+In terminals without mouse motion reporting, click directly or use the wheel to preview.

@@ -60,7 +60,7 @@ export class Rail implements Component {
 		if (changed) this.tui.requestRender();
 	}
 
-	get visible() {
+	private get hasTicks() {
 		return this.turns.length >= 2 && this.height >= 6;
 	}
 
@@ -69,8 +69,9 @@ export class Rail implements Component {
 		return 1 + longTick + (this.side === "left" ? 2 : 0);
 	}
 
-	visibleAt(width: number) {
-		return width - this.columns >= 48 && this.visible;
+	// Reserve space from the first frame, even before there are ticks to draw.
+	fits(width: number) {
+		return width - this.columns >= 48;
 	}
 
 	invalidate() {
@@ -83,7 +84,7 @@ export class Rail implements Component {
 	}
 
 	render(width: number) {
-		if (!this.visible || width < 2) return [];
+		if (!this.hasTicks || width < 2) return [];
 		const colors = this.colors();
 		const ticks = scale(this.turns.length, this.height);
 		const current = ticks.row(this.active);
@@ -102,7 +103,7 @@ export class Rail implements Component {
 	}
 
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-		if (!this.visible || (!this.hover && this.tui.hasOverlay())) return;
+		if (!this.hasTicks || (!this.hover && this.tui.hasOverlay())) return;
 		const ticks = scale(this.turns.length, this.height);
 		// Several turns can share one tick. The long one always targets the exact turn.
 		const target = event.y === ticks.row(this.active) ? this.active : ticks.turn(event.y);

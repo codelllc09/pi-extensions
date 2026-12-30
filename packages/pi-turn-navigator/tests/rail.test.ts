@@ -83,8 +83,8 @@ it.each(["left", "right"] as const)("lengthens only the current %s tick, includi
 it.each(["left", "right"] as const)("places the %s preview inward and jumps only on click", side => {
 	const { rail, view, mouse, turns, hide, showOverlay } = fixture(side);
 	expect(rail.columns).toBe(side === "left" ? 7 : 5);
-	expect(rail.visibleAt(rail.columns + 47)).toBe(false);
-	expect(rail.visibleAt(rail.columns + 48)).toBe(true);
+	expect(rail.fits(rail.columns + 47)).toBe(false);
+	expect(rail.fits(rail.columns + 48)).toBe(true);
 	const marks = rail.render(rail.columns).filter(Boolean);
 	expect(marks.every(line => visibleWidth(line) === rail.columns)).toBe(true);
 	if (side === "left") expect(marks.every(line => line.endsWith("  "))).toBe(true);

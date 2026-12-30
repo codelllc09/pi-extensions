@@ -18,7 +18,7 @@ export function preserveImages(
 	if (typeof original !== "function" || Object.hasOwn(renderer, "compositeOverlays")) return;
 	const { columns, side } = rail;
 	const paint: Composite = (lines, width, height) => {
-		if (rail.visibleAt(width) && mounted()) {
+		if (rail.fits(width) && mounted()) {
 			const body = width - columns;
 			if (view.scrollTop > 0 && !lines[0]?.includes("\x1b_G")) {
 				const image = clippedImage(readLines(), view.scrollTop, view.viewportHeight);

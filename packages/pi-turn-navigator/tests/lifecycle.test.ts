@@ -113,6 +113,57 @@ it("keeps native scroll tracking, clears stale previews on resize and drops repl
 	}
 });
 
+it.each(["left", "right"] as const)("keeps the %s margin stable from the first frame, even without ticks", async side => {
+	const f = fixture("test");
+	f.chat.clear();
+	f.view.setScrollbar("hidden");
+	f.chat.addChild({ render: width => ["Start".padEnd(width - 1) + "|"], invalidate() {} });
+	const detach = attach(f.ui, theme, side);
+	try {
+		const edges = () => {
+			const line = f.screen().split("\n").find(line => line.includes("Start"));
+			return [line?.indexOf("Start"), line?.indexOf("|")];
+		};
+		const expected = side === "left" ? [7, 99] : [0, 94];
+		f.ui.renderNow();
+		expect(edges()).toEqual(expected);
+		await f.render();
+		expect(edges()).toEqual(expected);
+		f.chat.addChild(new UserMessageComponent("First"));
+		await f.render();
+		expect(edges()).toEqual(expected);
+		expect(f.screen()).not.toContain("━━━━");
+		f.send("\x1b[<35;" + (side === "left" ? 2 : 99) + ";11M");
+		await f.render();
+		expect(f.ui.hasOverlay()).toBe(false);
+		f.chat.addChild(new UserMessageComponent("Second"));
+		await f.render();
+		expect(edges()).toEqual(expected);
+		expect(f.screen()).toContain("━━━━");
+		expect(f.screen()).toContain("unsent draft");
+
+		f.terminal.rows = 6;
+		await f.render();
+		f.ui.scrollToTop();
+		await f.render();
+		expect(edges()).toEqual(expected);
+		expect(f.screen()).not.toContain("━━━━");
+		f.terminal.rows = 23;
+		f.terminal.columns = 48;
+		await f.render();
+		expect(edges()).toEqual([0, 47]);
+		f.terminal.columns = 100;
+		await f.render();
+		expect(edges()).toEqual(expected);
+		detach?.();
+		await f.render();
+		expect(edges()).toEqual([0, 99]);
+	} finally {
+		detach?.();
+		f.ui.stop();
+	}
+});
+
 it("separates the left rail from Pi's scrollbar without changing the chosen setting", async () => {
 	const f = fixture("question");
 	f.view.setScrollbar("always");

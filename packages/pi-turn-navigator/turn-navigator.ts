@@ -71,7 +71,7 @@ export function attach(tui: TUI, theme: Theme, side: Side, getBranch: () => Sess
 				if (!closed && roots()?.[0] === shell) rail.update(turns());
 			});
 		}
-		return !closed && rail.visibleAt(width);
+		return !closed && rail.fits(width);
 	}
 
 	const { columns } = rail;

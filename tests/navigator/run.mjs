@@ -52,6 +52,9 @@ async function live(t) {
 		await t.until(() => t.log("events").filter(e => e.settled).length === n, "No settled turn " + n);
 		t.idle();
 		assert.equal(marks(t).length, n === 1 ? 0 : n);
+		// Pi pads answers by one column. The seven-column strip stays put as ticks appear.
+		const answer = t.text().split("\n").find(line => line.includes("Live answer " + n));
+		assert.equal(answer?.indexOf("Live answer "), 8, "answer column at turn " + n);
 	}
 	t.tui("type", draft);
 	t.idle();
