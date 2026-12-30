@@ -28,7 +28,6 @@
 | [`pi-mcp-adapter`](https://github.com/nicobailon/pi-mcp-adapter) | MCP（Model Context Protocol）适配器 |
 | [`pi-subagents`](https://github.com/nicobailon/pi-subagents) | 单代理委派、脚本化多代理工作流 |
 | [`@avifen/computer-use-linux`](https://github.com/agent-sh/computer-use-linux) | Linux 桌面原生控制：AT-SPI 树、截图、窗口定位、输入 |
-| [`pi-cc-extensions`](https://github.com/minuque/pi-cc-extensions) | Claude Code 风格的 TUI 输出 |
 | [`pi-cc-steer`](https://github.com/panbergco/pi-cc-steer) | Claude Code 风格的中途转向 |
 | [`pi-session-switch`](https://github.com/w-winter/dot314) | 会话选择器加实时预览（`/switch-session`） |
 | [`@howaboua/pi-live-voice`](https://github.com/IgorWarzocha/howaboua-agent-stuff) | 实时语音、听写和局域网远程控制 |
