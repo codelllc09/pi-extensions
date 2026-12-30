@@ -1,0 +1,37 @@
+{
+  "name": "pi-turn-stats",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Show tool calls, failures, token usage and completion time after each Pi reply.",
+  "license": "MIT",
+  "keywords": ["pi", "pi-package", "pi-extension", "terminal"],
+  "type": "module",
+  "pi": {
+    "extensions": ["./index.ts"]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --maxWorkers=1 --minWorkers=1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.10.0 <2",
+    "@earendil-works/pi-tui": ">=1.10.0 <2"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codelllc09/pi-extensions.git",
+    "directory": "packages/pi-turn-stats"
+  },
+  "homepage": "https://github.com/codelllc09/pi-extensions/tree/main/packages/pi-turn-stats#readme",
+  "bugs": "https://github.com/codelllc09/pi-extensions/issues",
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

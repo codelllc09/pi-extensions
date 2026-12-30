@@ -16,6 +16,7 @@ Monorepo for [Pi](https://pi.dev) extensions.
 | [`pi-taskwatcher`](packages/pi-taskwatcher) | progress chips for background tasks, auto-detached bash, hung-tool watchdog, wake-ups |
 | [`pi-tui-md-renderer`](packages/pi-tui-md-renderer) | Minimal-style Markdown for replies, per-block copy and inline local images |
 | [`pi-turn-navigator`](packages/pi-turn-navigator) | preview and jump between prompts from either edge of the fullscreen conversation |
+| [`pi-turn-stats`](packages/pi-turn-stats) | show tool calls, failures, token usage and completion time below each reply |
 
 ## Recommended third-party packages
 
