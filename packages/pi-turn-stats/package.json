@@ -2,7 +2,7 @@
   "name": "pi-turn-stats",
   "version": "0.1.0",
   "private": true,
-  "description": "Show tool calls, failures, token usage and completion time after each Pi reply.",
+  "description": "Show live working time and per-turn tool, failure, token and completion stats in Pi.",
   "license": "MIT",
   "keywords": ["pi", "pi-package", "pi-extension", "terminal"],
   "type": "module",

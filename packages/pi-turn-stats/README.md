@@ -2,11 +2,11 @@
 
 # pi-turn-stats
 
-Show an italic blockquote one line below each completed Pi reply, including saved replies.
+Show live elapsed time on Pi's Working line while a turn runs, and an italic blockquote one line below each completed Pi reply, including saved replies.
 
 > *2 tools · **1 failed** · 2.1k tokens · done 12/29 1:07 AM*
 
-Counts tool results and failures, sums reported model tokens for that turn and shows local completion time. Narrow terminals prioritize failures. A matching CC summary is shown only once.
+While a turn runs, the working line counts elapsed seconds, e.g. `Working (12s)`. After the reply, the quote counts tool results and failures, sums reported model tokens for that turn and shows local completion time. Narrow terminals prioritize failures. A matching CC summary is shown only once.
 
 To try it alone from the repository root, run `pi --no-extensions -e ./packages/pi-turn-stats`.
 For all projects, run `pi install ./packages/pi-turn-stats`.

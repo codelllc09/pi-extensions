@@ -16,7 +16,7 @@
 | [`pi-taskwatcher`](../packages/pi-taskwatcher) | 后台任务进度 chip、bash 自动转后台、卡死工具看门狗、唤醒 |
 | [`pi-tui-md-renderer`](../packages/pi-tui-md-renderer/docs/README.zh-CN.md) | 助手回复默认使用 Minimal 样式，支持逐块复制代码和原位显示本地图片 |
 | [`pi-turn-navigator`](../packages/pi-turn-navigator/docs/README.zh-CN.md) | 在全屏对话边缘预览并跳转到各轮提问，可选左侧或右侧 |
-| [`pi-turn-stats`](../packages/pi-turn-stats/docs/README.zh-CN.md) | 在每条回复下方显示工具调用、失败数、token 用量和完成时间 |
+| [`pi-turn-stats`](../packages/pi-turn-stats/docs/README.zh-CN.md) | 运行时实时显示 Working 耗时，每条回复下方显示工具调用、失败数、token 用量和完成时间 |
 
 ## 推荐安装的第三方包
 

@@ -4,14 +4,20 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Container, type Component, Markdown, Spacer } from "@earendil-works/pi-tui";
 import { formatStats, summarize } from "./stats.ts";
+import { WorkingTimer } from "./working-timer.ts";
 
 export default function turnStats(pi: ExtensionAPI) {
 	let view: ReturnType<typeof attachStats> | undefined;
+	const working = new WorkingTimer();
 	function dispose() {
+		working.stop();
 		view?.dispose();
 		view = undefined;
 	}
 	pi.on("session_shutdown", dispose);
+	pi.on("turn_start", (_event, ctx) => working.start(ctx));
+	pi.on("agent_end", () => working.stop());
+	pi.on("agent_settled", () => working.stop());
 	pi.on("session_start", (_, ctx) => {
 		dispose();
 		if (ctx.mode !== "tui") return;
