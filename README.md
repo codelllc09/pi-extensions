@@ -11,7 +11,6 @@ Monorepo for [Pi](https://pi.dev) extensions.
 | [`pi-copy-reply`](packages/pi-copy-reply) | copy any past assistant reply to the clipboard (`/copy-reply` picker, last, or Nth-newest) |
 | [`pi-img-paste`](packages/pi-img-paste) | image paste: `[figN]` labels, figure chips, thumbnails, in-terminal viewer |
 | [`pi-quote-blocks`](packages/pi-quote-blocks) | Codex-style quote blocks: select a passage, get a block card above the editor |
-| [`pi-reply-actions`](packages/pi-reply-actions) | copy, reference, annotate or fork a completed reply in fullscreen Pi |
 | [`pi-session-topics`](packages/pi-session-topics) | session topic + rolling Last-3 summary chips for the footer |
 | [`pi-taskwatcher`](packages/pi-taskwatcher) | progress chips for background tasks, auto-detached bash, hung-tool watchdog, wake-ups |
 | [`pi-tui-md-renderer`](packages/pi-tui-md-renderer) | Minimal-style Markdown for replies, per-block copy and inline local images |
@@ -34,7 +33,6 @@ Not maintained here; install with `pi install npm:<name>`.
 | [`@narumitw/pi-usage`](https://github.com/narumiruna/pi-extensions) | provider usage, limits, reset times, API balances |
 | [`@juicesharp/rpiv-ask-user-question`](https://github.com/juicesharp/rpiv-mono) | structured questionnaire with typed options |
 | [`cc-safety-net`](https://github.com/kenryu42/cc-safety-net) | blocks destructive commands and secret file access |
-| [`@plannotator/pi-extension`](https://github.com/backnotprop/plannotator) | plan review, reply annotation, and code/PR review |
 
 ## Install
 

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { cliPath, sandbox } from "../cards/terminal.mjs";
 
 const cli = cliPath(process.argv.slice(2));
-const extraExtensions = ["pi-turn-navigator", "pi-tui-md-renderer", "pi-reply-actions"].map(name =>
+const extraExtensions = ["pi-turn-navigator", "pi-tui-md-renderer"].map(name =>
 	fileURLToPath(new URL("../../packages/" + name, import.meta.url)));
 const draft = "草稿先留在这里。";
 
@@ -131,14 +131,12 @@ function controls(t, side) {
 	const step = { question: "Show the selector", reply: "![" + caption + "](./example.png)" };
 	writeFileSync(join(t.home, "step.json"), JSON.stringify(step));
 	t.tui("submit", step.question);
-	t.expectText("↩ Reply");
+	t.expectText(caption);
 	t.idle();
 	assert.equal(marks(t, side).length, 3);
 	t.click(caption);
 	t.expectText("Esc to close");
 	t.key("Escape");
-	t.click("↩ Reply");
-	t.expectText("[reply:");
 	t.tui("type", draft);
 	t.idle();
 	mouse(t, "move", side === "left" ? 2 : 109, marks(t, side)[0]);

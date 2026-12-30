@@ -36,7 +36,6 @@ pkgs=(
 	@narumitw/pi-usage
 	@juicesharp/rpiv-ask-user-question
 	cc-safety-net
-	@plannotator/pi-extension
 )
 
 for pkg in "${pkgs[@]}"; do

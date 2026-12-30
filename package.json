@@ -11,7 +11,6 @@
     "test": "npm test --workspaces --if-present",
     "check": "npm run typecheck && npm test",
     "test:cards": "tsc -p tests/cards && node tests/cards/run.mjs",
-    "test:actions": "tsc -p tests/cards && node tests/actions/run.mjs",
     "test:navigator": "tsc -p tests/cards && node tests/navigator/run.mjs",
     "test:markdown": "tsc -p tests/cards && node tests/markdown/run.mjs"
   },
