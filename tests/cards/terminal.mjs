@@ -34,6 +34,8 @@ export function sandbox(cli) {
 		if (process.env[name]) env[name] = process.env[name];
 	}
 	for (const path of [cwd, agent, logs]) mkdirSync(path);
+	// tui-test resolves the ConPTY cache via the Windows known folder under USERPROFILE.
+	if (process.platform === "win32") mkdirSync(join(home, "AppData", "Local"), { recursive: true });
 	writeFileSync(join(agent, "settings.json"), JSON.stringify({
 		hideThinkingBlock: true, fullscreenCopyOnSelect: false, retry: { enabled: false },
 	}));
