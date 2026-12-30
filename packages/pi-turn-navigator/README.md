@@ -22,6 +22,6 @@ For future sessions, run `pi install ./packages/pi-turn-navigator` and restart P
 - Several turns can share a tick. Use the wheel over the strip to step through them. After a jump, the long tick remembers the exact turn.
 - Click to jump. The last tick returns to the end and follows new output. Move away to dismiss the preview.
 
-The five-column strip defaults to the **right**. Set `PI_TURN_NAVIGATOR_SIDE=left` before starting Pi for the layout above. Set it to `right` or unset it to switch back.
+The strip defaults to the **left** with a two-column gap before the text. Pi keeps its own scrollbar setting. Set `PI_TURN_NAVIGATOR_SIDE=right` before starting Pi to switch sides. Set it to `left` or unset it to switch back.
 
-The strip appears with at least two prompts in the current transcript, 53 terminal columns and six transcript rows. In terminals without mouse motion reporting, click directly or use the wheel to preview.
+The strip needs two prompts and six transcript rows. It uses seven columns on the left or five on the right and hides when fewer than 48 columns would remain for the transcript. In terminals without mouse motion reporting, click directly or use the wheel to preview.

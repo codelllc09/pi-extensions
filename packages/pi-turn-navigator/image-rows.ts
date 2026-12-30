@@ -3,12 +3,12 @@
 import {
 	compositeTuiLine, getCapabilities, getPngDimensions, type ScrollView, type TUI, visibleWidth,
 } from "@earendil-works/pi-tui";
-import { columns, type Rail, type Side } from "./rail.ts";
+import type { Rail } from "./rail.ts";
 
 type Composite = (lines: string[], width: number, height: number) => string[];
 
 export function preserveImages(
-	tui: TUI, view: ScrollView, rail: Rail, side: Side,
+	tui: TUI, view: ScrollView, rail: Rail,
 	readLines: () => readonly string[] | undefined, mounted: () => boolean,
 ) {
 	if (getCapabilities().images !== "kitty") return;
@@ -16,6 +16,7 @@ export function preserveImages(
 	const renderer = tui as unknown as { compositeOverlays?: Composite };
 	const original = renderer.compositeOverlays;
 	if (typeof original !== "function" || Object.hasOwn(renderer, "compositeOverlays")) return;
+	const { columns, side } = rail;
 	const paint: Composite = (lines, width, height) => {
 		if (rail.visibleAt(width) && mounted()) {
 			const body = width - columns;

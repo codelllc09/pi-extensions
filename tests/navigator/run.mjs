@@ -11,11 +11,11 @@ const extraExtensions = ["pi-turn-navigator", "pi-tui-md-renderer", "pi-reply-ac
 	fileURLToPath(new URL("../../packages/" + name, import.meta.url)));
 const draft = "草稿先留在这里。";
 
-for (const [test, side] of [[live], [history], [history, "left"], [controls], [controls, "left"], [regular]]) {
+for (const [test, side] of [[live], [history], [history, "right"], [controls], [controls, "right"], [regular]]) {
 	const t = sandbox(cli, side ? { PI_TURN_NAVIGATOR_SIDE: side } : {});
 	try {
 		if (test === live) console.log(t.versions().join(" / "));
-		await test(t, side);
+		await test(t, side ?? "left");
 		console.log("ok", test.name, side ?? "default");
 	} catch (error) {
 		try { console.error(t.text().split("\n").slice(-32).join("\n")); } catch {}
@@ -29,7 +29,7 @@ function matchingRows(t, pattern) {
 	return t.text().split("\n").flatMap((line, y) => pattern.test(line.trimEnd()) ? [y] : []);
 }
 
-function marks(t, side) {
+function marks(t, side = "left") {
 	return matchingRows(t, side === "left" ? /^ (?:━━━━|─(?: |$))/ : /(?:━━━━| ─)$/);
 }
 
@@ -56,13 +56,13 @@ async function live(t) {
 	t.tui("type", draft);
 	t.idle();
 	const row = marks(t)[1];
-	mouse(t, "move", 101, row);
+	mouse(t, "move", 2, row);
 	t.expectText("Turn 2 / 4");
 	assert.match(t.text(), /Turn 2 \/ 4 +\d\d:\d\d/);
 	t.expectText("Live answer 2");
-	mouse(t, "move", 15, 15);
+	mouse(t, "move", 68, 15);
 	assert.doesNotMatch(t.text(), /Turn 2 \/ 4|Live answer 2/);
-	mouse(t, "click", 101, row);
+	mouse(t, "click", 2, row);
 	assert.match(t.text().split("\n").slice(0, 6).join("\n"), /Live answer 2/);
 	t.expectText(draft);
 	t.tui("resize", "48", "24");
@@ -71,7 +71,7 @@ async function live(t) {
 	t.tui("resize", "104", "30");
 	t.idle();
 	assert.equal(marks(t).length, 4);
-	mouse(t, "click", 101, marks(t).at(-1));
+	mouse(t, "click", 2, marks(t).at(-1));
 	t.expectText("Live answer 4");
 	t.expectText(draft);
 	assert.equal(t.log("events").filter(e => e.input).length, 4);
@@ -161,7 +161,7 @@ function regular(t) {
 	}
 	t.key("Escape");
 	assert.equal(marks(t).length, 5);
-	mouse(t, "move", 101, marks(t)[1]);
+	mouse(t, "move", 2, marks(t)[1]);
 	t.expectText("Turn 2 / 5");
 }
 

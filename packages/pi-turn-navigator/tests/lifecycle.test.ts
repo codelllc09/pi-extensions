@@ -113,6 +113,33 @@ it("keeps native scroll tracking, clears stale previews on resize and drops repl
 	}
 });
 
+it("separates the left rail from Pi's scrollbar without changing the chosen setting", async () => {
+	const f = fixture("question");
+	f.view.setScrollbar("always");
+	const detach = attach(f.ui, theme, "left");
+	try {
+		await f.render();
+		const rows = () => f.screen().split("\n").slice(0, f.view.viewportHeight);
+		expect(rows().every(line => /[│┃]$/.test(line))).toBe(true);
+		expect(rows().some(line => line.startsWith(" ━━━━  "))).toBe(true);
+		f.view.setScrollbar("hidden");
+		await f.render();
+		expect(rows().some(line => /[│┃]$/.test(line))).toBe(false);
+		expect(rows().some(line => line.startsWith(" ━━━━  "))).toBe(true);
+		f.terminal.columns = 54;
+		await f.render();
+		expect(f.screen()).not.toContain("━━━━");
+		f.terminal.columns = 55;
+		await f.render();
+		expect(f.screen()).toContain(" ━━━━  ");
+		detach?.();
+		expect(f.view.scrollbar).toBe("hidden");
+	} finally {
+		detach?.();
+		f.ui.stop();
+	}
+});
+
 it.each(["left", "right"] as const)("keeps Kitty images and the %s reading mark visible when scrolling", async side => {
 	const saved = getCapabilities();
 	setCapabilities({ ...saved, images: "kitty" });

@@ -4,7 +4,7 @@ import { preview, reset, type Palette } from "./preview.ts";
 import { answerText, type Turn } from "./transcript.ts";
 
 export type Side = "right" | "left";
-export const columns = 5;
+const longTick = 4;
 
 export function scale(count: number, height: number) {
 	const size = Math.max(0, Math.min(count, height - 2));
@@ -41,7 +41,7 @@ export class Rail implements Component {
 	constructor(
 		private tui: TUI,
 		private view: ScrollView,
-		private side: Side,
+		readonly side: Side,
 		private colors: () => Palette,
 		private liveTime?: (turns: Turn[], index: number) => string | undefined,
 	) {}
@@ -64,8 +64,13 @@ export class Rail implements Component {
 		return this.turns.length >= 2 && this.height >= 6;
 	}
 
+	get columns() {
+		// Leave two empty cells between the leftmost ticks and the transcript.
+		return 1 + longTick + (this.side === "left" ? 2 : 0);
+	}
+
 	visibleAt(width: number) {
-		return width >= 53 && this.visible;
+		return width - this.columns >= 48 && this.visible;
 	}
 
 	invalidate() {
@@ -83,14 +88,15 @@ export class Rail implements Component {
 		const ticks = scale(this.turns.length, this.height);
 		const current = ticks.row(this.active);
 		const lines = Array<string>(this.height).fill("");
-		const long = "━".repeat(Math.min(width, columns) - 1);
+		const long = "━".repeat(Math.min(width - 1, longTick));
 		for (let y = ticks.top; y < ticks.top + ticks.size; y++) {
 			// Hover changes only the color. Length always tracks the reading position.
 			const active = y === current;
 			const color = active ? colors.current : this.hover?.row === y ? colors.hover : colors.tick;
 			const mark = active ? long : "─";
 			const tick = color + mark + reset;
-			lines[y] = this.side === "right" ? " ".repeat(width - mark.length - 1) + tick + " " : " " + tick;
+			const gap = " ".repeat(width - mark.length - 1);
+			lines[y] = this.side === "right" ? gap + tick + " " : " " + tick + gap;
 		}
 		return lines;
 	}
@@ -141,6 +147,7 @@ export class Rail implements Component {
 		if (this.hover?.index === index && this.hover.row === row) return;
 		this.dismiss();
 		if (this.tui.hasOverlay()) return;
+		const { columns } = this;
 		const width = Math.min(48, this.tui.terminal.columns - columns - 3);
 		if (width < 20) return;
 		const { question } = this.turns[index];

@@ -3,7 +3,7 @@ import type { ExtensionAPI, SessionEntry, Theme } from "@earendil-works/pi-codin
 import { type Component, Container, HStack, isViewportTUI, ScrollView, type TUI, VStack } from "@earendil-works/pi-tui";
 import { preserveImages } from "./image-rows.ts";
 import { palette } from "./preview.ts";
-import { columns, Rail, type Side } from "./rail.ts";
+import { Rail, type Side } from "./rail.ts";
 import { liveClock, renderedLines, transcript } from "./transcript.ts";
 
 export default function turnNavigator(pi: ExtensionAPI) {
@@ -18,7 +18,7 @@ export default function turnNavigator(pi: ExtensionAPI) {
 	pi.on("session_start", (_, ctx) => {
 		dispose();
 		if (ctx.mode !== "tui") return;
-		const side = process.env.PI_TURN_NAVIGATOR_SIDE?.trim().toLowerCase() === "left" ? "left" : "right";
+		const side = process.env.PI_TURN_NAVIGATOR_SIDE?.trim().toLowerCase() === "right" ? "right" : "left";
 		// Pi invalidates widgets when /settings replaces the renderer, without a session_start.
 		// The zero-row widget observes that change even in regular mode.
 		ctx.ui.setWidget("pi-turn-navigator", (ref, theme) => {
@@ -74,6 +74,7 @@ export function attach(tui: TUI, theme: Theme, side: Side, getBranch: () => Sess
 		return !closed && rail.visibleAt(width);
 	}
 
+	const { columns } = rail;
 	const bar = { component: rail, basis: columns, grow: 0, shrink: 0, minSize: columns, visible };
 	const body = flex(new TranscriptColumn([flex(view)]));
 	const row = new HStack(side === "right" ? [body, bar] : [bar, body]);
@@ -87,7 +88,7 @@ export function attach(tui: TUI, theme: Theme, side: Side, getBranch: () => Sess
 		return undefined;
 	});
 	tui.setLayoutRoot(shell);
-	const restore = preserveImages(tui, view, rail, side, () => renderedLines(document), () => !closed && roots()?.[0] === shell);
+	const restore = preserveImages(tui, view, rail, () => renderedLines(document), () => !closed && roots()?.[0] === shell);
 
 	return () => {
 		if (closed) return;
