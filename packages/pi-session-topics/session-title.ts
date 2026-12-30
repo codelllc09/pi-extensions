@@ -2,7 +2,7 @@
  * session-title.ts — session topic + rolling "Last 3" summary chips
  *
  * v2 renders through ctx.ui.setStatus() chips so it coexists with any
- * custom footer (pi-cc-extensions, …). v1 built its own footer via
+ * custom footer (pi-starship, …). v1 built its own footer via
  * setFooter(), which is exclusive — last setter wins — and was silently
  * replaced whenever another footer extension loaded.
  *
@@ -12,9 +12,7 @@
  *                  agent_settled; falls back to a heuristic when no model
  *                  is reachable)
  *
- * Place the two keys on a dedicated footer line via pi-cc-extensions:
- *   { "footerLine3Keys": ["session-topic", "recent-topic"] }
- * Without that config they are auto-appended to line 2 (cwd/git).
+ * pi-starship shows both keys in its extension_status row automatically.
  *
  * Design rule carried over from v1: the topic is NEVER persisted as the
  * session name. Pi writes the session name into the terminal tab title on

@@ -13,11 +13,7 @@
 - **`Last 3:`** —— 每轮结束后用便宜模型把最近几轮问答总结成一个主题短语，
   随话题漂移更新
 
-走 `ctx.ui.setStatus()`，与任何自定义底栏共存。pi-cc-extensions 可独占一行：
-
-```jsonc
-{ "footerLine3Keys": ["session-topic", "recent-topic"] }
-```
+走 `ctx.ui.setStatus()`，与任何自定义底栏共存。搭配 pi-starship 时两个 key 会自动出现在 `extension_status` 行。
 
 ## 总结模型 —— 显式指定，零意外花费
 

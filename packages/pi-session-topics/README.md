@@ -15,11 +15,7 @@ right now.
   Q&A rounds into one topic phrase; follows topic drift
 
 Renders via `ctx.ui.setStatus()`, so it coexists with any custom footer.
-With pi-cc-extensions, dedicate a line:
-
-```jsonc
-{ "footerLine3Keys": ["session-topic", "recent-topic"] }
-```
+With pi-starship, both keys appear in the `extension_status` row automatically.
 
 ## Summary model — explicit, no surprise spend
 

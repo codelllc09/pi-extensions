@@ -16,7 +16,7 @@ Monorepo for [Pi](https://pi.dev) extensions.
 | [`pi-taskwatcher`](packages/pi-taskwatcher) | progress chips for background tasks, auto-detached bash, hung-tool watchdog, wake-ups |
 | [`pi-tui-md-renderer`](packages/pi-tui-md-renderer) | Minimal-style Markdown for replies, per-block copy and inline local images |
 | [`pi-turn-navigator`](packages/pi-turn-navigator) | preview and jump between prompts from either edge of the fullscreen conversation |
-| [`pi-turn-stats`](packages/pi-turn-stats) | show live working time and tool, failure, token and completion stats per reply |
+| [`pi-turn-stats`](packages/pi-turn-stats) | live working time split into thinking/tools, plus per-turn tool, failure, token and completion stats |
 
 ## Recommended third-party packages
 
@@ -32,6 +32,7 @@ Not maintained here; install with `pi install npm:<name>`.
 | [`pi-cc-steer`](https://github.com/panbergco/pi-cc-steer) | Claude Code-style mid-turn steering |
 | [`pi-session-switch`](https://github.com/w-winter/dot314) | session picker with a live preview pane (`/switch-session`) |
 | [`@howaboua/pi-live-voice`](https://github.com/IgorWarzocha/howaboua-agent-stuff) | realtime voice, dictation, and LAN remote control |
+| [`@narumitw/pi-starship`](https://github.com/narumiruna/pi-extensions) | Starship-style TOML footer with Nerd Font icons and presets |
 | [`@narumitw/pi-usage`](https://github.com/narumiruna/pi-extensions) | provider usage, limits, reset times, API balances |
 | [`@juicesharp/rpiv-ask-user-question`](https://github.com/juicesharp/rpiv-mono) | structured questionnaire with typed options |
 | [`cc-safety-net`](https://github.com/kenryu42/cc-safety-net) | blocks destructive commands and secret file access |

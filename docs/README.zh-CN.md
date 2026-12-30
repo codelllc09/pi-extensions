@@ -16,7 +16,7 @@
 | [`pi-taskwatcher`](../packages/pi-taskwatcher) | 后台任务进度 chip、bash 自动转后台、卡死工具看门狗、唤醒 |
 | [`pi-tui-md-renderer`](../packages/pi-tui-md-renderer/docs/README.zh-CN.md) | 助手回复默认使用 Minimal 样式，支持逐块复制代码和原位显示本地图片 |
 | [`pi-turn-navigator`](../packages/pi-turn-navigator/docs/README.zh-CN.md) | 在全屏对话边缘预览并跳转到各轮提问，可选左侧或右侧 |
-| [`pi-turn-stats`](../packages/pi-turn-stats/docs/README.zh-CN.md) | 运行时实时显示 Working 耗时，每条回复下方显示工具调用、失败数、token 用量和完成时间 |
+| [`pi-turn-stats`](../packages/pi-turn-stats/docs/README.zh-CN.md) | 运行时实时显示 Working 耗时（思考/工具拆分），回复下方显示工具调用、失败数、token 用量和完成时间 |
 
 ## 推荐安装的第三方包
 
@@ -32,6 +32,7 @@
 | [`pi-cc-steer`](https://github.com/panbergco/pi-cc-steer) | Claude Code 风格的中途转向 |
 | [`pi-session-switch`](https://github.com/w-winter/dot314) | 会话选择器加实时预览（`/switch-session`） |
 | [`@howaboua/pi-live-voice`](https://github.com/IgorWarzocha/howaboua-agent-stuff) | 实时语音、听写和局域网远程控制 |
+| [`@narumitw/pi-starship`](https://github.com/narumiruna/pi-extensions) | Starship 风格的 TOML 底栏，支持 Nerd Font 图标与 preset |
 | [`@narumitw/pi-usage`](https://github.com/narumiruna/pi-extensions) | 供应商用量、限额、重置时间、API 余额 |
 | [`@juicesharp/rpiv-ask-user-question`](https://github.com/juicesharp/rpiv-mono) | 带类型选项的结构化问卷 |
 | [`cc-safety-net`](https://github.com/kenryu42/cc-safety-net) | 拦截破坏性命令和敏感文件访问 |
