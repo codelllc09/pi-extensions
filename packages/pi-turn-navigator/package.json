@@ -1,0 +1,56 @@
+{
+  "name": "pi-turn-navigator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Preview prompts and jump between turns from either edge of the Pi transcript.",
+  "license": "MIT",
+  "keywords": [
+    "pi",
+    "pi-package",
+    "pi-extension",
+    "navigation",
+    "timeline"
+  ],
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./turn-navigator.ts"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --maxWorkers=1 --minWorkers=1",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.10.0 <2",
+    "@earendil-works/pi-tui": ">=1.10.0 <2"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "files": [
+    "turn-navigator.ts",
+    "transcript.ts",
+    "rail.ts",
+    "preview.ts",
+    "README.md",
+    "docs/README.zh-CN.md",
+    "docs/images/*.png",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codelllc09/pi-extensions.git",
+    "directory": "packages/pi-turn-navigator"
+  },
+  "homepage": "https://github.com/codelllc09/pi-extensions/tree/main/packages/pi-turn-navigator#readme",
+  "bugs": "https://github.com/codelllc09/pi-extensions/issues",
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

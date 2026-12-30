@@ -1,0 +1,153 @@
+// Cell geometry and mouse handling for the narrow strip beside the transcript.
+import type { Component, OverlayHandle, ScrollView, TUI, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { preview, reset, type Palette } from "./preview.ts";
+import { answerText, type Turn } from "./transcript.ts";
+
+export type Side = "right" | "left";
+export const columns = 5;
+
+export function scale(count: number, height: number) {
+	const size = Math.max(0, Math.min(count, height - 2));
+	const top = Math.floor((height - size) / 2);
+	return {
+		size, top,
+		turn(row: number) {
+			if (row < top || row >= top + size) return -1;
+			return Math.round((row - top) * (count - 1) / Math.max(1, size - 1));
+		},
+		row(index: number) {
+			return top + Math.round(index * (size - 1) / Math.max(1, count - 1));
+		},
+	};
+}
+
+interface Hover {
+	columns: number;
+	row: number;
+	index: number;
+	handle: OverlayHandle;
+}
+
+export class Rail implements Component {
+	private turns: Turn[] = [];
+	private height = 0;
+	private active = -1;
+	private hover?: Hover;
+	private landing?: { top: number; prompt: Component };
+
+	constructor(
+		private tui: TUI,
+		private view: ScrollView,
+		private side: Side,
+		private colors: () => Palette,
+		private liveTime?: (turns: Turn[], index: number) => string | undefined,
+	) {}
+
+	// Use the measured viewport. The editor can grow or shrink while a draft is open.
+	update(turns: Turn[]) {
+		const height = this.view.viewportHeight;
+		const active = this.currentTurn(turns);
+		const changed = height !== this.height || turns.length !== this.turns.length || active !== this.active;
+		const index = this.hover?.index;
+		if (index !== undefined && (changed || this.hover?.columns !== this.tui.terminal.columns ||
+			turns[index]?.prompt !== this.turns[index]?.prompt)) this.dismiss();
+		this.height = height;
+		this.turns = turns;
+		this.active = active;
+		if (changed) this.tui.requestRender();
+	}
+
+	get visible() {
+		return this.turns.length >= 2 && this.height >= 6;
+	}
+
+	invalidate() {
+		this.dismiss();
+	}
+
+	dismiss() {
+		this.hover?.handle.hide();
+		this.hover = undefined;
+	}
+
+	render(width: number) {
+		if (!this.visible || width < 2) return [];
+		const colors = this.colors();
+		const ticks = scale(this.turns.length, this.height);
+		const current = ticks.row(this.active);
+		const lines = Array<string>(this.height).fill("");
+		for (let y = ticks.top; y < ticks.top + ticks.size; y++) {
+			const hot = this.hover?.row === y;
+			const strong = hot || current === y;
+			const major = y === ticks.top || (y - ticks.top + 1) % 5 === 0;
+			const length = Math.min(width - 1, strong ? 3 : major ? 2 : 1);
+			const color = hot ? colors.hover : strong ? colors.current : major ? colors.major : colors.tick;
+			const tick = color + (strong ? "━" : "─").repeat(length) + reset;
+			lines[y] = this.side === "right" ? " ".repeat(width - length - 1) + tick + " " : " " + tick;
+		}
+		return lines;
+	}
+
+	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+		if (!this.visible || (!this.hover && this.tui.hasOverlay())) return;
+		const target = scale(this.turns.length, this.height).turn(event.y);
+		if (target < 0) {
+			this.dismiss();
+			return;
+		}
+		const selected = this.hover?.row === event.y ? this.hover.index : target;
+		if (event.type === "move" || event.type === "wheel") {
+			const delta = event.type === "wheel" ? Math.sign(event.wheelDelta ?? 0) : 0;
+			const index = Math.max(0, Math.min(this.turns.length - 1, selected + delta));
+			this.show(index, event.y);
+			return { handled: true, render: false };
+		}
+		if (event.button !== "left") return;
+		if (event.type === "press") return { capture: true };
+		if (event.type === "click") {
+			this.dismiss();
+			if (selected === this.turns.length - 1) {
+				this.view.scrollToEnd();
+			} else {
+				const turn = this.turns[selected];
+				this.view.scrollTo(turn.row, { disableFollow: true });
+				// Near the end the viewport may not have enough rows to top-align this turn.
+				this.landing = { top: this.view.scrollTop, prompt: turn.prompt };
+			}
+			return { handled: true, render: true };
+		}
+	}
+
+	private currentTurn(turns: Turn[]) {
+		if (this.landing && !this.view.isFollowingEnd && this.landing.top === this.view.scrollTop) {
+			const index = turns.findIndex(turn => turn.prompt === this.landing?.prompt);
+			if (index >= 0) return index;
+		}
+		this.landing = undefined;
+		if (this.view.isFollowingEnd) return turns.length - 1;
+		return Math.max(0, turns.findLastIndex(turn => turn.row <= this.view.scrollTop + 1));
+	}
+
+	private show(index: number, row: number) {
+		if (this.hover?.index === index && this.hover.row === row) return;
+		this.dismiss();
+		if (this.tui.hasOverlay()) return;
+		const width = Math.min(48, this.tui.terminal.columns - columns - 3);
+		if (width < 20) return;
+		const { question } = this.turns[index];
+		const timestamp = this.turns[index].timestamp ?? this.liveTime?.(this.turns, index);
+		const answer = answerText(this.turns[index]);
+		const lines = preview({ index, count: this.turns.length, question, timestamp, answer }, width, this.colors());
+		const top = Math.max(0, Math.min(this.height - lines.length, row - Math.floor(lines.length / 2)));
+		const col = this.side === "right" ? this.tui.terminal.columns - columns - 1 - width : columns + 1;
+		const handle = this.tui.showOverlay({
+			render: () => lines,
+			invalidate() {},
+			handleMouse: () => {
+				this.dismiss();
+				return { handled: true };
+			},
+		}, { row: top, col, width, nonCapturing: true });
+		this.hover = { row, index, handle, columns: this.tui.terminal.columns };
+	}
+}

@@ -17,7 +17,7 @@ export function cliPath(args) {
 	return resolve(root, JSON.parse(readFileSync(join(root, "package.json"), "utf8")).bin.pi);
 }
 
-export function sandbox(cli) {
+export function sandbox(cli, extraEnv = {}) {
 	const home = mkdtempSync(join(tmpdir(), "pi-cards-"));
 	const cwd = join(home, "project");
 	const agent = join(home, "agent");
@@ -29,6 +29,7 @@ export function sandbox(cli) {
 		PI_OFFLINE: "1", PI_HYPERLINKS: "1", PI_QUOTE_CLIPBOARD: "0",
 		TERM_PROGRAM: "kitty", COLORTERM: "truecolor",
 		TUI_TEST_SESSION: "cards" + home.slice(-6),
+		...extraEnv,
 	};
 	for (const name of ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT"]) {
 		if (process.env[name]) env[name] = process.env[name];
