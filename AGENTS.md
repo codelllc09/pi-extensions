@@ -58,7 +58,7 @@ devDependencies 里的宿主版本各包自钉，升级前复核该包用到的 
 
 ## 验证
 
-- 根目录 `npm run check`（typecheck + 全部包测试）；CI 只跑快速子集，见 `.github/workflows/ci.yml`。
+- 根目录 `npm run check`（typecheck + 全部包快速测试），`npm run check:full` 另跑 `pi-taskwatcher` 慢测试；CI 只跑快速子集，见 `.github/workflows/ci.yml`。
 - 插件专属验证步骤见对应 skill。
 - 修复 Bug 优先补回归测试，确认修复前失败、修复后通过。测试用独立临时目录，隔离用户数据。
 - 多个入口共用数据时，验证交替操作、并发写入和异常退出，核对最终数据与返回结果。

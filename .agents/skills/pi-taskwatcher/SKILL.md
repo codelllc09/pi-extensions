@@ -64,8 +64,11 @@ pi 加载 `package.json` 中的三个入口，分别调用默认导出注册事�
 ```bash
 ../../node_modules/.bin/tsc --noEmit --allowImportingTsExtensions --skipLibCheck --strict --target es2023 --module nodenext taskwatcher.ts autobg.ts wake.ts
 npm test
+npm run test:slow
 npm run check:arch
 ```
+
+- `npm test` 为快速子集，与根目录 `check`、CI 相同；`npm run test:slow` 包含真实定时等待的慢测试。
 
 - 测试使用独立临时目录，只清理自身创建的文件。可复用 `__taskStatusTestHook`、`__wakeTestHook`、`__wakeTestHookParse`，不要为测试增加生产分支。
 - 版本和测试清单以 `package.json` 为准。环境变量和行为变更同步更新 `README.md` 与 `docs/README.zh-CN.md`。
