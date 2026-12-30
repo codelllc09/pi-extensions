@@ -331,7 +331,7 @@ async function interruption(t) {
 	await submit(t, {
 		question: "只交付最后一份，另给一个语法示例。",
 		tools: [write(next, "final\n")],
-		reply: ["本次交付。", plain, "~~~text\n" + declaration(example) + "\n~~~",
+		reply: ["本次交付。", plain, "~~~text\n    ~~~\n" + linkDeclaration(example, "示例") + "\n~~~",
 			declaration(next), "正文结束。"].join("\n\n"),
 	});
 	const screen = t.text();

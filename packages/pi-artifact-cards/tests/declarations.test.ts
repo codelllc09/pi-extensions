@@ -202,6 +202,59 @@ describe("output declarations", () => {
 		expect(parseReply(example + "\n\nNote").files).toEqual([]);
 	});
 
+	it("keeps literal fences in indented code from hiding a later delivery", () => {
+		for (const indent of ["    ", "\t", " \t"]) {
+			for (const fence of ["~~~", "\x60\x60\x60"]) {
+				const example = indent + fence + "text\n" + indent + "example";
+				for (const delivery of [link, marker]) {
+					const result = parseReply(example + "\n\n" + delivery);
+					expect(result.body).toBe(example);
+					expect(result.files).toEqual([{ label: "錄影", path }]);
+				}
+			}
+		}
+	});
+
+	it("does not close a real fence at an indented literal fence inside it", () => {
+		for (const indent of ["    ", "\t", "- item\n    ", "> quote\n    ", "- ", "1. "]) {
+			const example = ["~~~md", indent + "~~~", link.replace("交付", "示例"), "~~~"].join("\n");
+			for (const streaming of [false, true]) {
+				const parsed = parseReply(example + "\n\n" + marker, streaming);
+				expect(parsed.files).toEqual([{ label: "錄影", path }]);
+				expect(parsed.body).toBe(example);
+			}
+		}
+	});
+
+	it("still pairs indented list fences across a less indented example", () => {
+		for (const [list, indent] of [["- 示例", "    "], ["1. 示例\n   - 语法", "     "]]) {
+			for (const gap of ["\n", "\n\n"]) {
+				const example = [list + "\n" + indent + "~~~md", link, indent + "~~~"].join(gap);
+				const parsed = parseReply(example + "\n\n" + marker);
+				expect(parsed.body).toBe(example);
+				expect(parsed.files).toEqual([{ label: "錄影", path }]);
+			}
+		}
+	});
+
+	it("keeps a literal closing fence inside a list example", () => {
+		for (const literal of ["      ~~~", "\t\t~~~", "  - ~~~", "  1. ~~~"]) {
+			const example = ["- 示例", "  ~~~md", literal, "  " + link, "  ~~~"].join("\n");
+			const parsed = parseReply(example + "\n\n" + marker);
+			expect(parsed.body).toBe(example);
+			expect(parsed.files).toEqual([{ label: "錄影", path }]);
+		}
+	});
+
+	it("keeps list examples following HTML separators out of the card", () => {
+		for (const html of ["<br>", "<hr>", "<img src='preview.png'>"]) {
+			const example = [html, "1. 示例", "    ~~~md", link, "    ~~~"].join("\n");
+			const parsed = parseReply(example + "\n\n" + marker);
+			expect(parsed.body).toBe(example);
+			expect(parsed.files).toEqual([{ label: "錄影", path }]);
+		}
+	});
+
 	it.each([
 		path, "[file](" + path + ")", "`" + path + "`", "Example " + marker, "> " + marker,
 		"    " + marker, "~~~md\n" + marker, "```\n" + marker + "\n```",

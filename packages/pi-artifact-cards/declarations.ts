@@ -81,14 +81,14 @@ function declarationLines(lines: string[]) {
 	});
 	const allowed = new Set<number>();
 	const tag = /:\0(\d+)\0/g;
-	const probe = tagged.map(markdownLine).join("\n");
+	const { probe, continuations } = markdownProbe(tagged.map(markdownLine), tag);
 	// Treat table rows as prose here. A table can split a later code span across cells.
 	for (const block of markdown.lexer(probe, { gfm: false })) {
 		if (!block.raw.includes("\0") || block.type === "code" || block.type === "html") continue;
 		const nested = block.type === "list" || block.type === "blockquote";
 		for (const match of block.raw.matchAll(tag)) {
 			const i = Number(match[1]);
-			if (!nested || lines[i].startsWith(":")) allowed.add(i);
+			if (lines[i].startsWith(":") || (!nested && !continuations.has(i))) allowed.add(i);
 		}
 		markdown.walkTokens([block], token => {
 			if (token.type === "code" || token.type === "codespan" || token.type === "html" ||
@@ -97,29 +97,57 @@ function declarationLines(lines: string[]) {
 			}
 		});
 	}
-	// Use the original indentation to keep list continuations inside their examples.
-	if (tagged.some(line => /^ +:\0/.test(line))) {
-		for (const block of markdown.lexer(tagged.join("\n"))) {
-			if (block.type !== "list" && block.type !== "blockquote" && block.type !== "table") continue;
-			for (const match of block.raw.matchAll(tag)) {
-				const i = Number(match[1]);
-				if (!lines[i].startsWith(":")) allowed.delete(i);
-			}
-		}
-	}
 	return allowed;
 }
 
-// Keep example fences paired when list contents are less indented than the fences.
+// Use the original blocks to distinguish list fences from literal code.
+function markdownProbe(lines: string[], tag: RegExp) {
+	const fence = /^([ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?)(`{3,}|~{3,})(.*)$/;
+	const continuations = new Set<number>();
+	const listFences = new Set<number>();
+	if (lines.some(line => /^ +:\0/.test(line) || fence.exec(line)?.[1])) {
+		let row = 0;
+		for (const block of markdown.lexer(lines.join("\n"))) {
+			const rows = block.raw.split("\n");
+			const container = block.type === "list" || block.type === "blockquote";
+			if (container || block.type === "table") {
+				for (const match of block.raw.matchAll(tag)) continuations.add(Number(match[1]));
+			}
+			if (container) {
+				for (const [offset, line] of rows.entries()) {
+					if (fence.test(line)) listFences.add(row + offset);
+				}
+			}
+			row += rows.length - 1;
+		}
+	}
+	// A less-indented example can end the list before its closing fence.
+	let open: { delimiter: string; indent: number } | undefined;
+	const probe = lines.map((line, i) => {
+		const match = fence.exec(line);
+		if (!match) return line;
+		const [, prefix, delimiter, rest] = match;
+		let indent = 0;
+		for (const char of prefix) indent += char === "\t" ? 4 - indent % 4 : 1;
+		if (open) {
+			if (prefix.trim() || indent > open.indent + 3 || !delimiter.startsWith(open.delimiter) || rest.trim()) return line;
+			open = undefined;
+		} else if (listFences.has(i)) {
+			open = { delimiter, indent };
+		} else if (prefix.trim() || indent > 3) return line;
+		return line.slice(prefix.length);
+	}).join("\n");
+	return { probe, continuations };
+}
+
 // Make HTML separators inline so an image or a line break cannot swallow a delivery.
 function markdownLine(line: string, i: number, lines: string[]) {
-	const fence = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(?=(?:`{3,}|~{3,}))/.exec(line);
-	if (fence) return line.slice(fence[0].length);
 	if (!line.includes("<")) return line;
 	const raw = /(<(?:pre|script|style|textarea)\b[^>]*>)\s*$/i.exec(line);
 	if (raw) {
+		if (!line.slice(0, raw.index).trim()) return line;
 		// A tag mentioned at the end of a paragraph is not a standalone example.
-		if (line.slice(0, raw.index).trim() && !lines[i + 1]?.trim()) return "x";
+		if (!lines[i + 1]?.trim()) return "x";
 		return raw[1];
 	}
 	return line.replace(/^[ \t]*(?:(?:[>#+*-]|\d{1,9}[.)])[ \t]*)*(?=<\/?[a-z][^>]*>)/i, "$&x ");
