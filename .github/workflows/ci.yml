@@ -27,6 +27,7 @@ jobs:
         -w packages/pi-session-topics
         -w packages/pi-artifact-cards
         -w packages/pi-audio-input
+        -w packages/pi-clean-view
         -w packages/pi-taskwatcher
     steps:
       - uses: actions/checkout@v7
@@ -58,6 +59,8 @@ jobs:
       - run: npm test -w packages/pi-artifact-cards
         if: *installed
       - run: npm test -w packages/pi-audio-input
+        if: *installed
+      - run: npm test -w packages/pi-clean-view
         if: *installed
       - run: bash tests/install.sh
         shell: bash

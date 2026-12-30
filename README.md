@@ -8,6 +8,7 @@ Monorepo for [Pi](https://pi.dev) extensions.
 |---|---|
 | [`pi-artifact-cards`](packages/pi-artifact-cards) | open files from the latest Pi reply and find earlier deliveries with `/artifacts` |
 | [`pi-audio-input`](packages/pi-audio-input) | record or attach audio, preview the waveform, transcribe locally or via optional cloud ASR |
+| [`pi-clean-view`](packages/pi-clean-view) | show live thinking and tool calls, then fold finished work automatically |
 | [`pi-copy-reply`](packages/pi-copy-reply) | copy any past assistant reply to the clipboard (`/copy-reply` picker, last, or Nth-newest) |
 | [`pi-img-paste`](packages/pi-img-paste) | image paste: `[figN]` labels, figure chips, thumbnails, in-terminal viewer |
 | [`pi-quote-blocks`](packages/pi-quote-blocks) | Codex-style quote blocks: select a passage, get a block card above the editor |

@@ -8,6 +8,7 @@
 |---|---|
 | [`pi-artifact-cards`](../packages/pi-artifact-cards/docs/README.zh-CN.md) | 从 Pi 回复中打开本轮交付的文件，用 `/artifacts` 找回之前的文件 |
 | [`pi-audio-input`](../packages/pi-audio-input/docs/README.zh-CN.md) | 录音或导入音频、试听波形、本地或可选云端转写 |
+| [`pi-clean-view`](../packages/pi-clean-view/docs/README.zh-CN.md) | 工作时显示思考和工具调用，完成后自动收起 |
 | [`pi-copy-reply`](../packages/pi-copy-reply) | 把任意一个历史回合的最终回复复制到剪贴板（`/copy-reply` 选择器、最近一条、倒数第 N 条） |
 | [`pi-img-paste`](../packages/pi-img-paste) | 贴图：`[figN]` 标签、图片 chip、缩略图、终端内查看器 |
 | [`pi-quote-blocks`](../packages/pi-quote-blocks) | Codex 式引用块：选中一段话，在编辑器上方生成引用卡片 |
