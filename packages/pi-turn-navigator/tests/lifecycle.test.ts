@@ -1,6 +1,9 @@
 // Use the real fullscreen renderer with in-memory terminal I/O.
+import { readFileSync } from "node:fs";
 import { initTheme, type Theme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { Container, ScrollView, stripTerminalSequences, type Terminal, Text, TuiAltScreen, VStack } from "@earendil-works/pi-tui";
+import {
+	Container, getCapabilities, Image, ScrollView, setCapabilities, stripTerminalSequences, type Terminal, Text, TuiAltScreen, VStack,
+} from "@earendil-works/pi-tui";
 import { beforeAll, expect, it, vi } from "vitest";
 import { attach } from "../turn-navigator.ts";
 
@@ -107,6 +110,61 @@ it("keeps native scroll tracking, clears stale previews on resize and drops repl
 	} finally {
 		detach?.();
 		f.ui.stop();
+	}
+});
+
+it.each(["left", "right"] as const)("keeps Kitty images and the %s reading mark visible when scrolling", async side => {
+	const saved = getCapabilities();
+	setCapabilities({ ...saved, images: "kitty" });
+	const f = fixture("test");
+	const png = readFileSync(new URL("../docs/images/turns.png", import.meta.url), "base64");
+	const image = new Image(png, "image/png", { fallbackColor: text => text }, { maxWidthCells: 40, maxHeightCells: 12 });
+	const header = (line: string) => /\x1b_G([^;]+);/.exec(line)?.[1];
+	let detach: (() => void) | undefined;
+	try {
+		f.chat.clear();
+		for (let i = 0; i < 16; i++) {
+			f.chat.addChild(new UserMessageComponent("Question " + i));
+			f.chat.addChild(i === 0 ? image : new Text("Answer " + i));
+		}
+		await f.render();
+		f.ui.scrollToTop();
+		await f.render();
+		const anchor = f.ui.getScreenLines().findIndex(line => header(line));
+		expect(anchor).toBe(3);
+		f.view.scrollTo(anchor + 1);
+		await f.render();
+		const native = header(f.ui.getScreenLines()[0]);
+		expect(native).toMatch(/,y=\d+,h=\d+,r=\d+/);
+
+		detach = attach(f.ui, theme, side);
+		expect(Object.hasOwn(f.ui, "compositeOverlays")).toBe(true);
+		await f.render();
+		expect(header(f.ui.getScreenLines()[0])).toBe(native);
+		f.ui.scrollToTop();
+		await f.render();
+		const line = f.ui.getScreenLines()[anchor];
+		expect(header(line)).toBeDefined();
+		expect(stripTerminalSequences(line)).toContain("━━━━");
+		f.view.scrollTo(anchor + 1);
+		await f.render();
+		expect(header(f.ui.getScreenLines()[0])).toBe(native);
+		const dialog = f.ui.showOverlay({ render: () => ["test dialog"], invalidate() {} }, { row: 1, col: 10, width: 20 });
+		await f.render();
+		expect(f.screen()).toContain("test dialog");
+		expect(header(f.ui.getScreenLines()[0])).toBeUndefined();
+		dialog.hide();
+		await f.render();
+		expect(header(f.ui.getScreenLines()[0])).toBe(native);
+		f.view.scrollTo(anchor + image.render(95).length);
+		await f.render();
+		expect(header(f.ui.getScreenLines()[0])).toBeUndefined();
+		detach?.();
+		expect(Object.hasOwn(f.ui, "compositeOverlays")).toBe(false);
+	} finally {
+		detach?.();
+		f.ui.stop();
+		setCapabilities(saved);
 	}
 });
 

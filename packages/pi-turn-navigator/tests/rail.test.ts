@@ -1,4 +1,4 @@
-import { Container, ScrollView, stripTerminalSequences, type TUI, type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
+import { type Component, Container, ScrollView, stripTerminalSequences, type TUI, type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
 import { expect, it, vi } from "vitest";
 import { palette, preview } from "../preview.ts";
 import { Rail, scale, type Side } from "../rail.ts";
@@ -39,7 +39,7 @@ it("keeps wide text inside the card, sanitizes control sequences and limits the 
 
 function fixture(side: Side = "right", colors = palette(false, "truecolor")) {
 	const hide = vi.fn();
-	const showOverlay = vi.fn(() => ({ hide }));
+	const showOverlay = vi.fn((_component: Component) => ({ hide }));
 	const tui = {
 		terminal: { columns: 100 }, showOverlay, hasOverlay: () => false, requestRender: vi.fn(),
 	} as unknown as TUI;
@@ -103,6 +103,28 @@ it.each(["left", "right"] as const)("places the %s preview inward and jumps only
 	expect(view.isFollowingEnd).toBe(true);
 });
 
+it.each([1, 7, 22])("keeps a wheel-selected turn under the long tick after jumping from row %i", row => {
+	const { rail, view, mouse, turns, showOverlay } = fixture();
+	const step = row === 22 ? -1 : 1;
+	mouse(row, "wheel", step);
+	mouse(row, "click");
+	rail.update(turns);
+	const landing = view.scrollTop;
+	const current = rail.render(5).findIndex(line => line.includes("━━━━"));
+	expect(current).toBeGreaterThan(1);
+	expect(current).toBeLessThan(22);
+	const number = scale(turns.length, 24).turn(row) + step + 1;
+	mouse(current, "move");
+	const overlay = showOverlay.mock.lastCall![0];
+	expect(overlay.render(48).join("")).toContain("Turn " + number + " / 120");
+	mouse(current, "click");
+	expect(view.scrollTop).toBe(landing);
+	mouse(1, "click");
+	expect(view.scrollTop).toBe(0);
+	mouse(22, "click");
+	expect(view.isFollowingEnd).toBe(true);
+});
+
 it("ignores blank space, drags, other overlays and an obsolete hover target", () => {
 	const { rail, view, mouse, turns, hide, tui } = fixture();
 	mouse(0, "click");
@@ -125,7 +147,7 @@ it("highlights the selected near-end prompt until scrolling resumes", () => {
 	rail.update(turns);
 	expect(view.isFollowingEnd).toBe(false);
 	expect(view.scrollTop).toBe(1176);
-	expect(stripTerminalSequences(rail.render(5)[22])).toContain("━━━━");
+	expect(stripTerminalSequences(rail.render(5)[21])).toContain("━━━━");
 	view.scrollTo(0);
 	rail.update(turns);
 	expect(stripTerminalSequences(rail.render(5)[1])).toContain("━━━━");

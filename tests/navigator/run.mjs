@@ -104,6 +104,10 @@ async function history(t, side) {
 	mouse(t, "click", x, y);
 	expectPosition(t, side, y);
 	assert.match(t.text().split("\n").slice(0, 4).join("\n"), new RegExp("Question " + (index + 1) + "\\."));
+	mouse(t, "move", x, y);
+	t.expectText("Turn " + (index + 1) + " / 120");
+	mouse(t, "click", x, y);
+	assert.match(t.text().split("\n").slice(0, 4).join("\n"), new RegExp("Question " + (index + 1) + "\\."));
 	mouse(t, "click", x, rows[0]);
 	t.expectText("Question 1.");
 	expectPosition(t, side, rows[0]);
@@ -145,6 +149,20 @@ function regular(t) {
 	t.start({ session: seed(t, 5), extraExtensions, mode: "regular" });
 	t.expectText("Answer 5.");
 	assert.equal(marks(t).length, 0);
+	t.tui("resize", "104", "38");
+	t.tui("submit", "/settings");
+	t.expectText("Auto-compact");
+	t.tui("type", "TUI mode");
+	t.idle();
+	for (const mode of ["fullscreen", "regular", "fullscreen"]) {
+		t.key("Enter");
+		t.expectText("TUI mode: " + mode);
+		assert.equal(marks(t).length, mode === "regular" ? 0 : 5);
+	}
+	t.key("Escape");
+	assert.equal(marks(t).length, 5);
+	mouse(t, "move", 101, marks(t)[1]);
+	t.expectText("Turn 2 / 5");
 }
 
 function seed(t, count) {

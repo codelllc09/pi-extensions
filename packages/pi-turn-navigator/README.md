@@ -19,7 +19,7 @@ For future sessions, run `pi install ./packages/pi-turn-navigator` and restart P
 ## Navigate
 
 - Only the current turn has a long purple tick. Hover to preview the prompt, local time when available, and the start of the reply.
-- In a long conversation, move to the nearest tick and use the wheel over the strip to step through individual turns.
+- Several turns can share a tick. Use the wheel over the strip to step through them. After a jump, the long tick remembers the exact turn.
 - Click to jump. The last tick returns to the end and follows new output. Move away to dismiss the preview.
 
 The five-column strip defaults to the **right**. Set `PI_TURN_NAVIGATOR_SIDE=left` before starting Pi for the layout above. Set it to `right` or unset it to switch back.

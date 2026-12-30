@@ -16,7 +16,10 @@ export function scale(count: number, height: number) {
 			return Math.round((row - top) * (count - 1) / Math.max(1, size - 1));
 		},
 		row(index: number) {
-			return top + Math.round(index * (size - 1) / Math.max(1, count - 1));
+			const slot = Math.round(index * (size - 1) / Math.max(1, count - 1));
+			// Keep the first and last ticks available for jumping to either end.
+			if (index > 0 && index < count - 1 && size > 2) return top + Math.max(1, Math.min(size - 2, slot));
+			return top + slot;
 		},
 	};
 }
@@ -61,6 +64,10 @@ export class Rail implements Component {
 		return this.turns.length >= 2 && this.height >= 6;
 	}
 
+	visibleAt(width: number) {
+		return width >= 53 && this.visible;
+	}
+
 	invalidate() {
 		this.dismiss();
 	}
@@ -90,7 +97,9 @@ export class Rail implements Component {
 
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
 		if (!this.visible || (!this.hover && this.tui.hasOverlay())) return;
-		const target = scale(this.turns.length, this.height).turn(event.y);
+		const ticks = scale(this.turns.length, this.height);
+		// Several turns can share one tick. The long one always targets the exact turn.
+		const target = event.y === ticks.row(this.active) ? this.active : ticks.turn(event.y);
 		if (target < 0) {
 			this.dismiss();
 			return;

@@ -68,6 +68,7 @@ type Layout = {
 	entries?: readonly ({ kind: "lines"; lines: Lines } | { kind: "nested"; childLines: Layout })[];
 	height?: number;
 	lines?: Lines;
+	joined?: Lines;
 };
 
 function measured(container: Container) {
@@ -75,6 +76,12 @@ function measured(container: Container) {
 	if (Array.isArray(layout?.children) && (layout.entries ?? layout.parts)?.length === layout.children.length) {
 		return layout;
 	}
+}
+
+// Only read already joined document lines. Never re-render the transcript on scroll.
+export function renderedLines(document: Container) {
+	const layout = measured(document);
+	return layout?.lines ?? layout?.joined;
 }
 
 function readTurns(document: Layout) {

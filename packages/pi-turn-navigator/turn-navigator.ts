@@ -1,9 +1,10 @@
 // Mount one rail beside Pi's native scroll view, keeping its document and input dock intact.
 import type { ExtensionAPI, SessionEntry, Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, HStack, isViewportTUI, ScrollView, type TUI, VStack } from "@earendil-works/pi-tui";
+import { preserveImages } from "./image-rows.ts";
 import { palette } from "./preview.ts";
 import { columns, Rail, type Side } from "./rail.ts";
-import { liveClock, transcript } from "./transcript.ts";
+import { liveClock, renderedLines, transcript } from "./transcript.ts";
 
 export default function turnNavigator(pi: ExtensionAPI) {
 	let detach: (() => void) | undefined;
@@ -18,12 +19,27 @@ export default function turnNavigator(pi: ExtensionAPI) {
 		dispose();
 		if (ctx.mode !== "tui") return;
 		const side = process.env.PI_TURN_NAVIGATOR_SIDE?.trim().toLowerCase() === "left" ? "left" : "right";
-		// ExtensionUI exposes the TUI to widget factories. Leave no widget in the dock.
-		ctx.ui.setWidget("pi-turn-navigator", (tui, theme) => {
-			detach = attach(tui, theme, side, () => ctx.sessionManager.getBranch());
-			return { render: () => [], invalidate() {} };
-		});
-		ctx.ui.setWidget("pi-turn-navigator", undefined);
+		// Pi invalidates widgets when /settings replaces the renderer, without a session_start.
+		// The zero-row widget observes that change even in regular mode.
+		ctx.ui.setWidget("pi-turn-navigator", (ref, theme) => {
+			let renderer: TUI | undefined;
+			let remove: (() => void) | undefined;
+			function sync() {
+				const next = ref.valueOf() as TUI;
+				if (detach !== release || next === renderer) return;
+				remove?.();
+				renderer = next;
+				remove = attach(next, theme, side, () => ctx.sessionManager.getBranch());
+			}
+			function release() {
+				remove?.();
+				remove = undefined;
+				if (detach === release) detach = undefined;
+			}
+			detach = release;
+			sync();
+			return { render: () => [], invalidate: sync, dispose: release };
+		}, { placement: "belowEditor" });
 	});
 }
 
@@ -55,7 +71,7 @@ export function attach(tui: TUI, theme: Theme, side: Side, getBranch: () => Sess
 				if (!closed && roots()?.[0] === shell) rail.update(turns());
 			});
 		}
-		return !closed && width >= 53 && rail.visible;
+		return !closed && rail.visibleAt(width);
 	}
 
 	const bar = { component: rail, basis: columns, grow: 0, shrink: 0, minSize: columns, visible };
@@ -71,11 +87,13 @@ export function attach(tui: TUI, theme: Theme, side: Side, getBranch: () => Sess
 		return undefined;
 	});
 	tui.setLayoutRoot(shell);
+	const restore = preserveImages(tui, view, rail, side, () => renderedLines(document), () => !closed && roots()?.[0] === shell);
 
 	return () => {
 		if (closed) return;
 		closed = true;
 		unlisten();
+		restore?.();
 		rail.dismiss();
 		if (roots()?.[0] === shell) tui.setLayoutRoot(root);
 	};

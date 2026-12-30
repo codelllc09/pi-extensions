@@ -34,6 +34,7 @@
   },
   "files": [
     "turn-navigator.ts",
+    "image-rows.ts",
     "transcript.ts",
     "rail.ts",
     "preview.ts",
