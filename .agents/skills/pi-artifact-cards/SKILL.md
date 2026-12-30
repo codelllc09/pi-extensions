@@ -4,6 +4,7 @@ description: Maintain and test delivery cards in packages/pi-artifact-cards.
 ---
 
 - Keep the prompt, parser and assistant-only display transform in sync. Never infer outputs from ordinary paths, edits or tool logs.
+- Prompt only for `:artifact[label]{path="..."}`. Test that `:artifact[label](path)` follows the same local path, deduplication and replay rules.
 - Interleave ten deliveries with prose, lists, tables and code examples. Check every streamed prefix, invalid neighbors, closing notes and interruptions.
 - Bind live transforms per assistant message. Check retries, reload and partial historical cards. Recover missing links and picker items without rewriting history.
 - Test immediate expansion during session replay, double clicks across adjacent cards, resize, tool expansion, file deletion and identical clipped names. Show all rows in regular mode. Keep all entries available in the picker.

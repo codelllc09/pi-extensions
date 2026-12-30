@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Recognize standalone `:artifact[label](path)` deliveries alongside the quoted form in live replies and session history. Ordinary Markdown links stay in the reply.
+
 ## 0.1.0 (2026-12-28)
 
 - `pi-artifact-cards` replaces the local `pi-artifacts` and `pi-changes` packages. Keep one source in Pi and remove the old paths from launch commands.

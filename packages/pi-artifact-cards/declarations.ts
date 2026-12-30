@@ -11,7 +11,6 @@ export interface Artifact {
 	status?: FileStatus;
 }
 
-const marker = /^:artifact(?:\[([^\r\n]*)\])?\{path="([^"]+)"\}$/;
 const unsafe = /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u;
 
 const markdown = new Marked();
@@ -30,19 +29,46 @@ export function parseReply(
 		const line = raw.trim();
 		const final = streaming && i === lines.length - 1;
 		if (!/^:artifact[\[{]/.test(line) && !(final && ":artifact".startsWith(line))) continue;
-		const match = marker.exec(line);
-		if (!match || !balancedLabel(match[1]) || unsafe.test(line) || !localPath(match[2])) {
-			if (final && !match) hidden.set(i, undefined);
+		const file = parseMarker(line);
+		if (!file || unsafe.test(line) || !localPath(file.path)) {
+			if (final && !file) hidden.set(i, undefined);
 			continue;
 		}
 
 		// Collect across paragraphs. Keep the spelling until a saved card can confirm the home.
-		const file = { label: match[1]?.trim() ?? "", path: match[2] };
 		files.push(file);
 		hidden.set(i, file);
 	}
 	if (!hidden.size) return unchanged;
 	return { body: renderBody(lines, hidden, renderFiles), files };
+}
+
+// Prompt for the quoted form. Also accept :artifact[label](path) with a literal local path.
+function parseMarker(line: string): Artifact | undefined {
+	let target = line.slice(":artifact".length);
+	let label = "";
+	if (target.startsWith("[")) {
+		const end = closingIndex(target, "[", "]");
+		if (end < 0) return;
+		label = target.slice(1, end).trim();
+		target = target.slice(end + 1);
+		if (target.startsWith("(")) {
+			if (closingIndex(target, "(", ")") !== target.length - 1) return;
+			return { label, path: target.slice(1, -1) };
+		}
+	}
+	const quoted = /^\{path="([^"]+)"\}$/.exec(target);
+	if (quoted) return { label, path: quoted[1] };
+}
+
+// Stop at the first balanced close so a second link cannot become part of a filename.
+function closingIndex(text: string, open: string, close: string) {
+	let depth = 1;
+	for (let i = 1; i < text.length; i++) {
+		if (text[i] === open) depth++;
+		if (text[i] === close && --depth === 0) return i;
+	}
+	return -1;
 }
 
 // Marked may rewrite lists and quotes. Tag source rows in a copy so neither repeated text
@@ -97,15 +123,6 @@ function markdownLine(line: string, i: number, lines: string[]) {
 		return raw[1];
 	}
 	return line.replace(/^[ \t]*(?:(?:[>#+*-]|\d{1,9}[.)])[ \t]*)*(?=<\/?[a-z][^>]*>)/i, "$&x ");
-}
-
-function balancedLabel(label = "") {
-	let depth = 0;
-	for (const char of label) {
-		if (char === "[") depth++;
-		if (char === "]" && --depth < 0) return false;
-	}
-	return depth === 0;
 }
 
 // For replies without a saved card, restore links where each group appeared.

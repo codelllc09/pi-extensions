@@ -9,7 +9,7 @@
 
 ## 另行处理 · 交付物卡片
 
-- [ ] `pi-artifact-cards` 兼容 `:artifact[说明](路径)` 和 `:artifact[说明]{path="路径"}`。仅识别独占一行、指向本地文件的声明，普通 Markdown 链接保持原样。
+- [x] `pi-artifact-cards` 兼容 `:artifact[说明](路径)` 和 `:artifact[说明]{path="路径"}`。仅识别独占一行、指向本地文件的声明，普通 Markdown 链接保持原样。
 
 ## 其次 · 长对话导航
 

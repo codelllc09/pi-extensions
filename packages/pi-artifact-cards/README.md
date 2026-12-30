@@ -42,9 +42,14 @@ The picker lists delivered files from the current session branch, newest replies
 
 ## How files get onto the card
 
-The implementation draws on how Codex presents deliverables at the end of a reply. In interactive Pi, the extension adds a short instruction to the system prompt. The model chooses which files to deliver and marks each one on its own line, for example `:artifact[Landing page]{path="~/project/launch/preview.html"}`.
+In interactive Pi, the extension asks the model to mark each deliverable on its own line. Both forms below create the same **Files** entry. Use an absolute local path or a path starting with `~/`.
 
-The extension turns those markers into a **Files** card. Ordinary paths, Markdown links and code examples stay in the reply. If the model skips a file, ask Pi to deliver it explicitly. This works for a standalone script, too.
+```text
+:artifact[Landing page]{path="~/project/launch/preview.html"}
+:artifact[Landing page](~/project/launch/preview.html)
+```
+
+Ordinary paths, Markdown links and code examples stay in the reply. If the model skips a file, ask Pi to deliver it explicitly. This works for a standalone script, too.
 
 ## What the badges mean
 

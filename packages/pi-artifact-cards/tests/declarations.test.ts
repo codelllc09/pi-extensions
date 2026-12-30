@@ -5,8 +5,56 @@ import { localPath, parseReply, pathKey, readFiles } from "../declarations.ts";
 
 const path = join(tmpdir(), "交付 (1) #1.mp4");
 const marker = ':artifact[錄影]{path="' + path + '"}';
+const link = ":artifact[錄影](" + path + ")";
 
 describe("output declarations", () => {
+	it("collects explicit links and quoted paths in order, leaving ordinary Markdown alone", () => {
+		const image = "~/examples/cover.png";
+		const ordinary = "[参考](" + image + ")\n![插图](" + image + ")";
+		const reply = [ordinary, ":artifact[封面](" + image + ")", marker, link, "Done"].join("\n");
+		for (const streaming of [false, true]) {
+			const parsed = parseReply(reply, streaming);
+			expect(parsed.body).toBe(ordinary + "\nDone");
+			expect(parsed.files).toEqual([
+				{ label: "封面", path: image },
+				{ label: "錄影", path },
+				{ label: "錄影", path },
+			]);
+			expect(readFiles(parsed.files)).toEqual([
+				{ label: "封面", path: join(homedir(), "examples", "cover.png") },
+				{ label: "錄影", path },
+			]);
+		}
+	});
+
+	it("keeps nested brackets in labels and balanced parentheses in literal paths", () => {
+		const nested = join(tmpdir(), "图片 [封面](终稿 (2)) #1%20.png");
+		const label = "封面 [第二版 [彩色]]";
+		const line = ":artifact[" + label + "](" + nested + ")";
+		expect(parseReply(line)).toEqual({ body: "", files: [{ label, path: nested }] });
+		for (let n = 1; n < line.length; n++) {
+			const partial = "Done\n\n" + line.slice(0, n);
+			expect(parseReply(partial, true)).toEqual({ body: "Done", files: [] });
+			expect(parseReply(partial)).toEqual({ body: partial, files: [] });
+		}
+	});
+
+	it("does not turn examples, nonlocal targets or joined links into files", () => {
+		for (const line of [
+			"See " + link, "- " + link, "> " + link, "    " + link, "`" + link + "`",
+			"~~~md\n" + link + "\n~~~", "[Example\n" + link + "\n](./demo.md)",
+			":artifact(" + path + ")", ":artifact[broken]](" + path + ")", ":artifact[broken](" + path + "))",
+			":artifact[x](relative.png)", ":artifact[x](https://example.org/a)", ":artifact[x](//host/share/a)",
+			":artifact[x](file:///example)", ":artifact[x]()", link + " after", link + " " + link,
+			link + " [ordinary](" + path + ")", link.replace("錄影", "\x1b[31m"),
+		]) {
+			expect(parseReply(line), line).toEqual({ body: line, files: [] });
+			const result = parseReply([link, "", line, "", marker].join("\n"));
+			expect(result.body, line).toBe(line);
+			expect(result.files, line).toHaveLength(2);
+		}
+	});
+
 	it("collects all ten standalone declarations between paragraphs without exposing markup", () => {
 		const files = Array.from({ length: 10 }, (_, i) => ({ path: join(tmpdir(), "file-" + i + ".md"), label: "文档 " + i }));
 		const sections = files.map(({ label, path }) => "说明 " + label + '\n\n:artifact[' + label + ']{path="' + path + '"}');
@@ -31,7 +79,8 @@ describe("output declarations", () => {
 			"<pre>\n" + marker + "\n</pre>",
 		];
 		const paths = ["甲", "乙"].map(x => path.replace("交付", x + "\x60[终稿]"));
-		const [a, b] = paths.map(p => ':artifact[文档 [终稿]]{path="' + p + '"}');
+		const a = ':artifact[文档 [终稿]]{path="' + paths[0] + '"}';
+		const b = ":artifact[文档 [终稿]](" + paths[1] + ")";
 		for (const before of contexts) for (const between of contexts) {
 			for (const gap of ["\n", "\n\n"]) {
 				const text = [before, a, between, b, "Done"].join(gap);

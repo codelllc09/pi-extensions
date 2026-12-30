@@ -42,9 +42,14 @@ pi -e npm:pi-artifact-cards
 
 ## 哪些文件会出现在卡片里
 
-文件卡片的实现参考了 Codex 在回复末尾展示交付物的方式。在 Pi 交互模式下，插件会在系统提示词中加入一段简短说明。模型决定交付哪些文件，并为每个文件单独写一行标记，例如 `:artifact[Landing page]{path="~/project/launch/preview.html"}`。
+在 Pi 交互模式下，插件会提示模型为每个交付文件单独写一行标记。下列两种写法会生成相同的 **Files** 条目，任选一种即可。请使用本地绝对路径或以 `~/` 开头的路径。
 
-插件把这些标记渲染成 **Files** 卡片。普通路径、Markdown 链接和代码示例保留在正文里。如果模型漏掉了某个文件，可以请 Pi 明确交付它。单独交付的脚本也可以出卡。
+```text
+:artifact[落地页]{path="~/project/launch/preview.html"}
+:artifact[落地页](~/project/launch/preview.html)
+```
+
+普通路径、Markdown 链接和代码示例保留在正文里。如果模型漏掉了某个文件，可以请 Pi 明确交付它。单独交付的脚本也可以出卡。
 
 ## 看懂状态标签
 

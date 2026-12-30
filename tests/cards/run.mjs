@@ -125,6 +125,8 @@ async function mixedDelivery(t) {
 	const aux = ["source.md", "style.css", "config.json", "extra.txt", "updated.js"].map(n => join(t.cwd, n));
 	writeFileSync(aux[4], "old\n");
 	const labels = ["项目简介（docx）", "新建：项目简报", "已修改：原始笔记", "手册", "价格"];
+	const deliveries = files.map((path, i) => i % 2 ? linkDeclaration(path, labels[i]) : declaration(path, labels[i]));
+	deliveries.push(declaration(files[3], "Duplicate"));
 	t.start();
 	await submit(t, {
 		question: "整理五个交付文件，另修改项目文件。",
@@ -133,7 +135,7 @@ async function mixedDelivery(t) {
 			write(files[4], "item,cost\n"), ...aux.slice(0, 4).map(path => write(path, "data\n")),
 			edit(aux[4], "old", "changed"), edit(join(t.cwd, "absent.txt"), "no", "yes"),
 		],
-		reply: "整理完成。\n\n" + files.map((path, i) => declaration(path, labels[i])).join("\n") + "\n\n以上五份可直接打开。",
+		reply: "整理完成。\n\n" + deliveries.join("\n") + "\n\n以上五份可直接打开。",
 	});
 	t.expectText("Files · 5");
 	const saved = entries(sessionFile(t));
@@ -144,6 +146,7 @@ async function mixedDelivery(t) {
 		[undefined, "modified", undefined, "new", "new"]);
 	const listed = saved.find(e => e.customType === "pi-artifacts").data;
 	assert.deepEqual(listed.map(f => f.path), files);
+	assert.equal(listed[3].label, labels[3]);
 	assert.ok(listed.every(f => !("counts" in f)));
 	const visible = count => {
 		t.expectText(count === 3 ? "▸ 2 more" : "▴ Show less", "--after-text", "Files · 5");
@@ -251,7 +254,9 @@ async function historicalCards(t) {
 	t.start();
 	await submit(t, {
 		question: "请交付这五份文档，格式随意。",
-		reply: ["正文前。", ...files.flatMap((path, i) => ["第 " + i + " 项。", declaration(path)]), "正文后。"].join("\n"),
+		reply: ["正文前。", ...files.flatMap((path, i) => [
+			"第 " + i + " 项。", i % 2 ? linkDeclaration(path, "文档 " + i) : declaration(path),
+		]), "正文后。"].join("\n"),
 	});
 	t.stop();
 	const source = entries(sessionFile(t));
@@ -311,7 +316,7 @@ async function interruption(t) {
 	const example = join(t.cwd, "example.txt");
 	const plain = join(t.cwd, "ordinary.txt");
 	writeFileSync(plain, "ordinary\n");
-	const partial = "开始。\n\n" + declaration(old) + '\n\n等待中断\n\n:artifact[第二份]{path="';
+	const partial = "开始。\n\n" + linkDeclaration(old, "草稿") + "\n\n等待中断\n\n:artifact[第二份](";
 	t.start();
 	await submit(t, {
 		question: "先写一份文件，等我打断。",
@@ -563,6 +568,10 @@ function filesPanel(t) {
 
 function declaration(path, label = "") {
 	return ":artifact" + (label ? "[" + label + "]" : "") + '{path="' + path.split(sep).join("/") + '"}';
+}
+
+function linkDeclaration(path, label) {
+	return ":artifact[" + label + "](" + path.split(sep).join("/") + ")";
 }
 
 function write(path, content) {

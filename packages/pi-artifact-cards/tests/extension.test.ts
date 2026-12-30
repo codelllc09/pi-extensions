@@ -87,6 +87,21 @@ it("registers only the delivery card and never consults another extension for st
 	expect(events.emit).not.toHaveBeenCalled();
 });
 
+it("delivers standalone image links without changing the source message or normal links", () => {
+	const { end, transform } = load();
+	const labels = ["晨雾", "石桥", "湖畔"];
+	const ordinary = "[图集](~/album/index.html)";
+	const lines = labels.map((label, i) => ":artifact[" + label + "](~/album/" + (i + 1) + ".png)");
+	const raw = [ordinary, "", ...lines, "", "完成。"].join("\n");
+	const reply = { ...message, content: [{ type: "text", text: raw }] };
+	expect(transform[0](raw, { isStreaming: false })).toBe(ordinary + "\n\n完成。");
+	expect(end({ ...turn, message: reply }, ui).entries).toEqual([{
+		type: "custom", customType: "pi-artifacts",
+		data: labels.map((label, i) => ({ label, path: join(homedir(), "album", (i + 1) + ".png") })),
+	}]);
+	expect(reply.content[0].text).toBe(raw);
+});
+
 it("adds one deduplicated card after earlier proposals, leaving the reply intact", () => {
 	const { end, render } = load();
 	const other = { type: "custom", customType: "other" };
