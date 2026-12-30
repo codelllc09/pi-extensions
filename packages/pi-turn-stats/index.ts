@@ -16,6 +16,8 @@ export default function turnStats(pi: ExtensionAPI) {
 	}
 	pi.on("session_shutdown", dispose);
 	pi.on("turn_start", (_event, ctx) => working.start(ctx));
+	pi.on("tool_execution_start", (event) => working.toolStart(event.toolCallId));
+	pi.on("tool_execution_end", (event) => working.toolEnd(event.toolCallId));
 	pi.on("agent_end", () => working.stop());
 	pi.on("agent_settled", () => working.stop());
 	pi.on("session_start", (_, ctx) => {

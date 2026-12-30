@@ -13,13 +13,20 @@ export function formatElapsed(ms: number): string {
 	return `${seconds}s`;
 }
 
-export function workingMessage(elapsedMs: number): string {
-	return `Working (${formatElapsed(elapsedMs)})`;
+// Thinking is everything that is not tool execution: model requests, streaming and gaps.
+export function workingMessage(elapsedMs: number, toolsMs = 0): string {
+	const elapsed = Math.max(0, elapsedMs);
+	const tools = Math.min(elapsed, Math.max(0, toolsMs));
+	const thinking = elapsed - tools;
+	return `Working for ${formatElapsed(elapsed)} ( ${formatElapsed(thinking)} ·  ${formatElapsed(tools)})`;
 }
 
 export class WorkingTimer {
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private startedAt: number | undefined;
+	private toolsMs = 0;
+	private toolsStartedAt: number | undefined;
+	private activeTools = new Set<string>();
 	private ui: ExtensionContext["ui"] | undefined;
 	private shown: string | undefined;
 
@@ -31,12 +38,33 @@ export class WorkingTimer {
 		this.schedule();
 	}
 
-	stop(): void {
+	toolStart(toolCallId: string, now = Date.now()): void {
+		if (this.startedAt === undefined) return;
+		if (this.activeTools.has(toolCallId)) return;
+		this.activeTools.add(toolCallId);
+		this.toolsStartedAt ??= now;
+		this.update(now);
+	}
+
+	toolEnd(toolCallId: string, now = Date.now()): void {
+		if (this.startedAt === undefined) return;
+		if (!this.activeTools.delete(toolCallId)) return;
+		if (this.activeTools.size === 0 && this.toolsStartedAt !== undefined) {
+			this.toolsMs += Math.max(0, now - this.toolsStartedAt);
+			this.toolsStartedAt = undefined;
+		}
+		this.update(now);
+	}
+
+	stop(now = Date.now()): void {
 		if (this.timer !== undefined) {
 			clearTimeout(this.timer);
 			this.timer = undefined;
 		}
 		this.startedAt = undefined;
+		this.toolsMs = 0;
+		this.activeTools.clear();
+		this.toolsStartedAt = undefined;
 		const ui = this.ui;
 		this.ui = undefined;
 		if (this.shown === undefined) return;
@@ -50,7 +78,9 @@ export class WorkingTimer {
 
 	private update(now: number): void {
 		if (this.startedAt === undefined || !this.ui) return;
-		const next = workingMessage(now - this.startedAt);
+		const elapsed = Math.max(0, now - this.startedAt);
+		const activeToolsMs = this.toolsStartedAt === undefined ? 0 : Math.max(0, now - this.toolsStartedAt);
+		const next = workingMessage(elapsed, this.toolsMs + activeToolsMs);
 		if (next === this.shown) return;
 		try {
 			this.ui.setWorkingMessage(next);
@@ -64,6 +94,9 @@ export class WorkingTimer {
 		if (this.timer !== undefined) clearTimeout(this.timer);
 		this.timer = undefined;
 		this.startedAt = undefined;
+		this.toolsMs = 0;
+		this.activeTools.clear();
+		this.toolsStartedAt = undefined;
 		this.ui = undefined;
 		this.shown = undefined;
 	}
