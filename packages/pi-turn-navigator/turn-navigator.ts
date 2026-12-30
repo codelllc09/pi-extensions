@@ -18,7 +18,7 @@ export default function turnNavigator(pi: ExtensionAPI) {
 	pi.on("session_start", (_, ctx) => {
 		dispose();
 		if (ctx.mode !== "tui") return;
-		const side = process.env.PI_TURN_NAVIGATOR_SIDE?.trim().toLowerCase() === "right" ? "right" : "left";
+		const side = process.env.PI_TURN_NAVIGATOR_SIDE?.trim().toLowerCase() === "left" ? "left" : "right";
 		// Pi invalidates widgets when /settings replaces the renderer, without a session_start.
 		// The zero-row widget observes that change even in regular mode.
 		ctx.ui.setWidget("pi-turn-navigator", (ref, theme) => {

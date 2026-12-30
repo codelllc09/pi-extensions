@@ -11,11 +11,11 @@ const extraExtensions = ["pi-turn-navigator", "pi-tui-md-renderer", "pi-reply-ac
 	fileURLToPath(new URL("../../packages/" + name, import.meta.url)));
 const draft = "草稿先留在这里。";
 
-for (const [test, side] of [[live], [history], [history, "right"], [controls], [controls, "right"], [regular]]) {
+for (const [test, side] of [[live], [live, "left"], [history], [history, "left"], [controls], [controls, "left"], [regular]]) {
 	const t = sandbox(cli, side ? { PI_TURN_NAVIGATOR_SIDE: side } : {});
 	try {
 		if (test === live) console.log(t.versions().join(" / "));
-		await test(t, side ?? "left");
+		await test(t, side ?? "right");
 		console.log("ok", test.name, side ?? "default");
 	} catch (error) {
 		try { console.error(t.text().split("\n").slice(-32).join("\n")); } catch {}
@@ -29,7 +29,7 @@ function matchingRows(t, pattern) {
 	return t.text().split("\n").flatMap((line, y) => pattern.test(line.trimEnd()) ? [y] : []);
 }
 
-function marks(t, side = "left") {
+function marks(t, side) {
 	return matchingRows(t, side === "left" ? /^ (?:━━━━|─(?: |$))/ : /(?:━━━━| ─)$/);
 }
 
@@ -42,7 +42,8 @@ function mouse(t, kind, x, y) {
 	t.idle();
 }
 
-async function live(t) {
+async function live(t, side) {
+	const x = side === "left" ? 2 : 101;
 	t.start({ extraExtensions });
 	t.tui("resize", "104", "30");
 	for (let n = 1; n <= 4; n++) {
@@ -51,30 +52,30 @@ async function live(t) {
 		t.tui("submit", step.question);
 		await t.until(() => t.log("events").filter(e => e.settled).length === n, "No settled turn " + n);
 		t.idle();
-		assert.equal(marks(t).length, n === 1 ? 0 : n);
-		// Pi pads answers by one column. The seven-column strip stays put as ticks appear.
+		assert.equal(marks(t, side).length, n === 1 ? 0 : n);
+		// Pi pads answers by one column. Only a left strip should offset the text.
 		const answer = t.text().split("\n").find(line => line.includes("Live answer " + n));
-		assert.equal(answer?.indexOf("Live answer "), 8, "answer column at turn " + n);
+		assert.equal(answer?.indexOf("Live answer "), side === "left" ? 8 : 1, "answer column at turn " + n);
 	}
 	t.tui("type", draft);
 	t.idle();
-	const row = marks(t)[1];
-	mouse(t, "move", 2, row);
+	const row = marks(t, side)[1];
+	mouse(t, "move", x, row);
 	t.expectText("Turn 2 / 4");
 	assert.match(t.text(), /Turn 2 \/ 4 +\d\d:\d\d/);
 	t.expectText("Live answer 2");
-	mouse(t, "move", 68, 15);
+	mouse(t, "move", side === "left" ? 68 : 15, 15);
 	assert.doesNotMatch(t.text(), /Turn 2 \/ 4|Live answer 2/);
-	mouse(t, "click", 2, row);
+	mouse(t, "click", x, row);
 	assert.match(t.text().split("\n").slice(0, 6).join("\n"), /Live answer 2/);
 	t.expectText(draft);
 	t.tui("resize", "48", "24");
 	t.idle();
-	assert.equal(marks(t).length, 0);
+	assert.equal(marks(t, side).length, 0);
 	t.tui("resize", "104", "30");
 	t.idle();
-	assert.equal(marks(t).length, 4);
-	mouse(t, "click", 2, marks(t).at(-1));
+	assert.equal(marks(t, side).length, 4);
+	mouse(t, "click", x, marks(t, side).at(-1));
 	t.expectText("Live answer 4");
 	t.expectText(draft);
 	assert.equal(t.log("events").filter(e => e.input).length, 4);
@@ -148,10 +149,10 @@ function controls(t, side) {
 	t.expectText(draft + " continue");
 }
 
-function regular(t) {
+function regular(t, side) {
 	t.start({ session: seed(t, 5), extraExtensions, mode: "regular" });
 	t.expectText("Answer 5.");
-	assert.equal(marks(t).length, 0);
+	assert.equal(marks(t, side).length, 0);
 	t.tui("resize", "104", "38");
 	t.tui("submit", "/settings");
 	t.expectText("Auto-compact");
@@ -160,11 +161,11 @@ function regular(t) {
 	for (const mode of ["fullscreen", "regular", "fullscreen"]) {
 		t.key("Enter");
 		t.expectText("TUI mode: " + mode);
-		assert.equal(marks(t).length, mode === "regular" ? 0 : 5);
+		assert.equal(marks(t, side).length, mode === "regular" ? 0 : 5);
 	}
 	t.key("Escape");
-	assert.equal(marks(t).length, 5);
-	mouse(t, "move", 2, marks(t)[1]);
+	assert.equal(marks(t, side).length, 5);
+	mouse(t, "move", side === "left" ? 2 : 101, marks(t, side)[1]);
 	t.expectText("Turn 2 / 5");
 }
 
