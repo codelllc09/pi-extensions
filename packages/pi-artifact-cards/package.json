@@ -1,6 +1,6 @@
 {
   "name": "pi-artifact-cards",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Open files from Pi replies and find previous deliveries with /artifacts.",
   "license": "MIT",
   "keywords": [

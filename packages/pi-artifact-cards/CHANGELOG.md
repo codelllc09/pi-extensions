@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-30)
 
 - Recognize standalone `:artifact[label](path)` deliveries alongside the quoted form in live replies and session history. Ordinary Markdown links stay in the reply.
+- Keep files shown in code examples out of the card and recognize the deliveries that follow indented code fences.
 
 ## 0.1.0 (2026-12-28)
 
