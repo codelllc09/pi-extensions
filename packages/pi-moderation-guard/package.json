@@ -1,0 +1,40 @@
+{
+  "name": "pi-moderation-guard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Keep a Pi conversation going when the provider rejects a historical image as sensitive.",
+  "license": "MIT",
+  "keywords": ["pi", "pi-package", "pi-extension", "image", "moderation"],
+  "type": "module",
+  "pi": {
+    "extensions": ["./index.ts"]
+  },
+  "files": [
+    "index.ts",
+    "README.md",
+    "docs",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --maxWorkers=1 --minWorkers=1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.10.0 <2"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codelllc09/pi-extensions.git",
+    "directory": "packages/pi-moderation-guard"
+  },
+  "homepage": "https://github.com/codelllc09/pi-extensions/tree/main/packages/pi-moderation-guard#readme",
+  "bugs": "https://github.com/codelllc09/pi-extensions/issues",
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

@@ -29,6 +29,7 @@ jobs:
         -w packages/pi-audio-input
         -w packages/pi-clean-view
         -w packages/pi-turn-stats
+        -w packages/pi-moderation-guard
         -w packages/pi-taskwatcher
     steps:
       - uses: actions/checkout@v7
@@ -64,6 +65,8 @@ jobs:
       - run: npm test -w packages/pi-clean-view
         if: *installed
       - run: npm test -w packages/pi-turn-stats
+        if: *installed
+      - run: npm test -w packages/pi-moderation-guard
         if: *installed
       - run: bash tests/install.sh
         shell: bash
