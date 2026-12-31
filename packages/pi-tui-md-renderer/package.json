@@ -1,7 +1,6 @@
 {
   "name": "pi-tui-md-renderer",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.1.1",
   "description": "Minimal-inspired Markdown, code copy and local images for Pi replies.",
   "license": "MIT",
   "keywords": [
