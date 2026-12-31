@@ -1,17 +1,28 @@
 /**
- * pi-moderation-guard — keep a Pi conversation going when the provider
- * rejects a historical image as sensitive.
+ * pi-moderation-guard — keep a Pi conversation going when provider content
+ * moderation or stream interruptions break a task.
  *
- * Flow: the provider rejects a request with
- *   "input new_sensitive, messages[N]'s content[M] image is sensitive ..."
- * At the agent_before_settle boundary this extension locates that message
- * entry, appends a context_edit that replaces the image block with a text
- * placeholder (raw history, UI, exports and the local image stay untouched),
- * omits the failed assistant attempt from model context, appends a visible
- * notice saying which image was removed and by which provider/model, and
- * requests one continuation. Pi resends the request without the blocked
- * image, so the same image is never sent again.
+ * Recovery paths at the agent_before_settle boundary after a run ends with
+ * an error:
+ *
+ * 1. Sensitive image (always active): the provider rejects a historical
+ *    image ("messages[N]'s content[M] image is sensitive"). The offending
+ *    image is replaced with a text placeholder through context_edit (raw
+ *    history, UI, exports and the local image stay untouched), the failed
+ *    assistant attempt is omitted, a visible notice names the raw
+ *    provider/model ids, and Pi is asked to continue once without the image.
+ * 2. Response interruption (opt-in via PI_MODERATION_FALLBACK_MODELS): when
+ *    a response ends with a provider moderation, refusal, stream-cut,
+ *    socket, timeout or provider 429/5xx failure after Pi's own retries,
+ *    the failed attempt is omitted, the session switches to the next
+ *    configured fallback model (thinking level unchanged), a visible notice
+ *    is appended, and Pi continues automatically. Compaction walks the same
+ *    fallback chain when the current model cannot produce a summary.
+ *
+ * With the environment variable unset, path 2 is inactive and behavior is
+ * identical to the image-only extension.
  */
+import { compact } from "@earendil-works/pi-coding-agent";
 import type {
 	ContextEditableContent,
 	ContextEditEntryDraft,
@@ -21,6 +32,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 const CUSTOM_TYPE = "moderation-guard";
+const FALLBACK_ENV = "PI_MODERATION_FALLBACK_MODELS";
 const REMOVED_PLACEHOLDER = "[image removed: flagged as sensitive by the provider]";
 const MAX_RECOVERIES = 5;
 
@@ -69,6 +81,11 @@ export interface ProviderInfo {
 	model: string;
 }
 
+export interface FallbackModelRef {
+	provider: string;
+	modelId: string;
+}
+
 type Blocks = Array<Record<string, unknown>>;
 
 function blocksOf(content: unknown): Blocks | undefined {
@@ -85,12 +102,87 @@ function imageIndices(content: unknown): number[] {
 	return indices;
 }
 
+function modelKey(ref: FallbackModelRef): string {
+	return `${ref.provider}/${ref.modelId}`;
+}
+
 /** Parse "messages[N]'s content[M] image is sensitive" from a provider error. */
 export function parseSensitiveImageError(errorMessage: string | undefined): SensitiveImageError | null {
 	if (!errorMessage) return null;
 	const match = /messages\[(\d+)\](?:'s|’s)?\s*content\[(\d+)\]\s+image\s+is\s+sensitive/i.exec(errorMessage);
 	if (!match) return null;
 	return { messageIndex: Number(match[1]), contentIndex: Number(match[2]) };
+}
+
+/** Parse PI_MODERATION_FALLBACK_MODELS: comma-separated provider/modelId entries. */
+export function parseFallbackModels(value: string | undefined): FallbackModelRef[] {
+	if (!value) return [];
+	const models: FallbackModelRef[] = [];
+	const seen = new Set<string>();
+	for (const raw of value.split(",")) {
+		const entry = raw.trim();
+		const slash = entry.indexOf("/");
+		if (slash <= 0 || slash === entry.length - 1) continue;
+		const provider = entry.slice(0, slash).trim();
+		const modelId = entry.slice(slash + 1).trim();
+		if (!provider || !modelId) continue;
+		const key = `${provider}/${modelId}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		models.push({ provider, modelId });
+	}
+	return models;
+}
+
+/** Ordered fallback entries after the current model (or all when it is not listed). */
+export function fallbackCandidates(
+	configured: readonly FallbackModelRef[],
+	current: FallbackModelRef,
+): FallbackModelRef[] {
+	const currentKey = modelKey(current);
+	const index = configured.findIndex((entry) => modelKey(entry) === currentKey);
+	const ordered = index >= 0 ? configured.slice(index + 1) : configured;
+	return ordered.filter((entry) => modelKey(entry) !== currentKey);
+}
+
+const ABORT_PATTERN = /^(?:operation aborted|request was aborted|aborted after \d+ retr(?:y|ies))/i;
+const INTERRUPTION_PATTERNS = [
+	/content[_\s-]?filter/i,
+	/moderation/i,
+	/sensitive/i,
+	/refus(?:al|ed)/i,
+	/\bsafety\b|\bpolicy\b/i,
+	/stream ended without finish_reason/i,
+	/stream ended before/i,
+	/finish_reason\s*[:=]\s*(?:content_filter|error|sensitive)/i,
+	/provider stopped with/i,
+	/stream disconnected/i,
+	/returned an empty response/i,
+	/stopped before completing/i,
+	/\bterminated\b/i,
+	/connection (?:error|closed|reset)/i,
+	/request timed out/i,
+	/socket (?:hang up|closed|disconnected)/i,
+	/ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|UND_ERR_/i,
+	/network error/i,
+	/http\/?2 (?:stream failed|request did not get a response)/i,
+	/upstream.*(?:failed|error)/i,
+	/网络错误/,
+	/\b(?:429|500|502|503|504|520|524|525|529)\b/,
+	/overloaded|rate[_\s-]?limit|too many requests|server[_\s-]?busy|internal[_\s-]?error|service[_\s-]?unavailable/i,
+];
+
+/** Whether a final provider error looks like a moderation or response interruption failure. */
+export function isInterruptionError(errorMessage: string | undefined): boolean {
+	if (!errorMessage) return false;
+	const message = errorMessage.trim();
+	if (ABORT_PATTERN.test(message)) return false;
+	return INTERRUPTION_PATTERNS.some((pattern) => pattern.test(message));
+}
+
+function summarizeError(errorMessage: string): string {
+	const singleLine = errorMessage.replace(/\s+/g, " ").trim();
+	return singleLine.length > 180 ? `${singleLine.slice(0, 179)}…` : singleLine;
 }
 
 function messageText(content: unknown): string {
@@ -197,6 +289,17 @@ export function buildNotice(source: string, provider: string, model: string): st
 	].join("\n");
 }
 
+/** Visible notice when switching to a fallback model; English first, then Chinese. */
+export function buildFallbackNotice(from: ProviderInfo, to: ProviderInfo, errorMessage: string): string {
+	const reason = summarizeError(errorMessage);
+	return [
+		`[${CUSTOM_TYPE}] Provider ${from.provider} (model ${from.model}) interrupted the response: ${reason}`,
+		`Switching to provider ${to.provider} (model ${to.model}) and continuing. The failed attempt is omitted from model context; raw history stays visible.`,
+		`服务提供方 ${from.provider}（模型 ${from.model}）响应中断：${reason}`,
+		`已切换到 ${to.provider}（模型 ${to.model}）并继续；失败的尝试已从模型上下文省略，原始记录仍可见。`,
+	].join("\n");
+}
+
 /** Build the boundary drafts for one sensitive-image recovery. */
 export function planRecovery(
 	entries: readonly ContextEntryLike[],
@@ -229,7 +332,41 @@ export function planRecovery(
 	return { target, failed, notice, edits };
 }
 
-export default function sensitiveImageGuard(pi: ExtensionAPI) {
+/** Switch the current session to the first usable fallback model after `from`. */
+async function switchToFallback(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	configured: readonly FallbackModelRef[],
+	from: ProviderInfo,
+): Promise<ProviderInfo | undefined> {
+	const candidates = fallbackCandidates(configured, { provider: from.provider, modelId: from.model });
+	for (const candidate of candidates) {
+		const model = ctx.modelRegistry.find(candidate.provider, candidate.modelId);
+		if (!model) continue;
+		const switched = await pi.setModel(model);
+		if (!switched) continue;
+		return { provider: model.provider, model: model.id };
+	}
+	return undefined;
+}
+
+function stringHeaders(headers: Record<string, string | null | undefined> | undefined): Record<string, string> | undefined {
+	if (!headers) return undefined;
+	const result: Record<string, string> = {};
+	for (const [name, value] of Object.entries(headers)) {
+		if (typeof value === "string") result[name] = value;
+	}
+	return result;
+}
+
+function buildCompactionNotice(from: ProviderInfo, to: ProviderInfo): string {
+	return [
+		`[${CUSTOM_TYPE}] Compaction used fallback provider ${to.provider} (model ${to.model}) because ${from.provider} (model ${from.model}) could not produce a summary.`,
+		`压缩摘要已改用备用模型 ${to.provider}（模型 ${to.model}），原模型 ${from.provider}（模型 ${from.model}）无法生成摘要。`,
+	].join("\n");
+}
+
+export default function moderationGuard(pi: ExtensionAPI) {
 	const recoveries = new Map<string, number>();
 	const keyOf = (ctx: ExtensionContext) => ctx.sessionManager.getSessionId();
 
@@ -239,24 +376,108 @@ export default function sensitiveImageGuard(pi: ExtensionAPI) {
 			recoveries.delete(key);
 			return;
 		}
+		const configured = parseFallbackModels(process.env[FALLBACK_ENV]);
+		const limit = Math.max(MAX_RECOVERIES, configured.length + 1);
 		const used = recoveries.get(key) ?? 0;
-		if (used >= MAX_RECOVERIES) return;
+		if (used >= limit) return;
 
 		const provider: ProviderInfo = {
 			provider: ctx.model?.provider ?? "unknown-provider",
 			model: ctx.model?.id ?? ctx.model?.name ?? "unknown-model",
 		};
 		const entries = event.context.contextEntries as unknown as readonly ContextEntryLike[];
+
+		// Sensitive images are always recoverable without configuration.
 		const plan = planRecovery(entries, provider);
-		if (!plan) {
+		if (plan) {
+			recoveries.set(key, used + 1);
+			return { entries: [...event.entries, ...plan.edits], continue: true };
+		}
+
+		// Model fallback is opt-in: no configured models means unchanged behavior.
+		if (configured.length === 0) {
+			recoveries.delete(key);
+			return;
+		}
+		const failed = findFailedAssistant(entries);
+		if (!failed || !isInterruptionError(failed.errorMessage)) {
+			recoveries.delete(key);
+			return;
+		}
+		const next = await switchToFallback(pi, ctx, configured, provider);
+		if (!next) {
 			recoveries.delete(key);
 			return;
 		}
 		recoveries.set(key, used + 1);
-		return {
-			entries: [...event.entries, ...plan.edits],
-			continue: true,
-		};
+		const notice = buildFallbackNotice(provider, next, failed.errorMessage);
+		const edits: SessionBoundaryDraft[] = [
+			{ type: "context_edit", targetId: failed.entryId, replacement: null },
+			{
+				type: "custom_message",
+				customType: CUSTOM_TYPE,
+				content: notice,
+				display: true,
+				details: {
+					from: `${provider.provider}/${provider.model}`,
+					to: `${next.provider}/${next.model}`,
+					reason: summarizeError(failed.errorMessage),
+				},
+			},
+		];
+		return { entries: [...event.entries, ...edits], continue: true };
+	});
+
+	pi.on("session_before_compact", async (event, ctx) => {
+		const configured = parseFallbackModels(process.env[FALLBACK_ENV]);
+		if (configured.length === 0) return;
+		const current = ctx.model;
+		if (!current) return;
+
+		const currentRef: FallbackModelRef = { provider: current.provider, modelId: current.id };
+		const ordered: FallbackModelRef[] = [];
+		const seen = new Set<string>();
+		for (const ref of [currentRef, ...configured]) {
+			const key = modelKey(ref);
+			if (seen.has(key)) continue;
+			seen.add(key);
+			ordered.push(ref);
+		}
+
+		const from: ProviderInfo = { provider: current.provider, model: current.id };
+		const thinkingLevel = pi.getThinkingLevel();
+		const sessionId = ctx.sessionManager.getSessionId();
+
+		for (const ref of ordered) {
+			if (event.signal.aborted) return;
+			const model = ctx.modelRegistry.find(ref.provider, ref.modelId);
+			if (!model) continue;
+			const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+			if (!auth.ok) continue;
+			try {
+				const result = await compact(
+					event.preparation,
+					model,
+					auth.apiKey,
+					stringHeaders(auth.headers),
+					event.customInstructions,
+					event.signal,
+					thinkingLevel,
+					undefined,
+					auth.env,
+					undefined,
+					undefined,
+					sessionId,
+				);
+				if (modelKey(ref) !== modelKey(currentRef)) {
+					ctx.ui.notify(buildCompactionNotice(from, { provider: model.provider, model: model.id }), "info");
+				}
+				return { compaction: result };
+			} catch {
+				if (event.signal.aborted) return;
+			}
+		}
+		return;
 	});
 
 	pi.on("session_shutdown", (_event, ctx) => {

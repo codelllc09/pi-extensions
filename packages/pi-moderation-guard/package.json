@@ -2,7 +2,7 @@
   "name": "pi-moderation-guard",
   "version": "0.1.0",
   "private": true,
-  "description": "Keep a Pi conversation going when the provider rejects a historical image as sensitive.",
+  "description": "Recover Pi conversations from provider sensitive-image and stream-interruption failures.",
   "license": "MIT",
   "keywords": ["pi", "pi-package", "pi-extension", "image", "moderation"],
   "type": "module",

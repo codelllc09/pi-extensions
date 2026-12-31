@@ -12,7 +12,7 @@ Monorepo for [Pi](https://pi.dev) extensions.
 | [`pi-copy-reply`](packages/pi-copy-reply) | copy any past assistant reply to the clipboard (`/copy-reply` picker, last, or Nth-newest) |
 | [`pi-img-paste`](packages/pi-img-paste) | image paste: `[figN]` labels, figure chips, thumbnails, in-terminal viewer |
 | [`pi-quote-blocks`](packages/pi-quote-blocks) | Codex-style quote blocks: select a passage, get a block card above the editor |
-| [`pi-moderation-guard`](packages/pi-moderation-guard) | keep the conversation going when the provider rejects a historical image as sensitive |
+| [`pi-moderation-guard`](packages/pi-moderation-guard) | recover from provider sensitive-image and stream-interruption failures by editing context or switching fallback models |
 | [`pi-session-topics`](packages/pi-session-topics) | session topic + rolling Last-3 summary chips for the footer |
 | [`pi-taskwatcher`](packages/pi-taskwatcher) | progress chips for background tasks, auto-detached bash, hung-tool watchdog, wake-ups |
 | [`pi-tui-md-renderer`](packages/pi-tui-md-renderer) | Minimal-style Markdown for replies, per-block copy and inline local images |

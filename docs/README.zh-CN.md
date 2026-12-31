@@ -12,7 +12,7 @@
 | [`pi-copy-reply`](../packages/pi-copy-reply) | 把任意一个历史回合的最终回复复制到剪贴板（`/copy-reply` 选择器、最近一条、倒数第 N 条） |
 | [`pi-img-paste`](../packages/pi-img-paste) | 贴图：`[figN]` 标签、图片 chip、缩略图、终端内查看器 |
 | [`pi-quote-blocks`](../packages/pi-quote-blocks) | Codex 式引用块：选中一段话，在编辑器上方生成引用卡片 |
-| [`pi-moderation-guard`](../packages/pi-moderation-guard/docs/README.zh-CN.md) | provider 判定历史图片敏感而拦截请求时，移除该图并继续对话 |
+| [`pi-moderation-guard`](../packages/pi-moderation-guard/docs/README.zh-CN.md) | 图片敏感或流中断时定点移除/切换备用模型并继续对话 |
 | [`pi-session-topics`](../packages/pi-session-topics) | 底栏的会话主题 + 滚动的最近 3 条摘要 chip |
 | [`pi-taskwatcher`](../packages/pi-taskwatcher) | 后台任务进度 chip、bash 自动转后台、卡死工具看门狗、唤醒 |
 | [`pi-tui-md-renderer`](../packages/pi-tui-md-renderer/docs/README.zh-CN.md) | 助手回复默认使用 Minimal 样式，支持逐块复制代码和原位显示本地图片 |
