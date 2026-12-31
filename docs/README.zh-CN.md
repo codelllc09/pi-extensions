@@ -11,7 +11,6 @@
 | [`pi-clean-view`](../packages/pi-clean-view/docs/README.zh-CN.md) | 工作时显示思考和工具调用，完成后自动收起 |
 | [`pi-copy-reply`](../packages/pi-copy-reply) | 把任意一个历史回合的最终回复复制到剪贴板（`/copy-reply` 选择器、最近一条、倒数第 N 条） |
 | [`pi-img-paste`](../packages/pi-img-paste) | 贴图：`[figN]` 标签、图片 chip、缩略图、终端内查看器 |
-| [`pi-inapp-browser`](../packages/pi-inapp-browser/docs/README.zh-CN.md) | 隐藏的应用内浏览器工具：打开网页、执行页面 JS，卡片实时显示截图和终端缩略图 |
 | [`pi-quote-blocks`](../packages/pi-quote-blocks) | Codex 式引用块：选中一段话，在编辑器上方生成引用卡片 |
 | [`pi-moderation-guard`](../packages/pi-moderation-guard/docs/README.zh-CN.md) | provider 判定历史图片敏感而拦截请求时，移除该图并继续对话 |
 | [`pi-session-topics`](../packages/pi-session-topics) | 底栏的会话主题 + 滚动的最近 3 条摘要 chip |
