@@ -37,6 +37,7 @@
   "files": [
     "md-renderer.ts",
     "renderer.ts",
+    "syntax.ts",
     "presets/minimal.ts",
     "image.ts",
     "viewer.ts",

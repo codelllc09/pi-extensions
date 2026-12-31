@@ -1,6 +1,6 @@
 // Minimal's six heading colors. The terminal owns the page background and font size.
 import {
-	backgroundAnsi, getTerminalColorMode, parseColor, styleText, truncateToWidth, visibleWidth,
+	backgroundAnsi, foregroundAnsi, getTerminalColorMode, parseColor, styleText, truncateToWidth, visibleWidth,
 	wrapTextWithAnsi, type MarkdownTheme,
 } from "@earendil-works/pi-tui";
 
@@ -14,9 +14,38 @@ const light = {
 	surface: "#f5f5f5", muted: "#696969", border: "#bcbcbc", link: "#547386", inline: "#5c5c5c",
 };
 
+const alerts = {
+	dark: {
+		NOTE: "#6c99bb", TIP: "#a8c373", IMPORTANT: "#9e86c8", WARNING: "#e5b567", CAUTION: "#ec6979",
+		QUESTION: "#d5763f", QUOTE: "#aaaaaf",
+	},
+	light: {
+		NOTE: "#417699", TIP: "#567b31", IMPORTANT: "#7c60a8", WARNING: "#946716", CAUTION: "#d04255",
+		QUESTION: "#b85626", QUOTE: "#696969",
+	},
+} as const;
+
+export type AlertKind = keyof typeof alerts.dark;
+
 // Forty full-width glyphs approximate a 40 em reading column.
 export const readingWidth = 80;
 export const copyLabel = "⧉ Copy";
+
+// Colors for display-only Markdown extensions outside the MarkdownTheme hooks.
+export function paintTheme(isLight: boolean) {
+	const colors = isLight ? light : dark;
+	const mode = getTerminalColorMode();
+	const fg = (hex: string, text: string) => styleText(text, { fg: parseColor(hex) }, mode);
+	const highlight = backgroundAnsi(parseColor(isLight ? "#f2d38a" : "#e5b567"), mode) +
+		foregroundAnsi(parseColor("#1e1e2e"), mode);
+	return {
+		highlight: (text: string) => highlight + text + "\x1b[39m\x1b[49m",
+		alert: (kind: AlertKind, text: string) =>
+			styleText(text, { fg: parseColor(alerts[isLight ? "light" : "dark"][kind]), bold: true }, mode),
+		reference: (text: string) => styleText(text, { fg: parseColor(colors.link), bold: true }, mode),
+		muted: (text: string) => fg(colors.muted, text),
+	};
+}
 
 export function minimal(base: MarkdownTheme, isLight: boolean) {
 	const colors = isLight ? light : dark;

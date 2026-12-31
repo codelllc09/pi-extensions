@@ -217,6 +217,85 @@ it("allows long lines to use available space and never overflows on resize", () 
 	}
 });
 
+it("keeps Pi's rendered Mermaid diagrams intact without inline-code background or reading-width wrapping", () => {
+	const s = session();
+	const ink = (code: string, text: string) => `\x1b[${code}m${text}\x1b[0m`;
+	const diagram = [
+		ink("38;2;119;119;119", "┌────┐") + "   " + ink("38;2;119;119;119", "┌────┐"),
+		ink("38;2;119;119;119", "│") + " " + ink("39", "用户") + " " + ink("38;2;119;119;119", "│") + "   " +
+			ink("38;2;119;119;119", "│") + " " + ink("39", "Pi") + " " + ink("38;2;119;119;119", "│"),
+		ink("38;2;119;119;119", "└────┘") + "   " + ink("38;2;119;119;119", "└────┘"),
+	];
+	const source = diagram.map(line => "`" + line + "`").join("  \n") + "\n";
+	const { lines, plain } = draw(s.message(source), 132);
+	expect(lines.join("\n")).not.toContain("\x1b[48;");
+	expect(lines.join("\n")).toContain("\x1b[38;2;119;119;119m");
+	expect(plain.slice(0, 3)).toEqual([
+		" ┌────┐   ┌────┐", " │ 用户 │   │ Pi │", " └────┘   └────┘",
+	]);
+	const wide = ink("38;2;119;119;119", "┌" + "─".repeat(100) + "┐");
+	const wrapped = draw(s.message("`" + wide + "`\n"), 132);
+	expect(wrapped.plain[0]).toBe(" ┌" + "─".repeat(100) + "┐");
+});
+
+it("renders GitHub alert blockquotes with colored labels and normal body text", () => {
+	const s = session();
+	const source = [
+		"> [!NOTE]",
+		"> 补充**说明**。",
+		"",
+		"> [!WARNING]",
+		"> 第一段",
+		">",
+		"> - 项一",
+		"> - 项二",
+		"",
+		"> 普通引用",
+	].join("\n");
+	const { plain, lines } = draw(s.message(source), 80);
+	expect(plain.slice(0, 2)).toEqual([" │ ℹ NOTE", " │ 补充说明。"]);
+	expect(plain).toContain(" │ ⚠ WARNING");
+	expect(plain).toContain(" │ 第一段");
+	expect(plain).toContain(" │ - 项一");
+	expect(plain).toContain(" │ 普通引用");
+	expect(plain.join("")).not.toContain("[!NOTE]");
+	expect(plain.join("")).not.toContain("[!WARNING]");
+	expect(lines[0]).toContain("\x1b[");
+	expect(plain[1]).toBe(" │ 补充说明。");
+	const inline = session();
+	expect(draw(inline.message("> [!TIP] 小技巧\n"), 80).plain[0]).toBe(" │ ✦ 小技巧");
+	const obsidian = session();
+	const source2 = [
+		"> [!info] 自定义标题",
+		"> 正文内容。",
+		"",
+		"> [!success] 完成",
+		"> 全部通过。",
+		"",
+		"> [!faq]- Are callouts foldable?",
+		"> Yes! Body.",
+		"",
+		"> [!danger] 危险",
+		"> 不要这样做。",
+		"",
+		"> [!custom-type]",
+		"> 未知类型按 note 样式。",
+		"",
+		"> [!question] 外层",
+		"> > [!todo] 内层",
+		"> > 内层正文",
+	].join("\n");
+	const out = draw(obsidian.message(source2), 80).plain;
+	expect(out).toContain(" │ ℹ 自定义标题");
+	expect(out).toContain(" │ 正文内容。");
+	expect(out).toContain(" │ ✓ 完成");
+	expect(out).toContain(" │ ? Are callouts foldable?");
+	expect(out).toContain(" │ ⛔ 危险");
+	expect(out).toContain(" │ ℹ CUSTOM-TYPE");
+	expect(out.some(row => row.includes("☐ 内层"))).toBe(true);
+	expect(out.join("")).not.toContain("[!");
+});
+
 it("keeps image fallbacks readable and leaves inline Markdown in its original paragraph", () => {
 	const images = vi.fn(() => 0);
 	const s = session({ images });
@@ -286,6 +365,16 @@ it("routes only assistant replies and keeps late clipboard feedback out of the n
 	}
 
 	start();
+	const promptEvent = { systemPromptOptions: { promptGuidelines: [] as string[] } };
+	const beforeStart = hooks.get("before_agent_start")!;
+	beforeStart(promptEvent, { ...ctx, mode: "print" });
+	expect(promptEvent.systemPromptOptions.promptGuidelines).toEqual([]);
+	beforeStart(promptEvent, ctx);
+	beforeStart(promptEvent, ctx);
+	expect(promptEvent.systemPromptOptions.promptGuidelines).toEqual([
+		expect.stringContaining("GitHub alerts and Obsidian callouts"),
+	]);
+	expect(promptEvent.systemPromptOptions.promptGuidelines[0]).toContain("Use callout blocks proactively");
 	for (const role of ["user", "assistant-thinking", "custom"] as const) {
 		expect(draw(message(role)).buttons).toHaveLength(0);
 	}

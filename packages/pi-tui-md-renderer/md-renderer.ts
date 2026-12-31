@@ -4,6 +4,13 @@ import { getCapabilities, type OverlayHandle, type TUI } from "@earendil-works/p
 import { install } from "./renderer.ts";
 import { viewer } from "./viewer.ts";
 
+const PROMPT = "Assistant replies render GitHub alerts and Obsidian callouts: > [!NOTE], > [!TIP], " +
+	"> [!IMPORTANT], > [!WARNING], > [!CAUTION], plus Obsidian types such as > [!info], > [!todo], " +
+	"> [!success], > [!question], > [!danger], > [!bug], > [!example], > [!quote] (optional custom title " +
+	"after the type). Also ==highlight== and footnotes ([^1] with [^1]: definitions). Use callout blocks " +
+	"proactively for key takeaways, warnings, and caveats so the user can find important points faster; use " +
+	"==highlight== and footnotes when they make the reply clearer.";
+
 export default function mdRenderer(pi: ExtensionAPI) {
 	let view: ReturnType<typeof install> | undefined;
 	let overlay: OverlayHandle | undefined;
@@ -18,8 +25,9 @@ export default function mdRenderer(pi: ExtensionAPI) {
 	}
 
 	pi.registerMarkdownTransformer((source, context) => {
-		if (context.messageType === "assistant") view?.activate(source, context.isStreaming);
-		return source;
+		if (context.messageType !== "assistant" || !view) return source;
+		view.activate(source, context.isStreaming);
+		return view.extend(source);
 	}, { messageTypes: ["assistant"] });
 
 	pi.on("session_start", (_, ctx) => {
@@ -62,6 +70,11 @@ export default function mdRenderer(pi: ExtensionAPI) {
 		});
 		view = active;
 		screen?.requestRender();
+	});
+	pi.on("before_agent_start", (event, ctx) => {
+		if (ctx.mode !== "tui" || !view) return;
+		const guidelines = event.systemPromptOptions.promptGuidelines;
+		if (!guidelines.includes(PROMPT)) guidelines.push(PROMPT);
 	});
 	pi.on("session_shutdown", dispose);
 }

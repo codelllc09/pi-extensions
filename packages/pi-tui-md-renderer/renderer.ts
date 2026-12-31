@@ -6,7 +6,8 @@ import {
 	type Component, type MarkdownTheme, type Token, type Tokens, type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { localImage } from "./image.ts";
-import { copyLabel, minimal as defaultStyle, readingWidth } from "./presets/minimal.ts";
+import { copyLabel, minimal as defaultStyle, paintTheme, readingWidth, type AlertKind } from "./presets/minimal.ts";
+import { extendMarkdown } from "./syntax.ts";
 
 export interface Owner {
 	root: string;
@@ -50,6 +51,9 @@ export function install(owner: Owner) {
 	hook.owners.add(owner);
 	const leaves = new Set<WeakRef<Leaf>>();
 	return {
+		extend(source: string) {
+			return extendMarkdown(source, owner.light());
+		},
 		activate(source: string, stream: boolean) {
 			const frame = hook.current;
 			if (!frame || frame.view || !hook.owners.has(owner)) return;
@@ -147,21 +151,58 @@ function attach(): Hook {
 function decorate(leaf: Leaf, view: View, outerWidth: number) {
 	const original = leaf.renderToken;
 	const style = defaultStyle(leaf.theme, view.light);
+	const paint = paintTheme(view.light);
 	leaf.theme = style.theme;
 	let images = 0;
 	let parent: "list" | "blockquote" | undefined;
 	leaf.renderToken = function (token, width, next, context) {
+		// Pi's Mermaid transformer rewrites diagrams as ANSI-styled inline code lines. Keep the
+		// host colors and diagram width instead of applying inline-code background and 80-column wrapping.
+		if (token.type === "paragraph" && mermaidLines(token.tokens)) {
+			const previous = leaf.theme;
+			leaf.theme = { ...previous, code: text => text };
+			try { return original.call(leaf, token, width, next, context); }
+			finally { leaf.theme = previous; }
+		}
+		// Alert-style blockquotes work inside lists and nested quotes too.
+		if (token.type === "blockquote") {
+			const alert = alertBlock(token, paint);
+			if (alert) {
+				const previous = leaf.theme;
+				const outer = parent;
+				parent = "blockquote";
+				try {
+					leaf.theme = {
+						...style.theme, italic: text => text, quote: text => text,
+						quoteBorder: text => paint.alert(alert.kind, text),
+					};
+					return original.call(leaf, alert.token, Math.min(width, readingWidth), next, context);
+				} finally {
+					leaf.theme = previous;
+					parent = outer;
+				}
+			}
+		}
 		// Pi owns list prefixes and quote borders. Reuse this style for fences in list items.
 		if (context || (parent && !(parent === "list" && token.type === "code"))) {
 			return original.call(leaf, token, width, next, context);
 		}
-		if (token.type === "list" || token.type === "blockquote") {
-			parent = token.type;
-			if (parent === "blockquote") leaf.theme = { ...style.theme, italic: text => text };
+		if (token.type === "list") {
+			parent = "list";
 			try {
 				return original.call(leaf, token, Math.min(width, readingWidth), next);
 			} finally {
-				leaf.theme = style.theme;
+				parent = undefined;
+			}
+		}
+		if (token.type === "blockquote") {
+			const previous = leaf.theme;
+			parent = "blockquote";
+			try {
+				leaf.theme = { ...style.theme, italic: text => text };
+				return original.call(leaf, token, Math.min(width, readingWidth), next);
+			} finally {
+				leaf.theme = previous;
 				parent = undefined;
 			}
 		}
@@ -232,6 +273,92 @@ function buttonAnchor(view: View, text: string) {
 	let index = view.blocks.indexOf(text);
 	if (index < 0) index = view.blocks.push(text) - 1;
 	return view.marker + index + end;
+}
+
+type Callout = { kind: AlertKind; icon: string };
+
+// GitHub alert types and the full Obsidian callout type/alias set.
+const callouts: Record<string, Callout> = {
+	note: { kind: "NOTE", icon: "ℹ" },
+	abstract: { kind: "NOTE", icon: "▣" }, summary: { kind: "NOTE", icon: "▣" }, tldr: { kind: "NOTE", icon: "▣" },
+	info: { kind: "NOTE", icon: "ℹ" }, todo: { kind: "NOTE", icon: "☐" },
+	tip: { kind: "TIP", icon: "✦" }, hint: { kind: "TIP", icon: "✦" },
+	important: { kind: "IMPORTANT", icon: "❗" },
+	success: { kind: "TIP", icon: "✓" }, check: { kind: "TIP", icon: "✓" }, done: { kind: "TIP", icon: "✓" },
+	question: { kind: "QUESTION", icon: "?" }, help: { kind: "QUESTION", icon: "?" }, faq: { kind: "QUESTION", icon: "?" },
+	warning: { kind: "WARNING", icon: "⚠" }, attention: { kind: "WARNING", icon: "⚠" },
+	caution: { kind: "CAUTION", icon: "⛔" },
+	failure: { kind: "CAUTION", icon: "✗" }, fail: { kind: "CAUTION", icon: "✗" }, missing: { kind: "CAUTION", icon: "✗" },
+	danger: { kind: "CAUTION", icon: "⛔" }, error: { kind: "CAUTION", icon: "⛔" },
+	bug: { kind: "CAUTION", icon: "✖" },
+	example: { kind: "IMPORTANT", icon: "✎" },
+	quote: { kind: "QUOTE", icon: "❝" }, cite: { kind: "QUOTE", icon: "❝" },
+};
+
+// Obsidian callouts (also covering GitHub alerts): optional fold marker and custom title.
+function alertBlock(token: Token, paint: ReturnType<typeof paintTheme>) {
+	const tokens = (token as Tokens.Blockquote).tokens;
+	const first = tokens?.[0];
+	if (!first || first.type !== "paragraph") return;
+	const header = (first.text ?? "").split("\n", 1)[0].trimEnd();
+	const match = /^\[!([^\]\s]+)\]([+-])?(?:[ \t]+(.*))?$/.exec(header);
+	if (!match) return;
+	const style = callouts[match[1].toLowerCase()] ?? { kind: "NOTE" as const, icon: "ℹ" };
+	const title = match[3]?.trim() || match[1].toUpperCase();
+	const inline = [...((first as Tokens.Paragraph).tokens ?? [])];
+	let body = stripCalloutHeader(inline);
+	let rest = tokens!.slice(1);
+	if (!body.length && rest[0]?.type === "space") rest = rest.slice(1);
+	if (!body.length && rest[0]?.type === "paragraph") {
+		body = [...((rest[0] as Tokens.Paragraph).tokens ?? [])];
+		rest = rest.slice(1);
+		if (rest[0]?.type === "space") rest = rest.slice(1);
+	}
+	const label = paint.alert(style.kind, `${style.icon} ${title}`);
+	const labelTokens: Token[] = [{ type: "text", raw: label, text: label } as Token];
+	if (body.length) labelTokens.push({ type: "br", raw: "\n", text: "\n" } as Token, ...body);
+	const paragraph = {
+		type: "paragraph", raw: label, text: label, tokens: labelTokens,
+	} as unknown as Token;
+	return { kind: style.kind, token: { ...token, tokens: [paragraph, ...rest] } as Token };
+}
+
+function stripCalloutHeader(tokens: Token[]) {
+	const body: Token[] = [];
+	let header = true;
+	for (const token of tokens) {
+		if (!header) {
+			body.push(token);
+			continue;
+		}
+		if (token.type === "br") {
+			header = false;
+			continue;
+		}
+		if (token.type === "text" && typeof token.text === "string") {
+			const at = token.text.indexOf("\n");
+			if (at < 0) continue;
+			header = false;
+			const rest = token.text.slice(at + 1);
+			if (rest) {
+				const raw = typeof token.raw === "string" && token.raw.includes("\n") ? token.raw.slice(token.raw.indexOf("\n") + 1) : rest;
+				body.push({ ...token, text: rest, raw } as Token);
+			}
+		}
+		// Non-text tokens before the first newline belong to the header/title line.
+	}
+	return body;
+}
+
+function mermaidLines(tokens: Token[] | undefined) {
+	let styled = false;
+	if (!tokens?.length) return false;
+	for (const token of tokens) {
+		if (token.type === "br") continue;
+		if (token.type !== "codespan") return false;
+		if (/\x1b\[/.test((token as Tokens.Codespan).text)) styled = true;
+	}
+	return styled;
 }
 
 function isFence(raw: string) {
