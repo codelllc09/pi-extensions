@@ -25,6 +25,9 @@ pi --tui-mode fullscreen -e ./packages/pi-tui-md-renderer
 
 Rendering respects Pi's image settings and leaves messages and model context unchanged.
 
+![GitHub alerts, Obsidian callouts, inline highlight, a table, a Mermaid diagram and footnotes in a Pi reply](./docs/images/extensions.png)
+
+
 [Chinese prompt](https://github.com/codelllc09/pi-extensions/blob/main/tests/markdown/prompt.md) · [English prompt](https://github.com/codelllc09/pi-extensions/blob/main/tests/markdown/prompt.en.md)
 
 With `tui-test` on PATH, run `npm run test:markdown` from the repository root to replay both prompts offline with the same fixed reply.

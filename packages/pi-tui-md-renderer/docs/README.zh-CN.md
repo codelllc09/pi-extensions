@@ -25,6 +25,9 @@ pi --tui-mode fullscreen -e ./packages/pi-tui-md-renderer
 
 渲染不改变会话原文和模型上下文。
 
+![Pi 回复中的 GitHub 告警块、Obsidian Callouts、行内高亮、表格、Mermaid 图和脚注](./images/extensions.zh-CN.png)
+
+
 [中文测试题](https://github.com/codelllc09/pi-extensions/blob/main/tests/markdown/prompt.md) · [英文测试题](https://github.com/codelllc09/pi-extensions/blob/main/tests/markdown/prompt.en.md)
 
 安装 `tui-test` 后，在仓库根目录运行 `npm run test:markdown`，用同一份固定回复离线回放两版提示词。
