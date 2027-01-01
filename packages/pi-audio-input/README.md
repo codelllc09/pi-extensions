@@ -46,6 +46,8 @@ Run `/asr` to search providers and models. **Enter** selects for this session, *
 
 Green means the required credentials are configured. Red entries cannot be selected or saved. Clicking a red entry or pressing Enter on it shows a red ✗ until you move to another row. The picker checks local settings only. Offline and custom commands stay uncolored.
 
+![The /asr picker showing configured and missing providers](./docs/images/asr-picker.png)
+
 - `/asr local` selects `local/paraformer-small`, the initial default.
 - `/asr local/whisper-small` selects offline Whisper Small. The picker shows the setup command if it is missing. To save it manually, set `"provider": "local", "model": "whisper-small"`.
 - `/asr deepseek` switches to DeepSeek. Ambiguous or partial names open the filtered list. Use `/asr provider/model` for an exact match.

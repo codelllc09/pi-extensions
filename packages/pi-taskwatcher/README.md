@@ -9,6 +9,8 @@ and schedule one-time reminders with `/wake`.
 ✓ Convert 153/153 100%   ◆ Transcribe 16/153 10% · 3.4h left
 ```
 
+![Task progress chips in the Pi footer](./docs/images/footer.png)
+
 ## Install
 
 ```bash

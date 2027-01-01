@@ -15,6 +15,8 @@ quote blocks, entirely in the terminal.
 ❯ [Q1] is this right? [Q2] and this?
 ```
 
+![Quote cards above the editor with draft markers](./docs/images/cards.png)
+
 ## Install
 
 ```bash

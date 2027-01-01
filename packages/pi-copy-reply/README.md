@@ -19,6 +19,8 @@ highlighted turn's final reply (mid-turn progress notes are skipped).
 /copy-reply 3     copy the final reply of the 3rd-most-recent turn
 ```
 
+![The copy reply picker with a live preview above the list](./docs/images/picker.png)
+
 Picker keys: `↑↓`/`PgUp/PgDn` move · `Enter` copy · `v` full view
 (scrollable, keeps blank lines and indentation) · `Esc` cancel/back. Mouse:
 wheel moves (or scrolls in full view), click selects, double-click copies.

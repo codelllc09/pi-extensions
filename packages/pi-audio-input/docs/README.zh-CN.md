@@ -46,6 +46,8 @@ uv run --managed-python packages/pi-audio-input/backend/setup.py --whisper-small
 
 绿色表示所需凭据已配置。红色表示凭据不全，不能选用或保存。点击红色项或按 Enter 确认时，箭头变成红色 ✗，移到其他行后恢复。列表只检查本地配置，不联网验权。离线模型和自定义命令保持原色。
 
+![显示已配置与缺失凭据的 /asr 选择器](./images/asr-picker.png)
+
 - `/asr local` 切回初始默认模型 `local/paraformer-small`。
 - `/asr local/whisper-small` 选择离线 Whisper Small。缺少模型时显示安装命令。要手动设为默认，填写 `"provider": "local", "model": "whisper-small"`。
 - `/asr deepseek` 切到 DeepSeek。名称不完整或有多个匹配时打开筛选列表，也可用 `/asr 提供商/模型` 精确选择。

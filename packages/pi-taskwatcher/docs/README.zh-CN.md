@@ -9,6 +9,8 @@
 ✓ Convert 153/153 100%   ◆ Transcribe 16/153 10% · 3.4h left
 ```
 
+![Pi 底栏中的任务进度 chip](./images/footer.png)
+
 ## 安装
 
 ```bash

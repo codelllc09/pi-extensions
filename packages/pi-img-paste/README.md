@@ -6,6 +6,8 @@ Image paste for Pi. `Ctrl+V` shows `[fig1]`, `[fig2]` in the editor and their
 thumbnails above it; sent messages end with figure chips; click a figure to
 view it inside the terminal.
 
+![Two pasted figures with draft thumbnails and sent figure chips](./docs/images/figures.png)
+
 ## How it works
 
 Pi's own `Ctrl+V` writes pasted clipboard images to
