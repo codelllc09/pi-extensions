@@ -9,7 +9,15 @@ Read formatted replies, copy individual code blocks and preview local images in 
   <img src="./docs/images/minimal.png" alt="A Pi reply with a heading, a quote, a Python block with a Copy button and a captioned line chart.">
 </picture>
 
-Try it from the repository root for one session with Pi 1.10 or later in the 1.x series.
+## Install
+
+Requires Pi 1.10 or later in the 1.x series.
+
+```sh
+pi install npm:pi-tui-md-renderer
+```
+
+In an open Pi session, run `/reload`. To try the current checkout for one session without changing your settings, run
 
 ```sh
 pi --tui-mode fullscreen -e ./packages/pi-tui-md-renderer

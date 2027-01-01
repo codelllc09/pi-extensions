@@ -9,7 +9,15 @@
   <img src="./images/minimal.zh-CN.png" alt="Pi 回复中的标题、引用、带复制按钮的 Python 代码块和带图注的折线图。">
 </picture>
 
-使用 Pi 1.x（至少 1.10），在仓库根目录单次试用。
+## 安装
+
+需要 Pi 1.x（至少 1.10）。
+
+```sh
+pi install npm:pi-tui-md-renderer
+```
+
+在已打开的 Pi 会话里运行 `/reload`。不写入设置、只用当前检出试用一次，可运行
 
 ```sh
 pi --tui-mode fullscreen -e ./packages/pi-tui-md-renderer

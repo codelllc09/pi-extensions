@@ -1,4 +1,4 @@
-// Append one read-only line to each final answer, ahead of any separate reply actions.
+// Append one read-only line to each final answer, above any legacy reply-action row.
 import {
 	AssistantMessageComponent, type ExtensionAPI, type ExtensionContext, getMarkdownTheme, type Theme,
 } from "@earendil-works/pi-coding-agent";

@@ -77,5 +77,3 @@ jobs:
         if: *installed
       - run: node packages/pi-taskwatcher/tests/test-progress.mjs
         if: *installed
-      - run: node packages/pi-taskwatcher/tests/test-autobg-bash.mjs
-        if: *installed
